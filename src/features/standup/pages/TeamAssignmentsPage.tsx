@@ -15,6 +15,7 @@ import { KanbanBoard } from '../components/KanbanBoard'
 import { HiddenTagsDialog } from '../components/HiddenTagsDialog'
 import { PatMissingNotice } from '../components/PatMissingNotice'
 import { SprintRibbon } from '../components/SprintRibbon'
+import { SprintCloseoutBanner, SprintCloseoutDialog, SprintCloseoutNoticeToast } from '../components/SprintCloseoutDialog'
 import { SprintReplayBar, type SprintReplayStatus } from '../components/SprintReplayBar'
 import { StandupToolbar } from '../components/StandupToolbar'
 import { TeamConfigurationEmptyState } from '../components/TeamConfigurationEmptyState'
@@ -31,12 +32,17 @@ import type { SprintForecast } from '../utils/sprintForecast'
 import type { SprintDeparture, SprintJourney } from '../utils/sprintJourney'
 import { getCurrentSprintEffortTotals } from '../utils/sprintEffortTotals'
 import { formatReplayDate, getSprintReplayTimeline } from '../utils/sprintReplay'
+import { SCOPE_ADDED_ROW_KEY, SCOPE_REMOVED_ROW_KEY } from '../utils/sprintLens'
 import type { QuickAssignController } from '../hooks/useQuickAssign'
+import type { SprintCloseoutController } from '../hooks/useSprintCloseout'
 
 const DEVELOPMENT_VIEWS = ['people', 'sprint'] as const
+const CLOSEOUT_ROW_KEYS = [SCOPE_ADDED_ROW_KEY, SCOPE_REMOVED_ROW_KEY] as const
 
 type TeamAssignmentsPageProps = {
   quickAssign?: QuickAssignController
+  /** Reviews and runs a sprint close-out; offered once the team's sprints have loaded. */
+  sprintCloseout?: SprintCloseoutController
   patConfigured: boolean
   colorScheme: 'light' | 'dark'
   quickFilterInput: string
@@ -110,6 +116,7 @@ type TeamAssignmentsPageProps = {
 
 export function TeamAssignmentsPage({
   quickAssign,
+  sprintCloseout,
   patConfigured,
   colorScheme,
   quickFilterInput,
@@ -182,6 +189,7 @@ export function TeamAssignmentsPage({
   const [lens, setLens] = useRememberedView('development', DEVELOPMENT_VIEWS, rememberLastView)
   const isSprintView = lens === 'sprint'
   const [standupActive, setStandupActive] = useState(false)
+  const [expandRequest, setExpandRequest] = useState<{ rowKeys: readonly string[]; nonce: number } | null>(null)
   const hasConfiguredTeams = teamOptions.length > 0
   const standupLive = standupActive && !isSprintView && !teamIterationsError
   const sprintEffortTotals = useMemo(
@@ -210,6 +218,8 @@ export function TeamAssignmentsPage({
   const handleSprintViewChange = (nextIsSprintView: boolean) => {
     if (nextIsSprintView) {
       setStandupActive(false)
+    } else {
+      setExpandRequest(null)
     }
     resetReplay()
     setLens(nextIsSprintView ? 'sprint' : 'people')
@@ -217,8 +227,21 @@ export function TeamAssignmentsPage({
   const handleTeamChange = (value: string) => {
     setStandupActive(false)
     resetReplay()
+    setExpandRequest(null)
     onTeamChange(value)
   }
+
+  // Moved items land in the Sprint view's scope lanes, so a close-out opens them there.
+  const showMovedItems = () => {
+    handleSprintViewChange(true)
+    setExpandRequest((previous) => ({ rowKeys: CLOSEOUT_ROW_KEYS, nonce: (previous?.nonce ?? 0) + 1 }))
+  }
+  const applyCloseout = () => {
+    if (sprintCloseout?.apply()) showMovedItems()
+  }
+  const teamName = teamOptions.find((team) => team.id === selectedTeamId)?.displayName ?? ''
+  const closeoutNudge = sprintCloseout?.nudge
+  const lastCloseout = sprintCloseout?.lastCloseout ?? null
 
   return (
     <>
@@ -246,6 +269,7 @@ export function TeamAssignmentsPage({
         onStartStandup={hasConfiguredTeams ? startStandup : undefined}
         onReplaySprint={hasConfiguredTeams ? replay.start : undefined}
         replayAvailable={replayReady}
+        onCloseOutSprint={hasConfiguredTeams && sprintCloseout?.available ? () => sprintCloseout.open() : undefined}
       />
 
       {!hasConfiguredTeams ? (
@@ -265,6 +289,13 @@ export function TeamAssignmentsPage({
                 ? { status: 'unavailable', reason: 'Board data could not be loaded. Refresh to retry.' }
                 : sprintForecast}
             colorScheme={colorScheme}
+            closeoutNudge={sprintCloseout && closeoutNudge ? {
+              message: closeoutNudge.message,
+              unfinished: closeoutNudge.unfinished,
+              sprintName: closeoutNudge.sprint.name,
+              onOpen: () => sprintCloseout.open(closeoutNudge.sprint.path),
+              onHide: () => sprintCloseout.hideNudge(closeoutNudge.sprint.path),
+            } : null}
           />
           {isSprintView && replayTimeline && !teamIterationsError ? (
             <SprintReplayBar
@@ -331,6 +362,9 @@ export function TeamAssignmentsPage({
               Showing the board at the end of Day {replay.pastDay.day} ({formatReplayDate(replay.pastDay)}). Cards show where each item stood; live details like pull requests and next steps are hidden.
             </Alert>
           ) : null}
+          {isSprintView && sprintCloseout && lastCloseout && !teamIterationsError ? (
+            <SprintCloseoutBanner controller={sprintCloseout} record={lastCloseout} onShowMoved={showMovedItems} />
+          ) : null}
           <Box ref={boardRef} sx={{ flex: 1, minHeight: 0 }}>
             {teamIterationsError ? null : (
               <KanbanBoard
@@ -366,6 +400,7 @@ export function TeamAssignmentsPage({
                 teamIterations={teamIterations}
                 effortFlowPoints={effortFlowPoints}
                 replayAt={replay.pastDay?.at ?? null}
+                expandRequest={isSprintView ? expandRequest : null}
               />
             )}
           </Box>
@@ -398,6 +433,11 @@ export function TeamAssignmentsPage({
             teamIterations={teamIterations}
             teamIterationsLoading={teamIterationsLoading}
           />
+
+          {sprintCloseout?.dialog ? (
+            <SprintCloseoutDialog controller={sprintCloseout} teamName={teamName} onApply={applyCloseout} />
+          ) : null}
+          {sprintCloseout ? <SprintCloseoutNoticeToast notice={sprintCloseout.notice} onClose={sprintCloseout.dismissNotice} /> : null}
 
           {!patConfigured ? <PatMissingNotice /> : null}
         </Box>

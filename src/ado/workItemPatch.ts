@@ -14,6 +14,11 @@ export type WorkItemPatch = {
   changedAt?: string
   /** Shown while an edit saves, or to undo it after a failed save; Azure DevOps has not confirmed these fields. */
   preview?: boolean
+  /**
+   * One of many items a bulk change saves, such as a sprint close-out. Views that reload a summary for each saved item
+   * wait for the change to finish and reload once.
+   */
+  bulk?: boolean
   /** The item's linked pull requests, when the patch comes from a reload that read them too. */
   pullRequests?: LinkedPullRequests
   /**

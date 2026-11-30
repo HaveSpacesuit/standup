@@ -2,7 +2,7 @@ import type { TeamProfile } from '../appSettings'
 import type { AdoRequestOptions } from './httpClient'
 import { AdoHttpClient } from './httpClient'
 import { assignWorkItem, isAssignmentAccessError } from './workItemAssignmentApi'
-import { readWorkItem, updateWorkItemFields, WorkItemConflictError, type WorkItemFieldChanges, type WorkItemFields, type WorkItemReadResult } from './workItemUpdateApi'
+import { readWorkItem, updateWorkItemFields, WorkItemConflictError, WorkItemPreconditionError, type WorkItemFieldChanges, type WorkItemFields, type WorkItemPreconditions, type WorkItemReadResult } from './workItemUpdateApi'
 import { applyPullRequestPatch, applyWorkItemPatch, workItemUrlFor, type PullRequestPatch, type WorkItemPatch } from './workItemPatch'
 import type { IdentityRef } from './identity'
 import type { TagRule } from './workItemStatus'
@@ -12,7 +12,17 @@ import { fetchTeamMembers } from './teamMembersApi'
 import { fetchPullRequestCard, fetchUnlinkedActivePullRequestItems } from './teamPullRequestsApi'
 import { fetchTeamSubjectDescriptor } from './teamSettingsApi'
 import { fetchBacklogBugs, fetchRecentlyClosedBugs, resolveClosedBugStates, resolveCompletedBugStates } from './backlogApi'
-import { fetchLinkedPullRequests, fetchQualityAssuranceRawData, fetchSprintScopeChanges, fetchWorkItemsForCurrentAndNextIteration, type SprintScopeChanges } from './workItemsApi'
+import {
+  fetchLinkedPullRequests,
+  fetchQualityAssuranceRawData,
+  fetchSprintCloseoutCandidates,
+  fetchSprintCloseoutItems,
+  fetchSprintScopeChanges,
+  fetchWorkItemsForCurrentAndNextIteration,
+  type SprintCloseoutCandidate,
+  type SprintCloseoutCandidates,
+  type SprintScopeChanges,
+} from './workItemsApi'
 import { fetchProjectWorkItemTypeInfo, type ProjectWorkItemState, type ProjectWorkItemTypeInfo } from './workItemTypesApi'
 import type { BacklogBug, ClosedBug, CurrentIterationInfo, IterationWindowInfo, LinkedPullRequests, ResolvedWorkItemAssignee, TeamIterationOption, TeamMember, TeamMemberLookup, WorkItemPullRequestSummary, WorkItemSummary, WorkItemUpdate, WorkItemUpdatesResponse } from './types'
 import type { QualityAssuranceRawData } from './workItemsApi'
@@ -43,7 +53,7 @@ import { parseAttentionTags } from '../features/standup/utils/attentionTags'
 
 export type { BacklogBug, ClosedBug, CurrentIterationInfo, IterationWindowInfo, TeamIterationOption, TeamMember, WorkItemSummary, WorkItemPullRequestSummary, ResolvedWorkItemAssignee, WorkItemUpdate } from './types'
 export type { ProjectWorkItemState } from './workItemTypesApi'
-export type { SprintScopeChanges } from './workItemsApi'
+export type { SprintCloseoutCandidate, SprintCloseoutCandidates, SprintScopeChanges } from './workItemsApi'
 export type AttentionItemsResult = { items: WorkItemSummary[]; syncedAt: number }
 export type { WorkItemPatch, PullRequestPatch } from './workItemPatch'
 
@@ -305,6 +315,28 @@ export class AdoQueryEngine {
     ), options?.forceRefresh)
   }
 
+  /**
+   * Every work item in the closing sprint and in the sprint after it, under the team's area path and of every type,
+   * read fresh for a sprint close-out to review. Never cached: the review shows what Azure DevOps has now.
+   */
+  async getSprintCloseoutCandidates(
+    team: Pick<TeamProfile, 'orgName' | 'projectName' | 'areaPath'>,
+    closingPath: string,
+    nextPath: string | null,
+    signal?: AbortSignal,
+  ): Promise<SprintCloseoutCandidates> {
+    return fetchSprintCloseoutCandidates(this.client, team, closingPath, nextPath, signal)
+  }
+
+  /** The work items a close-out moved, read fresh, so undoing it can leave alone any moved since. */
+  async getSprintCloseoutItems(
+    team: Pick<TeamProfile, 'orgName' | 'projectName'>,
+    ids: number[],
+    signal?: AbortSignal,
+  ): Promise<SprintCloseoutCandidate[]> {
+    return fetchSprintCloseoutItems(this.client, team, ids, signal)
+  }
+
   clearDevelopmentDataCache(teamId?: string): void {
     clearTeamEntries(this.workItemPreviewCache, teamId)
     if (teamId) {
@@ -528,17 +560,24 @@ export class AdoQueryEngine {
    * value instead.
    *
    * @param expected The values the view showed for the changed fields.
+   * @param options.preconditions What else must still hold, such as the item's state; otherwise nothing is saved and
+   *   the views show the item as it is now.
+   * @param options.bulk The save is one of many in a bulk change; see WorkItemPatch.bulk.
    */
   async updateWorkItem(
     team: Pick<TeamProfile, 'orgName' | 'projectName'>,
     id: number,
     changes: WorkItemFieldChanges,
     expected: Partial<WorkItemFields>,
+    options: { preconditions?: WorkItemPreconditions; bulk?: boolean } = {},
   ): Promise<WorkItemPatch> {
+    const { preconditions, bulk } = options
     try {
-      return this.publishWorkItem(team, id, await updateWorkItemFields(this.client, team, id, changes, expected))
+      return this.publishWorkItem(team, id, await updateWorkItemFields(this.client, team, id, changes, expected, preconditions), undefined, undefined, bulk)
     } catch (error) {
-      if (error instanceof WorkItemConflictError) this.publishWorkItem(team, id, { item: error.item, fields: error.current })
+      if (error instanceof WorkItemConflictError || error instanceof WorkItemPreconditionError) {
+        this.publishWorkItem(team, id, { item: error.item, fields: error.current }, undefined, undefined, bulk)
+      }
       throw error
     }
   }
@@ -683,10 +722,12 @@ export class AdoQueryEngine {
     { item, fields }: WorkItemReadResult,
     pullRequests?: LinkedPullRequests,
     parentTitle?: string,
+    bulk = false,
   ): WorkItemPatch {
     this.clearAttentionDataCache()
     const changedAt = (item.fields as Record<string, unknown> | undefined)?.['System.ChangedDate']
     const patch: WorkItemPatch = { id, workItemUrl: workItemUrlFor(team, id), fields, changedAt: typeof changedAt === 'string' ? changedAt : undefined }
+    if (bulk) patch.bulk = true
     if (pullRequests) patch.pullRequests = pullRequests
     // Azure DevOps returns every field it has, so an item without System.Parent has no parent.
     const parentId = readParentId(item)

@@ -19,6 +19,7 @@ import svgUsers from '@stratakit/icons/users.svg'
 import svgCloudSync from '@stratakit/icons/cloud-sync.svg'
 import svgSettings from '@stratakit/icons/settings.svg'
 import svgPlay from '@stratakit/icons/play.svg'
+import svgReschedule from '@stratakit/icons/reschedule.svg'
 import svgTimeline from '@stratakit/icons/timeline.svg'
 import svgDeveloper from '@stratakit/icons/developer.svg'
 import { PageToolbar } from './PageToolbar'
@@ -55,6 +56,8 @@ type StandupToolbarProps = {
   onReplaySprint?: () => void
   /** Replay waits for the sprint's history; until then its button is disabled. */
   replayAvailable?: boolean
+  /** Sprint view only: opens the close-out review, which moves unfinished work on. */
+  onCloseOutSprint?: () => void
 }
 
 export function StandupToolbar({
@@ -81,6 +84,7 @@ export function StandupToolbar({
   onStartStandup,
   onReplaySprint,
   replayAvailable = false,
+  onCloseOutSprint,
 }: StandupToolbarProps) {
   const hasConfiguredTeams = teamOptions.length > 0
 
@@ -169,6 +173,20 @@ export function StandupToolbar({
             })}
           </Select>
         </FormControl>
+
+        {isSprintView && onCloseOutSprint ? (
+          <Button
+            size="small"
+            variant="outlined"
+            startIcon={<Icon href={svgReschedule} />}
+            onClick={onCloseOutSprint}
+            disabled={!patConfigured}
+            aria-haspopup="dialog"
+            sx={{ flexShrink: 0, whiteSpace: 'nowrap' }}
+          >
+            Close out sprint…
+          </Button>
+        ) : null}
 
         {isSprintView && onReplaySprint ? (
           <Tooltip title={replayAvailable ? 'Play the sprint from its first day to today' : 'Available once the sprint\u2019s history loads'}>

@@ -93,6 +93,8 @@ type KanbanBoardProps = {
    * stood then. Null or unset shows today.
    */
   replayAt?: number | null
+  /** Sprint lens only: expands these lanes once for each new nonce, as after a sprint close-out. */
+  expandRequest?: { rowKeys: readonly string[]; nonce: number } | null
   includeQaTestersInStandup?: boolean
   qaBuckets?: QualityAssuranceBucket[]
   /** The team's QA testers, resolved from QA options or inferred from QA activity. */
@@ -127,6 +129,7 @@ export const KanbanBoard = memo(function KanbanBoard({
   teamIterations,
   effortFlowPoints,
   replayAt = null,
+  expandRequest = null,
   includeQaTestersInStandup = false,
   qaBuckets = NO_QA_BUCKETS,
   qaTesters = NO_QA_TESTERS,
@@ -138,6 +141,11 @@ export const KanbanBoard = memo(function KanbanBoard({
   const [attentionFacet, setAttentionFacet] = useState<AttentionFacetKey | null>(null)
   // Explicit choices only; lanes without one fall back to their defaultCollapsed.
   const [collapseOverrides, setCollapseOverrides] = useState<Record<string, boolean>>({})
+  const [appliedExpandNonce, setAppliedExpandNonce] = useState<number | null>(null)
+  if (isSprintLens && expandRequest && expandRequest.nonce !== appliedExpandNonce) {
+    setAppliedExpandNonce(expandRequest.nonce)
+    setCollapseOverrides((current) => ({ ...current, ...Object.fromEntries(expandRequest.rowKeys.map((key) => [key, false])) }))
+  }
   const [standupOrderMode, setStandupOrderMode] = useState<StandupOrderMode>('alphabetical')
   const [standupOrderKeys, setStandupOrderKeys] = useState<readonly string[] | null>(null)
   const [standupIndex, setStandupIndex] = useState(0)

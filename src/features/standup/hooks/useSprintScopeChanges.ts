@@ -59,7 +59,8 @@ export function useSprintScopeChanges({
   const key = JSON.stringify([team.id, team.orgName, team.projectName, team.areaPath, iterationPath, sprintStart, typesKey, reloadNonce, members.map((member) => member.uniqueName ?? member.displayName)])
 
   useWorkItemPatches(adoQueryEngine, (patch) => {
-    if (!iterationPath || !sprintStart || patch.preview
+    // A bulk change reloads the board once it finishes, rather than reading the scope again for every item.
+    if (!iterationPath || !sprintStart || patch.preview || patch.bulk
       || patch.workItemUrl.toLowerCase() !== workItemUrlFor(team, patch.id).toLowerCase()) return
     const inCurrentSprint = patch.fields.iterationPath?.trim().toLowerCase() === iterationPath?.trim().toLowerCase()
     const wasInSprint = loaded?.key !== key || loaded.changes?.startItemIds.includes(patch.id)

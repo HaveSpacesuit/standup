@@ -40,6 +40,7 @@ import { useTriageItems } from './useTriageItems'
 import { useTriageSimilarSources, type TriageSimilarSources } from './useTriageSimilarSources'
 import { createWorkItemPreviewSource, type WorkItemPreviewSource } from './useWorkItemPreview'
 import { useQuickAssign, type QuickAssignController } from './useQuickAssign'
+import { useSprintCloseout, type SprintCloseoutController } from './useSprintCloseout'
 import { useWorkItemEditor, type WorkItemEditor, type WorkItemLinkSuggestions } from './useWorkItemEditor'
 import { getQueueParentSuggestions } from '../utils/workItemLinkEditing'
 import { DEFAULT_EFFORT_SUGGESTIONS } from '../utils/assignmentOptions'
@@ -65,6 +66,8 @@ type UseBoardViewModelResult = {
   qaBoardCoverageLoading: boolean
   qaBoardCoverageError: boolean
   quickAssign: QuickAssignController
+  /** Moves a sprint's unfinished work on, and backports work finished early in the next sprint. */
+  sprintCloseout: SprintCloseoutController
   /** Edits and reloads single work items in place, in every view. */
   workItemEditor: WorkItemEditor
   selectedTeamId: string
@@ -554,6 +557,18 @@ export function useBoardViewModel({
     onAssigned: updateWorkItem,
     onRefresh: () => refreshCurrentView(false),
   })
+  const sprintCloseout = useSprintCloseout({
+    engine: scopedQueryEngine,
+    team: effectiveTeam,
+    iterations: teamIterations,
+    statesByType: projectWorkItemStatesByType,
+    boardWorkItemTypes: selectedAssignmentWorkItemTypes,
+    tagRules: boardTagRules,
+    boardItems,
+    rolledOverItemIds,
+    active: activeView === 'development',
+    onFinished: () => refreshCurrentView(false),
+  })
 
   const knownTags = useMemo(
     () => normalizeTags([
@@ -615,7 +630,8 @@ export function useBoardViewModel({
 
   useAutoRefresh({
     options: autoRefresh,
-    active: activeView !== 'tests' && Boolean(pat && selectedTeam) && (activeView !== 'triage' || (hasTriageRules(triageOptions) && !triageSettings?.error)),
+    // A close-out reloads once it finishes; a refresh partway through would show half-moved lanes.
+    active: activeView !== 'tests' && Boolean(pat && selectedTeam) && (activeView !== 'triage' || (hasTriageRules(triageOptions) && !triageSettings?.error)) && !sprintCloseout.running,
     scope: `${activeView}:${activeView === 'triage' ? triageScope : selectedTeamId}`,
     syncedAt: activeView === 'triage' ? triageSyncedAt : activeView === 'backlog' ? backlogSyncedAt : activeView === 'qa-activity' ? qaSyncedAt : teamDataSyncedAt,
     isLoading: activeView === 'triage' ? triageLoading : activeView === 'backlog' ? backlogBugsLoading : activeView === 'qa-activity' ? teamIterationsLoading || qaBucketsLoading || qaAttention.loading : isTeamDataLoading,
@@ -629,6 +645,7 @@ export function useBoardViewModel({
     qaBoardCoverageLoading: teamIterationsLoading || qaBucketsLoading || workItemsLoading,
     qaBoardCoverageError: Boolean(teamIterationsError || qaBucketsError || qaHistoryWarning || workItemsError),
     quickAssign,
+    sprintCloseout,
     workItemEditor,
     selectedTeamId,
     onTeamChange,

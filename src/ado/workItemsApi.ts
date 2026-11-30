@@ -489,13 +489,20 @@ async function fetchWorkItemsByWiql(
   return fetchWorkItemSummariesByIds(client, team, ids, signal)
 }
 
-async function fetchWorkItemSummariesByIds(
+async function fetchWorkItemSummariesByIds<T extends WorkItemSummary = WorkItemSummary>(
   client: AdoRequestClient,
   team: Pick<TeamProfile, 'orgName' | 'projectName'>,
   ids: number[],
   signal?: AbortSignal,
-  options: { includePullRequests?: boolean; strictAreaPath?: string } = {},
-): Promise<WorkItemSummary[]> {
+  options: {
+    includePullRequests?: boolean
+    strictAreaPath?: string
+    /** More fields to read, for `extend`. */
+    extraFields?: readonly string[]
+    /** Adds what the caller needs from the item's other fields to its summary. */
+    extend?: (summary: WorkItemSummary, item: WorkItemApiItem) => T
+  } = {},
+): Promise<T[]> {
   const includePullRequests = options.includePullRequests ?? true
   if (ids.length === 0) {
     return []
@@ -529,6 +536,7 @@ async function fetchWorkItemSummariesByIds(
           'Microsoft.VSTS.Scheduling.Effort',
           'Microsoft.VSTS.Scheduling.StoryPoints',
           'Microsoft.VSTS.Scheduling.Size',
+          ...(options.extraFields ?? []),
         ],
       },
       signal,
@@ -580,17 +588,18 @@ async function fetchWorkItemSummariesByIds(
       const root = options.strictAreaPath.toLowerCase()
       return area === root || area.startsWith(`${root}\\`)
     })
-    .map((item): WorkItemSummary | null => {
+    .map((item): T | null => {
       const summary = parseWorkItemSummary(item, team)
       if (!summary) return null
-      return {
+      const full: WorkItemSummary = {
         ...summary,
         activePullRequests: activePullRequestsByWorkItem[summary.id] ?? [],
         linkedPullRequestIds: (pullRequestRefsByWorkItem.get(summary.id) ?? []).map((ref) => ref.pullRequestId),
         workItemIconUrl: workItemIconMap[getIconIdForWorkItemType(summary.workItemType)],
       }
+      return options.extend ? options.extend(full, item) : full as T
     })
-    .filter((item): item is WorkItemSummary => item !== null)
+    .filter((item): item is T => item !== null)
 }
 
 export async function fetchAttentionItems(
@@ -690,6 +699,69 @@ export async function fetchSprintScopeChanges(
   const removedIds = startItemIds.filter((id) => !currentIds.has(id))
   const removedItems = await fetchWorkItemSummariesByIds(client, team, removedIds, signal, { includePullRequests: false })
   return { startItemIds, removedItems }
+}
+
+/** A work item a sprint close-out may move, with what the review needs beyond its card. */
+export type SprintCloseoutCandidate = WorkItemSummary & {
+  /** When it was closed, or else when it last changed state: for a done item, when it was finished. */
+  completedAt?: string
+  parentId?: number
+}
+
+export type SprintCloseoutCandidates = {
+  /** Every item in the closing sprint. */
+  closing: SprintCloseoutCandidate[]
+  /** Every item in the sprint after it, for backports; empty without one. */
+  next: SprintCloseoutCandidate[]
+}
+
+const CLOSEOUT_FIELDS = ['System.Parent', 'Microsoft.VSTS.Common.ClosedDate', 'Microsoft.VSTS.Common.StateChangeDate'] as const
+
+function toCloseoutCandidate(summary: WorkItemSummary, item: WorkItemApiItem): SprintCloseoutCandidate {
+  const fields = (item.fields ?? {}) as Record<string, unknown>
+  const text = (value: unknown) => (typeof value === 'string' && value.trim() ? value.trim() : undefined)
+  const parent = Number(fields['System.Parent'])
+  return {
+    ...summary,
+    completedAt: text(fields['Microsoft.VSTS.Common.ClosedDate']) ?? text(fields['Microsoft.VSTS.Common.StateChangeDate']),
+    ...(Number.isSafeInteger(parent) && parent > 0 ? { parentId: parent } : {}),
+  }
+}
+
+/** The items, read fresh with what a close-out needs; without their pull requests, which the board already has. */
+export async function fetchSprintCloseoutItems(
+  client: AdoRequestClient,
+  team: Pick<TeamProfile, 'orgName' | 'projectName'>,
+  ids: number[],
+  signal?: AbortSignal,
+): Promise<SprintCloseoutCandidate[]> {
+  return fetchWorkItemSummariesByIds(client, team, [...new Set(ids)], signal, {
+    includePullRequests: false,
+    extraFields: CLOSEOUT_FIELDS,
+    extend: toCloseoutCandidate,
+  })
+}
+
+/**
+ * Every item in the closing sprint and the sprint after it, under the team's area path. No type filter: a close-out
+ * moves what the board hides too, so nothing is left behind unseen.
+ */
+export async function fetchSprintCloseoutCandidates(
+  client: AdoRequestClient,
+  team: Pick<TeamProfile, 'orgName' | 'projectName' | 'areaPath'>,
+  closingPath: string,
+  nextPath: string | null,
+  signal?: AbortSignal,
+): Promise<SprintCloseoutCandidates> {
+  const membership = (path: string) => fetchWorkItemIdsByWiql(client, team, buildIterationMembershipWiql(team.projectName, team.areaPath, path), signal, true)
+  const [closingIds, nextIds] = await Promise.all([membership(closingPath), nextPath ? membership(nextPath) : Promise.resolve([])])
+  const items = await fetchSprintCloseoutItems(client, team, [...closingIds, ...nextIds], signal)
+  const inSprint = (path: string) => (item: SprintCloseoutCandidate) => item.iterationPath?.trim().toLowerCase() === path.trim().toLowerCase()
+  // Membership is read again with the items, so one moved between the two reads lands where it is now.
+  return {
+    closing: items.filter(inSprint(closingPath)),
+    next: nextPath ? items.filter(inSprint(nextPath)) : [],
+  }
 }
 
 async function fetchWorkItemUpdatesById(

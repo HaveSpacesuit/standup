@@ -1,8 +1,10 @@
 import { useState } from 'react'
-import { Box, Dialog, DialogContent, DialogTitle, Divider, IconButton, Skeleton, Typography } from '@mui/material'
+import { Box, Button, Dialog, DialogContent, DialogTitle, Divider, IconButton, Skeleton, Typography } from '@mui/material'
 import { useTheme } from '@mui/material/styles'
 import { Icon } from '@stratakit/mui'
 import svgCalendar from '@stratakit/icons/calendar.svg'
+import svgDismiss from '@stratakit/icons/dismiss.svg'
+import svgReschedule from '@stratakit/icons/reschedule.svg'
 import svgWindowExpand from '@stratakit/icons/window-expand.svg'
 import type { IterationWindowInfo } from '../../../ado/queryEngine'
 import type { IterationInfo } from '../../../ado/types'
@@ -27,6 +29,17 @@ type SprintRibbonProps = {
   effortFlowLoading: boolean
   sprintForecast: SprintForecast
   colorScheme: 'light' | 'dark'
+  /** A reminder to close out a sprint that is ending or just ended; it takes the flow chart's place. */
+  closeoutNudge?: SprintCloseoutNudgeProps | null
+}
+
+export type SprintCloseoutNudgeProps = {
+  /** "Sprint 42 ends tomorrow" */
+  message: string
+  unfinished: number
+  sprintName: string
+  onOpen: () => void
+  onHide: () => void
 }
 
 const TRACK_COLOR = 'var(--stratakit-color-bg-glow-on-surface-neutral-pressed)'
@@ -177,7 +190,7 @@ function SprintEffortSummary({ totals }: { totals: SprintEffortTotals }) {
   )
 }
 
-function NextSprint({ next }: { next: IterationInfo }) {
+function NextSprint({ next, pushRight }: { next: IterationInfo; pushRight: boolean }) {
   const start = parseDateOnly(next.startDate)
   const startsOn = start && !Number.isNaN(start.getTime()) ? ` · starts ${formatSprintDate(start)}` : ''
 
@@ -188,11 +201,43 @@ function NextSprint({ next }: { next: IterationInfo }) {
         variant="body-sm"
         color="text.secondary"
         tabIndex={0}
-        sx={{ ml: 'auto', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', ...hideBelow(1150) }}
+        sx={{ ml: pushRight ? 'auto' : 0, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', ...hideBelow(1150) }}
       >
         Next: {next.name}{startsOn}
       </Typography>
     </AppTooltip>
+  )
+}
+
+function CloseoutNudge({ message, unfinished, sprintName, onOpen, onHide }: SprintCloseoutNudgeProps) {
+  return (
+    <Box
+      role="status"
+      sx={{
+        ...groupSx,
+        ml: 'auto',
+        gap: 1,
+        minWidth: 0,
+        flexShrink: 1,
+        height: 30,
+        pl: 1.5,
+        pr: 0.5,
+        borderRadius: 999,
+        border: '1px solid var(--stratakit-color-border-accent-muted)',
+        bgcolor: 'var(--stratakit-color-bg-accent-muted)',
+      }}
+    >
+      <Icon href={svgReschedule} style={{ color: 'var(--stratakit-color-icon-accent-strong)', flexShrink: 0 }} />
+      <Typography component="span" variant="body-sm" sx={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', ...hideBelow(720) }}>
+        <b>{message}</b> · {unfinished} unfinished
+      </Typography>
+      <Button size="small" variant="contained" color="primary" onClick={onOpen} aria-haspopup="dialog" sx={{ flexShrink: 0, height: 24 }}>
+        Close out {sprintName}…
+      </Button>
+      <IconButton size="small" label={`Hide for ${sprintName}`} onClick={onHide}>
+        <Icon href={svgDismiss} />
+      </IconButton>
+    </Box>
   )
 }
 
@@ -206,6 +251,7 @@ export function SprintRibbon({
   effortFlowLoading,
   sprintForecast,
   colorScheme,
+  closeoutNudge = null,
 }: SprintRibbonProps) {
   const [isChartDialogOpen, setIsChartDialogOpen] = useState(false)
 
@@ -244,16 +290,21 @@ export function SprintRibbon({
       <Box sx={{ flexShrink: 0, display: 'flex' }}>
         <SprintForecastChip forecast={sprintForecast} />
       </Box>
-      <RibbonDivider hideBelowWidth={980} />
-      <Box sx={{ ...groupSx, gap: 0.5, ...hideBelow(980) }}>
-        <Box sx={{ width: effortFlowPoints.length > 0 ? 120 : 'auto', height: 28 }}>
-          <EffortFlowChart points={effortFlowPoints} isLoading={effortFlowLoading} colorScheme={colorScheme} />
-        </Box>
-        <IconButton size="small" label="Effort flow" onClick={() => setIsChartDialogOpen(true)}>
-          <Icon href={svgWindowExpand} />
-        </IconButton>
-      </Box>
-      {next ? <NextSprint next={next} /> : null}
+      {closeoutNudge ? null : (
+        <>
+          <RibbonDivider hideBelowWidth={980} />
+          <Box sx={{ ...groupSx, gap: 0.5, ...hideBelow(980) }}>
+            <Box sx={{ width: effortFlowPoints.length > 0 ? 120 : 'auto', height: 28 }}>
+              <EffortFlowChart points={effortFlowPoints} isLoading={effortFlowLoading} colorScheme={colorScheme} />
+            </Box>
+            <IconButton size="small" label="Effort flow" onClick={() => setIsChartDialogOpen(true)}>
+              <Icon href={svgWindowExpand} />
+            </IconButton>
+          </Box>
+        </>
+      )}
+      {closeoutNudge ? <CloseoutNudge {...closeoutNudge} /> : null}
+      {next ? <NextSprint next={next} pushRight={!closeoutNudge} /> : null}
 
       <Dialog open={isChartDialogOpen} onClose={() => setIsChartDialogOpen(false)} fullWidth maxWidth="lg">
         <DialogTitle>Effort flow — current sprint</DialogTitle>

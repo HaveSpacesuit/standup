@@ -92,6 +92,26 @@ export class WorkItemConflictError extends Error {
   }
 }
 
+/** What must still hold when the item is read just before saving; otherwise nothing is saved. */
+export type WorkItemPreconditions = {
+  /** The states the item may be in, without regard to case. */
+  stateIn?: readonly string[]
+}
+
+/** The item is no longer in a state the change was meant for, such as one finished since a review listed it. */
+export class WorkItemPreconditionError extends Error {
+  /** The item as Azure DevOps has it now. */
+  readonly current: WorkItemFields
+  readonly item: WorkItemApiItem
+
+  constructor(id: number, current: WorkItemFields, item: WorkItemApiItem) {
+    super(`#${id} is ${current.state ?? 'in no state'} now, so it was left as it is. Nothing was saved.`)
+    this.name = 'WorkItemPreconditionError'
+    this.current = current
+    this.item = item
+  }
+}
+
 /** True when the write failed because of PAT scope or permissions, so trying again cannot help until that is fixed. */
 export function isWorkItemWriteAccessError(error: unknown): boolean {
   return error instanceof AdoAuthError || error instanceof WorkItemNotSavedError || (error instanceof AdoWriteError && error.accessDenied)
@@ -278,6 +298,7 @@ export async function readWorkItem(
  * response is lost, the item is re-read to learn whether it was saved.
  *
  * @param expected The values the view showed for the changed fields, to detect someone else's change to them.
+ * @param preconditions What else must still hold, such as the item's state; otherwise a WorkItemPreconditionError.
  */
 export async function updateWorkItemFields(
   client: AdoRequestClient,
@@ -285,12 +306,17 @@ export async function updateWorkItemFields(
   id: number,
   changes: WorkItemFieldChanges,
   expected: Partial<WorkItemFields> = {},
+  preconditions: WorkItemPreconditions = {},
 ): Promise<WorkItemReadResult> {
   validateChanges(changes)
   const request = workItemRequest(team, id)
   const before = await readWorkItem(client, team, id)
   const rev = before.item.rev
   if (!Number.isInteger(rev) || rev! < 1) throw new Error(`Azure DevOps returned work item ${id} without a revision. Nothing was changed.`)
+  const state = before.fields.state?.toLowerCase()
+  if (preconditions.stateIn && !preconditions.stateIn.some((allowed) => allowed.trim().toLowerCase() === state)) {
+    throw new WorkItemPreconditionError(id, before.fields, before.item)
+  }
   const resolved = reconcileFieldChanges(id, before.fields, changes, expected, before.item)
   const body = buildWorkItemPatch(rev!, resolved, before.item)
   if (!body.length) return before
