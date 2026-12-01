@@ -277,6 +277,63 @@ test('editing or discarding Test options does not reload results; saving a lookb
   assert.equal(resultQueries, 2)
 })
 
+test('Test options move pipelines up and down; saving shows them in that order without reloading results', async (t) => {
+  storage.set('standup:test-pipelines', JSON.stringify([
+    { id: 'web', orgName: 'org', projectName: 'Example', kind: 'build', definitionId: 7, name: 'Web', stageName: 'E2E' },
+    { id: 'explorer', orgName: 'org', projectName: 'Example', kind: 'build', definitionId: 8, name: 'Explorer', stageName: 'E2E' },
+  ]))
+  const builds = [1, 2, 3].map((id) => ({ id, status: 'completed', finishTime: new Date(Date.now() - (4 - id) * 86_400_000).toISOString() }))
+  let resultQueries = 0
+  const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } })
+  const previousFetch = globalThis.fetch
+  globalThis.fetch = (async (input: URL, init?: RequestInit) => {
+    const url = new URL(input)
+    if (url.protocol !== 'https:') return previousFetch(input, init)
+    if (url.pathname.endsWith('/_apis/build/builds')) {
+      resultQueries += 1
+      return json({ value: [...builds].reverse() })
+    }
+    if (url.pathname.endsWith('/_apis/testresults/metrics')) {
+      return json({ resultSummary: { resultSummaryByRunState: { Completed: { aggregatedResultDetailsByOutcome: {
+        Passed: { count: 99, outcome: 'Passed' }, Failed: { count: 1, outcome: 'Failed' },
+      } } } } })
+    }
+    throw new Error(`Unexpected request: ${url}`)
+  }) as typeof fetch
+  t.after(() => { globalThis.fetch = previousFetch })
+  const host = await render(t, { pat: 'token' })
+  // Each pipeline has a health tile, then a row in the chart.
+  const pageOrder = () => [...host.querySelectorAll<HTMLElement>('button[data-pipeline]')].map((element) => element.dataset.pipeline)
+  await waitFor(() => pageOrder().length === 4)
+  assert.deepEqual(pageOrder(), ['web', 'explorer', 'web', 'explorer'])
+  assert.equal(resultQueries, 2)
+
+  await act(async () => button(host, 'Test options')!.click())
+  await act(async () => dialog()!.querySelectorAll<HTMLButtonElement>('[role="tab"]')[1].click())
+  const dialogOrder = () => [...dialog()!.querySelectorAll('input[aria-label^="Short name for "]')]
+    .map((input) => input.getAttribute('aria-label')!.replace('Short name for ', ''))
+  const move = (label: string) => button(dialog()!, `Move ${label}`)!
+  assert.deepEqual(dialogOrder(), ['Web · E2E', 'Explorer · E2E'])
+  assert.equal(move('Web · E2E up').disabled, true)
+  assert.equal(move('Explorer · E2E down').disabled, true)
+
+  await act(async () => move('Explorer · E2E up').click())
+  assert.deepEqual(dialogOrder(), ['Explorer · E2E', 'Web · E2E'])
+  assert.equal(document.activeElement, move('Explorer · E2E down'), 'focus stays on the moved pipeline once it reaches the top')
+  await act(async () => move('Explorer · E2E down').click())
+  assert.deepEqual(dialogOrder(), ['Web · E2E', 'Explorer · E2E'])
+  assert.equal(document.activeElement, move('Explorer · E2E up'))
+  await act(async () => move('Web · E2E down').click())
+  assert.deepEqual(dialogOrder(), ['Explorer · E2E', 'Web · E2E'])
+  assert.deepEqual(pageOrder(), ['web', 'explorer', 'web', 'explorer'], 'the page keeps the saved order until Save')
+
+  await act(async () => optionsButton('Save').click())
+  await waitFor(() => dialog() === null)
+  assert.deepEqual(JSON.parse(storage.get('standup:test-pipelines')!).map(({ id }: { id: string }) => id), ['explorer', 'web'])
+  assert.deepEqual(pageOrder(), ['explorer', 'web', 'explorer', 'web'])
+  assert.equal(resultQueries, 2, 'reordering reuses the loaded results')
+})
+
 test('a later Test options storage failure rolls back earlier writes and leaves the view unchanged', async (t) => {
   storage.set('standup:test-lookback-days', '60')
   const host = await render(t)

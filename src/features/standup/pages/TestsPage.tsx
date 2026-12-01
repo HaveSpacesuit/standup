@@ -117,18 +117,23 @@ export function TestsPage({ pat, defaultOrg, defaultProject, teamIterations = []
   // Failing tests, by pipeline and run, for the page's lifetime; finished runs don't change.
   const [failingCache] = useState<FailingTestsCache>(() => new Map())
   const client = useMemo(() => pat ? new AdoHttpClient(pat) : null, [pat])
-  // Only the fields that pick results; renaming a pipeline's short name doesn't refetch.
-  const sourceKey = JSON.stringify(pipelines.map(testPipelineSource))
-  const sources = useMemo(() => JSON.parse(sourceKey) as TestPipeline[], [sourceKey])
-  const filteredSeries = useMemo(() => {
-    // Styles follow the pipelines' order, so a pipeline keeps its color when another fails to load.
-    const order = new Map(pipelines.map((pipeline, index) => [pipeline.id, index]))
-    return series.map((entry) => ({
-      pipeline: pipelines.find((pipeline) => pipeline.id === entry.pipeline.id) ?? entry.pipeline,
-      ...testSeriesStyle(order.get(entry.pipeline.id) ?? 0),
-      points: filterTestPointsByPassRate(entry.points, passRateFilter),
-    }))
-  }, [series, pipelines, passRateFilter])
+  // Only the fields that pick results, in any order; renaming or reordering pipelines doesn't refetch.
+  const sourceKey = JSON.stringify(pipelines.map(testPipelineSource).sort((left, right) => left.id.localeCompare(right.id)))
+  // A load takes the pipelines' order when it starts, so its errors list in that order.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const sources = useMemo(() => pipelines.map(testPipelineSource), [sourceKey])
+  // Results show in the pipelines' order, as Test options lists them. Styles follow that order too, so a pipeline keeps its color when another fails to load.
+  const orderedSeries = useMemo(() => {
+    const pointsById = new Map(series.map((entry) => [entry.pipeline.id, entry.points]))
+    return pipelines.flatMap((pipeline, index) => {
+      const points = pointsById.get(pipeline.id)
+      return points ? [{ pipeline, ...testSeriesStyle(index), points }] : []
+    })
+  }, [series, pipelines])
+  const filteredSeries = useMemo(() => orderedSeries.map((entry) => ({
+    ...entry,
+    points: filterTestPointsByPassRate(entry.points, passRateFilter),
+  })), [orderedSeries, passRateFilter])
   const axis = useMemo(() => range ? createTestTimeAxis(range) : null, [range])
   const sprints = useMemo(() => axis ? testSprintBands(teamIterations, axis) : [], [axis, teamIterations])
   // Health compares each run with the pipeline's own runs.
@@ -317,7 +322,7 @@ export function TestsPage({ pat, defaultOrg, defaultProject, teamIterations = []
             {pat && pipelines.length > 0 && !loading && series.every(({ points }) => points.length === 0) && !error && (
               <Alert severity="info">No published test results were found for the selected stages in the last {lookbackDays} days.</Alert>
             )}
-            {!loading && filteredSeries.some((entry, index) => entry.points.length === 0 && series[index].points.length > 0) && (
+            {!loading && filteredSeries.some((entry, index) => entry.points.length === 0 && orderedSeries[index].points.length > 0) && (
               <Alert severity="info">Some pipelines have no chart points above the {passRateFilter.threshold}% pass rate threshold. Lower the threshold or disable the filter in Test options to show more results.</Alert>
             )}
             {!loading && axis && healthEntries.length > 0 && (
@@ -357,7 +362,7 @@ export function TestsPage({ pat, defaultOrg, defaultProject, teamIterations = []
                 onSelectRun={selectRun}
               />
             )}
-            {!loading && series.filter(({ points }) => points.length === 0).map(({ pipeline }) => (
+            {!loading && orderedSeries.filter(({ points }) => points.length === 0).map(({ pipeline }) => (
               <Alert key={pipeline.id} severity="info">No published results for {pipeline.name} · {testStageLabel(pipeline.stageName)} in the last {lookbackDays} days.</Alert>
             ))}
           </Box>

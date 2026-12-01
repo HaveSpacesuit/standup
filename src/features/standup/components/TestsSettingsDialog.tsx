@@ -1,9 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import {
   Alert, Autocomplete, Box, Button, Checkbox, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
-  FormControl, FormControlLabel, InputLabel, MenuItem, Select, Stack, Tab, Tabs, TextField, Typography,
+  FormControl, FormControlLabel, IconButton, InputLabel, MenuItem, Select, Stack, Tab, Tabs, TextField, Typography,
   useMediaQuery,
 } from '@mui/material'
+import { Icon } from '@stratakit/mui'
+import svgArrowDown from '@stratakit/icons/arrow-down.svg'
+import svgArrowUp from '@stratakit/icons/arrow-up.svg'
 import { AdoHttpClient } from '../../../ado/httpClient'
 import { listTestPipelineDefinitions, listTestStages, type Definition, type StageOption } from '../../../ado/testPipelinesApi'
 import {
@@ -30,6 +33,9 @@ const blurOnEnter = (event: KeyboardEvent<HTMLInputElement>) => {
   if (event.key === 'Enter') event.currentTarget.blur()
 }
 
+type MoveDirection = 'up' | 'down'
+const moveButtonId = (pipelineId: string, direction: MoveDirection) => `test-pipeline-move-${direction}-${pipelineId}`
+
 export function TestsSettingsDialog({
   open, onClose, pat, defaultOrg, defaultProject, pipelines: savedPipelines, onSave, lookbackDays, passRateFilter, healthOptions,
 }: Props) {
@@ -40,6 +46,16 @@ export function TestsSettingsDialog({
     if (validationAttempt > 0) contentRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus()
   }, [validationAttempt])
   const [pipelines, setPipelines] = useState(savedPipelines)
+  const [moved, setMoved] = useState<{ id: string; direction: MoveDirection } | null>(null)
+  // Moving a pipeline can detach its focused button or disable it at either end, so keep focus on that pipeline's move buttons.
+  useEffect(() => {
+    if (!moved) return
+    const opposite: MoveDirection = moved.direction === 'up' ? 'down' : 'up'
+    const target = [moved.direction, opposite]
+      .map((direction) => document.getElementById(moveButtonId(moved.id, direction)) as HTMLButtonElement | null)
+      .find((button) => button && !button.disabled)
+    target?.focus()
+  }, [moved])
   const [filterEnabled, setFilterEnabled] = useState(passRateFilter.enabled)
   const [saveError, setSaveError] = useState<string | null>(null)
   const [activeTab, setActiveTab] = useState(0)
@@ -136,6 +152,16 @@ export function TestsSettingsDialog({
   const updatePipelinesDraft = (next: TestPipeline[]) => {
     setPipelines(next)
     setError(null)
+  }
+
+  const movePipeline = (id: string, direction: MoveDirection) => {
+    const index = pipelines.findIndex((entry) => entry.id === id)
+    const destination = index + (direction === 'up' ? -1 : 1)
+    if (index < 0 || destination < 0 || destination >= pipelines.length) return
+    const next = [...pipelines]
+    ;[next[index], next[destination]] = [next[destination], next[index]]
+    updatePipelinesDraft(next)
+    setMoved({ id, direction })
   }
 
   const handleSave = () => {
@@ -342,19 +368,40 @@ export function TestsSettingsDialog({
         {activeTab === 1 && (
         <Stack role="tabpanel" id="tests-pipelines-panel" aria-labelledby="tests-pipelines-tab" spacing={2} sx={{ pt: 1 }}>
           <Typography variant="body-sm" color="text.secondary">
-            Choose a pipeline and the stage that publishes its e2e test results.
+            The Tests page shows pipelines in this order. To add one, choose a pipeline and the stage that publishes its e2e test results.
           </Typography>
           {error && <Alert severity="error">{error}</Alert>}
           {!pat && <Alert severity="warning">Add a PAT with Test Management (Read), Build (Read), and Release (Read) access in app Settings.</Alert>}
-          {pipelines.map((entry) => {
+          {pipelines.map((entry, index) => {
             const shortNameId = `test-pipeline-short-name-${entry.id}`
+            const label = `${entry.name} · ${testStageLabel(entry.stageName)}`
             return (
               <Box key={entry.id} sx={{ display: 'flex', flexDirection: 'column', gap: 1, borderBottom: 1, borderColor: 'divider', pb: 1 }}>
-                <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1 }}>
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
                   <Typography variant="body-sm" sx={{ flex: 1, minWidth: 0 }}>
-                    {entry.name} · {testStageLabel(entry.stageName)} ({entry.kind}, {entry.orgName}/{entry.projectName})
+                    {label} ({entry.kind}, {entry.orgName}/{entry.projectName})
                   </Typography>
-                  <Button color="error" size="small" onClick={() => updatePipelinesDraft(pipelines.filter((item) => item.id !== entry.id))}>Remove</Button>
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flexShrink: 0 }}>
+                    <IconButton
+                      id={moveButtonId(entry.id, 'up')}
+                      size="small"
+                      label={`Move ${label} up`}
+                      disabled={index === 0}
+                      onClick={() => movePipeline(entry.id, 'up')}
+                    >
+                      <Icon href={svgArrowUp} />
+                    </IconButton>
+                    <IconButton
+                      id={moveButtonId(entry.id, 'down')}
+                      size="small"
+                      label={`Move ${label} down`}
+                      disabled={index === pipelines.length - 1}
+                      onClick={() => movePipeline(entry.id, 'down')}
+                    >
+                      <Icon href={svgArrowDown} />
+                    </IconButton>
+                    <Button color="error" size="small" onClick={() => updatePipelinesDraft(pipelines.filter((item) => item.id !== entry.id))}>Remove</Button>
+                  </Box>
                 </Box>
                 <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
                   <Typography variant="body-sm" color="text.secondary" render={<label htmlFor={shortNameId} />}>Short name</Typography>
@@ -365,7 +412,7 @@ export function TestsSettingsDialog({
                     placeholder={defaultTestPipelineShortName(entry.name)}
                     onChange={(event) => updateShortName(entry, event.target.value)}
                     onKeyDown={blurOnEnter}
-                    slotProps={{ htmlInput: { maxLength: TEST_SHORT_NAME_MAX_LENGTH, 'aria-label': `Short name for ${entry.name} · ${testStageLabel(entry.stageName)}` } }}
+                    slotProps={{ htmlInput: { maxLength: TEST_SHORT_NAME_MAX_LENGTH, 'aria-label': `Short name for ${label}` } }}
                     sx={{ width: 150, flexShrink: 0 }}
                   />
                 </Box>
