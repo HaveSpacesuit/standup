@@ -1,6 +1,6 @@
 # ADO Team Explorer
 
-ADO Team Explorer is a client-side Azure DevOps dashboard for team standup and quality-assurance tracking. It helps a team review current sprint work, monitor work-item flow, spot recently changed items, and surface pull requests that are not already attached to visible work items.
+ADO Team Explorer is a client-side Azure DevOps dashboard for team standup, quality-assurance tracking, and saved-query review. It helps a team review current sprint work, monitor work-item flow, spot recently changed items, review Azure DevOps queries, and surface pull requests that are not already attached to visible work items.
 
 The app is a browser-based React + TypeScript single-page app. It does not have a backend service; it calls the Azure DevOps REST API directly from the browser using a personal access token (PAT).
 
@@ -19,7 +19,7 @@ The default view is a standup-style Kanban board that:
 
 All settings/options dialogs use **Save** to apply pending changes and close. **Cancel**, Escape,
 or clicking outside the dialog discards the entire draft; reopening starts from the applied settings.
-This includes global Settings and Development, QA, Triage, Backlog, and Test options. Editing options
+This includes global Settings and Development, QA, Triage, Queries, Backlog, and Test options. Editing options
 does not change the current view or persist settings until Save.
 
 In Development options, a tag rule's typed match updates the draft once typing pauses, on Enter,
@@ -142,15 +142,15 @@ same testers as the QA page), holding the QA page's items assigned to them. Thes
 during standup, load QA data only while the option is on, and don't count toward the Needs
 attention bar. The setting is saved per team and included in team exports.
 
-Development opens on the Developers board, Quality Assurance on Testers, Triage on Table, Backlog on List, and Tests
-on Rows. Turn on Settings > Display > "Remember last page and view" to return to your last page when opening the site
+Development opens on the Developers board, Quality Assurance on Testers, Triage on Table, Queries on Inbox,
+Backlog on List, and Tests on Rows. Turn on Settings > Display > "Remember last page and view" to return to your last page when opening the site
 without a page route, and reopen each page on its last view, such as Sprint, Flow, Inbox, Map, or Calendar.
 An explicit page route always takes precedence. When off, the site opens on Development unless a route specifies
 another page. The setting, last page, and each page's last view are saved in this browser, not in team exports.
 
 Settings > Display > **Auto-refresh current page** is off by default. When enabled, its interval defaults to
 15 minutes and accepts positive whole minutes. Both choices are saved in local storage (`standup:auto-refresh`),
-not in team exports. Development, Quality Assurance, Triage, Backlog, and Tests each use their own last-refresh time
+not in team exports. Development, Quality Assurance, Triage, Queries, Backlog, and Tests each use their own last-refresh time
 (per team where applicable). Only the current page refreshes when its data reaches that age; navigating to a
 page with older data refreshes it on entry. Manual refresh resets that page's clock, and an in-progress load
 is never overlapped. Failed automatic refreshes retain the normal error display and wait an interval before
@@ -561,6 +561,70 @@ or options never shows the prior query's results as current. Older team exports 
 options use the defaults. Unreadable saved Triage options produce an error and suspend loading;
 the original data is retained until you explicitly save replacement options.
 
+### Queries view
+
+Queries sits between Triage and Backlog in the navigation rail. It runs existing flat-list queries from the selected
+Azure DevOps project; it does not create queries, build WIQL, or constrain results to the selected team's area or
+iteration. Add a query from **Add query…** at the end of the query picker, or **Add a query** when none is pinned, by
+searching its name or pasting a query ID or Azure DevOps link. Search covers every folder
+in the project and lists the first 50 matching queries; refine the search when there are more. Tree and
+direct-link queries are not supported. The query definition stays in Azure DevOps, so edit its filters and columns
+there, then refresh here to load the latest results.
+
+The toolbar follows the Triage page's layout. The query picker beside the page title switches between the team's
+pinned queries, followed by the count and quick filter. **Open in ADO** opens the selected query in Azure DevOps in a
+new tab, to edit its definition or make bulk changes. View, Team, **Query options**, the sync status, and Refresh sit on
+the right. Query options also holds **Unpin this query**.
+
+Queries opens on **Inbox** by default. **New to this query today** lists items not present in the previous day's
+reviewed results, regardless of Created Date; older results stay collapsed under **Show earlier in this query**.
+The first visit establishes a baseline without marking existing results as new. Later additions on that same day
+remain New until **Mark seen**, beside the New group's heading, resets the baseline. **Table** lists every result for a deeper review. In either
+view, select a column header to sort; until then rows keep the query's order, and Inbox sorts within each group.
+
+A **Signals** bar above the results works like the Backlog's Needs attention bar, with chips for New, Quiet, No
+linked work, Waiting, and Touched this week. An item is Quiet once it has gone without a change for the threshold,
+seven days by default, unless it has a Waiting tag. **Query options** lets you change the threshold and set the tags
+that mean Waiting; the Waiting chip appears only when tags are set. Touched this week means the last seven days,
+independent of the Quiet threshold. Each chip counts the items the quick filter leaves and fades when none match. No
+linked work shows "…" until the results' links finish loading in the background; if they cannot be loaded, an alert
+offers Retry. Saving an item reads its links again, so the count stays current. Pressing a chip dims the other items
+without hiding or reordering them, says how many items it highlights, and in Inbox adds "· N match" to each group,
+which counts the matches in a collapsed group too. A dimmed row comes back to full strength on hover or focus.
+Pressing the chip again, or **Clear**, turns it off. A refresh keeps the pressed chip and column sort; switching
+queries or teams, or leaving the page, resets them.
+
+The table keeps the query's selected columns, except Tags: each item's tags already show beside its title in the
+Work item column. Created Date shows as **Age** and Changed Date as **Last change**, each
+the time since that date with the date in its tooltip; Last change turns amber when the item is Quiet. Signals sit as
+small labels under the title: **Waiting** for an item with a Waiting tag, **New** in Table (Inbox already groups new
+items), and **Quiet** with its days when the query has no visible Changed Date column. Hide or reorder columns in
+Query options; the Work item column stays visible. Known ADO fields use the app's existing inline editors.
+
+As on the Backlog, each row's **Reload**, **Edit** (⋯), and eye buttons follow the title in the Work item cell, shown
+while the row is hovered or focused, and always on touch screens; the eye stays shown while its item is previewed.
+Edit, right-click, Shift+F10, or the Menu key opens the item's menu, which edits fields, adds links, and reloads from
+Azure DevOps through the same work-item flows as other pages. Select a row, or its eye button, to read the item in a
+panel beside the results, like the Backlog's preview: clicks on the row's links and buttons, modified clicks, and
+selecting text do not preview; the **Down** and **Up** arrows preview the next and previous item as listed (sorted,
+and in Inbox the New group, then the earlier group while it is shown), **O** opens the item in Azure DevOps, and
+**Esc** closes the panel. The panel's header shows the item's ID and title, then its state, assignee, age, and last
+change, followed by its text, attachments, comments, and links from Azure DevOps. An item that leaves the query on
+refresh stays in the panel as **No longer in this query** until **Down** moves on. The panel shares its width with the
+Triage and Backlog previews, and switching queries or teams closes it.
+
+Like the Backlog and Triage tables, the columns have fixed widths and their text wraps. The Work item column takes the
+spare width, fields the app draws (Assigned To, State, Age, Last change, Priority, Severity, Effort) use the same widths
+as the other tables, and any other column fits its longest value up to 240px, wrapping beyond that. Long column names
+wrap between words. The table scrolls sideways only when the Work item column would be narrower than 360px.
+
+Pinned queries are saved per team in this browser and included in team exports. Importing an export replaces the
+team's pinned queries; exports made before pinning existed leave them unchanged. Switching the selected team switches
+to that team's pinned queries. Each query's display options and daily result history are saved in this browser,
+scoped to the Azure DevOps organization, project, and query, and are not in team exports. Query options >
+**Mark everything as seen** sets the current result IDs as the next daily baseline.
+The Queries page supports the global auto-refresh setting while it is active.
+
 ### Backlog view
 
 The Backlog page ranks the selected team's open bugs by development value. It queries only Bugs (no PBIs) under the team's area path, across all sprints, and leaves out bugs in a closed, done, or removed state: those in the Bug type's Completed or Removed state categories, or Closed, Done, Removed, and Completed by name if the type reports none. The header is similar to Quality Assurance's: it has the bug count ("43 bugs", or "12 of 43 bugs" while the quick filter hides some), a quick filter, a **Plan a sprint** button, a **View** toggle for List or Map, the team selector (its menu ends with **Manage team**), a Backlog options button, a "Synced 5m ago" label once the backlog has loaded fresh from Azure DevOps, and a Refresh button that spins while the backlog loads.
@@ -737,8 +801,8 @@ Run the Tests data regression tests with `node --experimental-strip-types --test
 ### Editing work items
 
 Work items can be edited and reloaded where they are listed: Development (Developers and Sprint),
-Quality Assurance (Testers and Flow), Triage (Table and Inbox), Backlog (List), and the Triage and
-Backlog preview panels. The fields are State, Assigned To, Iteration (the sprint), Effort
+Quality Assurance (Testers and Flow), Triage (Table and Inbox), Backlog (List), Queries (Table and
+Inbox), and the Triage, Backlog, and Queries preview panels. The fields are State, Assigned To, Iteration (the sprint), Effort
 (`Microsoft.VSTS.Scheduling.Effort`), Severity, Impact (the Priority field), Tags, and Title.
 Severity is offered for Bugs and items that already have one, and Effort for everything except Tasks
 without one. Pull request cards have no fields to edit, but can be reloaded and have a menu.
@@ -873,7 +937,7 @@ Each team profile includes the Azure DevOps organization, project, area path, it
 src/
   App.tsx                  # top-level app shell and persistence
   ado/                     # Azure DevOps API helpers and query logic
-  features/standup/        # board, QA, Backlog, Tests, and team-management UI
+  features/standup/        # board, QA, Triage, Queries, Backlog, Tests, and team-management UI
   adoAuth.ts               # PAT storage and validation
   appSettings.ts           # persisted app settings and team profiles
   teamDataTransfer.ts      # team export/import helpers
@@ -1006,9 +1070,9 @@ Unreadable saved team profiles or QA options produce a recovery warning. Only re
 - member filter for the current board
 - hidden-tag filters persisted per team
 - board toggles for work-item types and sprint scope
-- keyboard shortcut: / or Ctrl/Cmd + F focuses the quick filter on Development, Quality Assurance, and Backlog
+- keyboard shortcut: / or Ctrl/Cmd + F focuses the quick filter on Development, Quality Assurance, Queries, and Backlog
 - keyboard shortcut: Ctrl + Up/Down cycles the Development member filter, or moves between speakers during a standup
-- navigation between Development, Quality Assurance, Backlog, and Tests pages
+- navigation between Development, Quality Assurance, Triage, Queries, Backlog, and Tests pages
 
 ### Pull request behavior
 

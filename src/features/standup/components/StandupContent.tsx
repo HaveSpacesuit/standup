@@ -6,10 +6,12 @@ import { QualityAssurancePage } from '../pages/QualityAssurancePage'
 import { TeamAssignmentsPage } from '../pages/TeamAssignmentsPage'
 import { TestsPage } from '../pages/TestsPage'
 import { TriagePage } from '../pages/TriagePage'
+import { QueriesPage } from '../pages/QueriesPage'
 import { ContentErrorBoundary } from './ContentErrorBoundary'
 
 type TeamAssignmentsPageProps = ComponentProps<typeof TeamAssignmentsPage>
 type QualityAssurancePageProps = ComponentProps<typeof QualityAssurancePage>
+type QueriesPageProps = ComponentProps<typeof QueriesPage>
 
 type StandupContentProps = {
   activeView: AppView
@@ -19,6 +21,7 @@ type StandupContentProps = {
   backlogPageProps: ComponentProps<typeof BacklogPage>
   triagePageProps: ComponentProps<typeof TriagePage>
   testsPageProps: ComponentProps<typeof TestsPage>
+  queriesPageProps: QueriesPageProps
 }
 
 export function StandupContent({
@@ -29,6 +32,7 @@ export function StandupContent({
   backlogPageProps,
   triagePageProps,
   testsPageProps,
+  queriesPageProps,
 }: StandupContentProps) {
   const [testsVisited, setTestsVisited] = useState(activeView === 'tests')
   useEffect(() => {
@@ -53,6 +57,8 @@ export function StandupContent({
           <BacklogPage {...backlogPageProps} />
         ) : activeView === 'triage' ? (
           <TriagePage key={triagePageProps.selectedTeamId} {...triagePageProps} />
+        ) : activeView === 'queries' ? (
+          <QueriesPage key={queriesPageProps.selectedTeamId} {...queriesPageProps} />
         ) : null}
       </ContentErrorBoundary>
       {(testsVisited || activeView === 'tests') && (

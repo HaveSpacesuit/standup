@@ -14,7 +14,8 @@ export type AttentionBarFacet<Key extends string> = {
 }
 
 type AttentionBarProps<Key extends string> = {
-  facetCounts: Record<Key, number>
+  /** Each facet's count, or null while it is still being counted, such as when the facet needs data still loading. */
+  facetCounts: Record<Key, number | null>
   /** How many items the highlight is out of, such as the cards on the board. */
   totalItems: number
   activeFacet: Key | null
@@ -24,6 +25,8 @@ type AttentionBarProps<Key extends string> = {
   facets: readonly AttentionBarFacet<Key>[]
   /** The item noun, singular then plural, for counts such as "3 of 12 cards highlighted". */
   itemNoun?: readonly [string, string]
+  /** The bar's name, beside its flag. */
+  label?: string
 }
 
 const CARD_NOUN = ['card', 'cards'] as const
@@ -43,6 +46,7 @@ export function AttentionBar<Key extends string>({
   onChange,
   facets,
   itemNoun = CARD_NOUN,
+  label = 'Needs attention',
 }: AttentionBarProps<Key>) {
   const labelId = useId()
   const activeLabel = facets.find((facet) => facet.key === activeFacet)?.label
@@ -76,12 +80,13 @@ export function AttentionBar<Key extends string>({
           sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75, mr: 0.5, fontWeight: 700, whiteSpace: 'nowrap' }}
         >
           <Icon href={svgFlag} style={{ color: 'var(--stratakit-color-icon-neutral-secondary)' }} />
-          Needs attention
+          {label}
         </Typography>
         {facets.map((facet) => {
           const count = facetCounts[facet.key]
+          const counting = count === null
           const pressed = activeFacet === facet.key
-          const disabled = count === 0 && !pressed
+          const disabled = (counting || count === 0) && !pressed
 
           return (
             <AppTooltip key={facet.key} title={facet.description} placement="bottom">
@@ -97,7 +102,7 @@ export function AttentionBar<Key extends string>({
                 slotProps={{
                   label: {
                     'aria-pressed': pressed,
-                    'aria-label': `${facet.label}, ${formatItems(count)}`,
+                    'aria-label': `${facet.label}, ${counting ? 'still counting' : formatItems(count)}`,
                   },
                 }}
                 label={(
@@ -116,7 +121,7 @@ export function AttentionBar<Key extends string>({
                     />
                     <Box component="span" sx={{ fontWeight: pressed ? 600 : undefined }}>{facet.label}</Box>
                     <Box component="span" sx={{ fontWeight: 650, fontVariantNumeric: 'tabular-nums', color: disabled ? undefined : 'text.secondary' }}>
-                      {count}
+                      {counting ? '…' : count}
                     </Box>
                   </Box>
                 )}

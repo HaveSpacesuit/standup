@@ -29,6 +29,7 @@ import svgDeveloper from '@stratakit/icons/developer.svg'
 import svgInspection from '@stratakit/icons/inspection.svg'
 import svgCategory from '@stratakit/icons/category.svg'
 import svgIssueReport from '@stratakit/icons/issue-report.svg'
+import svgFind from '@stratakit/icons/find.svg'
 import svgChartLine from '@stratakit/icons/chart-line.svg'
 import svgBinder from '@stratakit/icons/binder.svg'
 import svgConfiguration from '@stratakit/icons/configuration.svg'
@@ -492,6 +493,15 @@ export function AppNavigationRail({
               label="Triage"
               icon={`${svgCategory}#icon-large`}
               active={activeView === 'triage'}
+              style={{inlineSize: 'unset'}}
+            />
+          </NavigationRail.ListItem>
+          <NavigationRail.ListItem>
+            <NavigationRail.Anchor
+              href="#queries"
+              label="Queries"
+              icon={`${svgFind}#icon-large`}
+              active={activeView === 'queries'}
               style={{inlineSize: 'unset'}}
             />
           </NavigationRail.ListItem>

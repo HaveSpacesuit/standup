@@ -8,6 +8,7 @@ import type { QaOptions } from '../utils/qaOptions'
 import { createDefaultAssignmentOptions, createDefaultQaOptions } from '../utils/standupOptionDefaults'
 import { loadStoredTagRulesForTeam } from './useBoardPreferences'
 import { createDefaultTriageOptions, type TriageOptions, type TriageSettings } from '../utils/triageOptions'
+import { loadPinnedQueryIds, pinnedQueriesStorageKey } from '../utils/savedQueries'
 import { validateTeamProfile } from '../utils/teamProfileValidation'
 
 type UseTeamDataTransferActionsArgs = {
@@ -71,6 +72,7 @@ export function useTeamDataTransferActions({
       qaOptions: importedData?.qaOptions ?? qaOptionsByTeam[teamId] ?? createDefaultQaOptions(),
       backlogOptions: importedData?.backlogOptions ?? backlogOptionsByTeam[teamId] ?? createDefaultBacklogOptions(),
       triageOptions: importedData?.triageOptions ?? triageSettingsByTeam[teamId]?.options ?? createDefaultTriageOptions(),
+      pinnedQueryIds: importedData?.pinnedQueryIds ?? loadPinnedQueryIds(teamProfile),
     })
     const exportText = serializeTeamDataExport(exportPayload)
     const blob = new Blob([exportText], { type: 'application/json' })
@@ -106,6 +108,9 @@ export function useTeamDataTransferActions({
     setBacklogOptionsForTeam(importedTeamId, importedData.backlogOptions)
     setTriageOptionsForTeam(importedTeamId, importedData.triageOptions)
     setTagRulesForTeam(importedTeamId, importedData.assignmentTagRules)
+    if (importedData.pinnedQueryIds) {
+      localStorage.setItem(pinnedQueriesStorageKey(importedTeamId), JSON.stringify(importedData.pinnedQueryIds))
+    }
     onTeamChange(importedTeamId)
   }, [
     onTeamChange,

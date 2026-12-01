@@ -20,7 +20,7 @@ import { AddParentButton, EditableFieldButton, EditTagsButton, WorkItemActions }
 import { getEditableRowProps, useWorkItemEditing } from './workItemEditingContext'
 import { revealPreviewToggles, type PreviewControls } from './workItemPreviewDisplay'
 import { WorkItemTitle } from './WorkItemTitle'
-import { workItemTitleCellSx } from './workItemTableDisplay'
+import { stickyHeadCellSx, workItemTitleCellSx } from './workItemTableDisplay'
 
 const TITLE_COLUMN_MIN_WIDTH = 360
 
@@ -46,8 +46,6 @@ const COLUMNS: readonly TriageColumn[] = [
 // Rows leave and return as the quick filter changes, so fixed columns keep the table from shifting under the pointer.
 const tableSx: SxProps<Theme> = { tableLayout: 'fixed' }
 
-// Sticks 1px above the scroller's edge, as on Backlog, so Chromium's rounding never shows a row behind the header.
-const headCellSx: SxProps<Theme> = { bgcolor: 'background.paper', whiteSpace: 'nowrap', top: '-1px', zIndex: 3 }
 const noWrapSx: SxProps<Theme> = { whiteSpace: 'nowrap' }
 const wrapSx: SxProps<Theme> = { overflowWrap: 'anywhere' }
 const titleRowSx: SxProps<Theme> = { display: 'flex', alignItems: 'flex-start', gap: 1, '& > .row-tools': { ml: 'auto', my: -0.5 } }
@@ -118,7 +116,7 @@ export function TriageTable({
         <TableHead>
           <TableRow>
             {columns.map((column) => (
-              <TableCell key={column.key} scope="col" align={column.align} sx={headCellSx}>
+              <TableCell key={column.key} scope="col" align={column.align} sx={stickyHeadCellSx}>
                 {column.tip ? <AppTooltip title={column.tip} describeChild><span>{column.label}</span></AppTooltip> : column.label}
               </TableCell>
             ))}

@@ -50,6 +50,8 @@ import {
 import { getTriageQueryOptions, hasTriageRules, parseTriageOptions, type TriageQueryOptions } from '../features/standup/utils/triageOptions'
 import { fetchAttentionItems } from './workItemsApi'
 import { parseAttentionTags } from '../features/standup/utils/attentionTags'
+import { fetchSavedQuery, fetchSavedQueryLinks, fetchSavedQueryNames, fetchSavedQueryResults, searchSavedQueries } from './savedQueriesApi'
+import type { SavedQueryNames, SavedQueryResults, SavedQuerySearchResult, SavedQuerySummary, SavedQueryWorkItemLink } from './savedQueriesApi'
 
 export type { BacklogBug, ClosedBug, CurrentIterationInfo, IterationWindowInfo, TeamIterationOption, TeamMember, WorkItemSummary, WorkItemPullRequestSummary, ResolvedWorkItemAssignee, WorkItemUpdate } from './types'
 export type { ProjectWorkItemState } from './workItemTypesApi'
@@ -423,6 +425,51 @@ export class AdoQueryEngine {
     const key = `${team.id}:${orgProjectCacheKey(team)}:${id}`
     if (!this.workItemPreviewCache.has(key)) dropOldest(this.workItemPreviewCache, WORK_ITEM_PREVIEW_CACHE_LIMIT)
     return this.getOrLoadCached(this.workItemPreviewCache, key, () => fetchWorkItemPreview(this.client, team, id))
+  }
+
+  /** Saved queries in the selected project whose names match `search`, capped at ADO's first page of matches. */
+  async searchSavedQueries(
+    team: Pick<TeamProfile, 'orgName' | 'projectName'>,
+    search: string,
+    signal?: AbortSignal,
+  ): Promise<SavedQuerySearchResult> {
+    return searchSavedQueries(this.client, team, search, signal)
+  }
+
+  /** Display names for pinned queries; any that cannot be read are left out. */
+  async getSavedQueryNames(
+    team: Pick<TeamProfile, 'orgName' | 'projectName'>,
+    ids: readonly string[],
+    signal?: AbortSignal,
+  ): Promise<SavedQueryNames> {
+    return fetchSavedQueryNames(this.client, team, ids, signal)
+  }
+
+  /** A saved query's definition, without running it. */
+  async getSavedQuery(
+    team: Pick<TeamProfile, 'orgName' | 'projectName'>,
+    id: string,
+    signal?: AbortSignal,
+  ): Promise<SavedQuerySummary> {
+    return fetchSavedQuery(this.client, team, id, signal)
+  }
+
+  /** Runs a saved flat query and reads its dynamic fields in bounded batches. */
+  async getSavedQueryResults(
+    team: Pick<TeamProfile, 'orgName' | 'projectName'>,
+    id: string,
+    signal?: AbortSignal,
+  ): Promise<SavedQueryResults> {
+    return fetchSavedQueryResults(this.client, team, id, signal)
+  }
+
+  /** Reads the linked work items after the query result is available. */
+  async getSavedQueryLinks(
+    team: Pick<TeamProfile, 'orgName'>,
+    ids: readonly number[],
+    signal?: AbortSignal,
+  ): Promise<Record<number, SavedQueryWorkItemLink[]>> {
+    return fetchSavedQueryLinks(this.client, team, ids, signal)
   }
 
   /**

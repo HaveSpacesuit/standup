@@ -202,6 +202,7 @@ for (const [hash, expectedView] of [
   ['development', 'development'],
   ['qa-activity', 'qa-activity'],
   ['backlog', 'backlog'],
+  ['queries', 'queries'],
   ['tests', 'tests'],
   ['unknown-page', 'development'],
 ]) {

@@ -15,7 +15,7 @@ import { getEditableRowProps, useWorkItemEditing } from './workItemEditingContex
 import { WorkItemTitle } from './WorkItemTitle'
 import { TERTIARY_TEXT_COLOR } from './developmentCardDisplay'
 import { revealPreviewToggles, type PreviewControls } from './workItemPreviewDisplay'
-import { METER_TRACK_COLOR, workItemTitleCellSx } from './workItemTableDisplay'
+import { METER_TRACK_COLOR, dimmedRowsSx, stickyHeadCellSx, workItemTitleCellSx, workItemTitleRowSx } from './workItemTableDisplay'
 import { isPreviewRowClick } from '../hooks/usePreviewPanel'
 import { UNASSIGNED_LABEL } from '../utils/backlogFilter'
 import type { BacklogTierThresholds } from '../utils/backlogOptions'
@@ -131,25 +131,11 @@ const pickCellSx: SxProps<Theme> = { width: 36, pr: 0, boxShadow: TIER_BAR_SHADO
 const runningCellSx: SxProps<Theme> = { whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }
 
 const bugCellSx: SxProps<Theme> = { ...workItemTitleCellSx, minWidth: BUG_COLUMN_MIN_WIDTH }
-// The title shrinks first, so a compact row's title still ends in an ellipsis before the preview button.
-const bugTitleRowSx: SxProps<Theme> = {
-  display: 'flex',
-  alignItems: 'flex-start',
-  gap: 1,
-  '& > *': { minWidth: 0 },
-  '& > .preview-toggle, & > .work-item-actions': { flex: 'none', ml: 'auto', my: -0.5 },
-  '& > .work-item-actions + .preview-toggle': { ml: 0 },
-}
 // Rows open the preview when clicked, and stop clear of both sticky headers (columns, then tier) when the arrows scroll.
 const previewBodySx: SxProps<Theme> = {
   ...revealPreviewToggles('& > tr'),
   '& > tr[data-preview-id]': { cursor: 'pointer', scrollMarginTop: 'calc(var(--backlog-head-height, 37px) + 40px)' },
 }
-
-// The scroller sits at a fractional offset (the app's 0.8px hairlines), and Chromium can snap a stuck header 1-2px
-// below the scroller's clip edge, exposing the row scrolled behind it. Sticking 1px above the edge keeps the header
-// flush with the clip. Larger offsets are worse: the clip's own rounding then decides where the header is visible.
-const headCellSx: SxProps<Theme> = { bgcolor: 'background.paper', whiteSpace: 'nowrap', top: '-1px', zIndex: 3 }
 
 const SEVERITY_ASSUMED_TIP = 'Severity is not set, so the Value counts it as 4 - Low, and the bug may rank too low.'
 const IMPACT_ASSUMED_TIP = 'Impact (the Priority field) is not set, so the Value counts it as 4: few users hit it.'
@@ -251,7 +237,7 @@ export function BugEffort({ effort }: { effort: number | undefined }) {
 
 const tierHeadCellSx: SxProps<Theme> = {
   position: 'sticky',
-  // The column header sticks 1px above the scroller's edge (see headCellSx), so its bottom is 1px short of its height.
+  // The column header sticks 1px above the scroller's edge (see stickyHeadCellSx), so its bottom is 1px short of its height.
   top: 'calc(var(--backlog-head-height, 37px) - 1px)',
   // Above the badges in the rows (MUI gives them z-index 1) and below the column header.
   zIndex: 2,
@@ -463,7 +449,7 @@ const BacklogRow = memo(function BacklogRow({
       <TableCell sx={noWrapSx}><BugValue bug={bug} /></TableCell>
       <TableCell sx={bugCellSx}>
         {preview || editing ? (
-          <Box sx={bugTitleRowSx}>
+          <Box sx={workItemTitleRowSx}>
             {title}
             <WorkItemActions item={item} />
             {preview ? <PreviewToggleButton id={bug.id} selected={selected} panelId={preview.panelId} onToggle={preview.onToggle} /> : null}
@@ -605,12 +591,7 @@ function CutLine({ used, budget, count, columnCount }: { used: number; budget: n
 const tableSx: SxProps<Theme> = {
   // Rows leave the DOM when their tier collapses; only the Bug column should absorb spare width.
   tableLayout: 'fixed',
-  '& tr[data-emphasis="dim"] > td': {
-    opacity: 0.35,
-    filter: 'grayscale(0.6)',
-    transition: 'opacity 120ms ease, filter 120ms ease',
-  },
-  '& tr[data-emphasis="dim"]:hover > td, & tr[data-emphasis="dim"]:focus-within > td': { opacity: 1, filter: 'none' },
+  ...dimmedRowsSx,
   // A translucent tint, so the row's hover color still shows through a pick.
   '& tr[data-picked] > td': { bgcolor: 'color-mix(in srgb, var(--stratakit-color-bg-accent-base) 9%, transparent)' },
   '& .backlog-pick': { display: 'inline-flex', borderRadius: '4px', verticalAlign: 'middle' },
@@ -679,7 +660,7 @@ export const BacklogTable = memo(function BacklogTable({
           <TableHead>
             <TableRow>
               {columns.map((column) => (
-                <TableCell key={column.key} align={column.align} sx={headCellSx}>
+                <TableCell key={column.key} align={column.align} sx={stickyHeadCellSx}>
                   {column.tip ? (
                     <Tooltip title={column.tip} describeChild>
                       <span>{column.label}</span>

@@ -70,7 +70,7 @@ export type WorkItemApiItem = {
     'Microsoft.VSTS.Scheduling.StoryPoints'?: unknown
     'Microsoft.VSTS.Scheduling.Size'?: unknown
     'System.Parent'?: unknown
-  }
+  } & Record<string, unknown>
   /** Only when the item is read with its relations expanded. */
   relations?: WorkItemRelation[]
 }
@@ -489,7 +489,7 @@ async function fetchWorkItemsByWiql(
   return fetchWorkItemSummariesByIds(client, team, ids, signal)
 }
 
-async function fetchWorkItemSummariesByIds<T extends WorkItemSummary = WorkItemSummary>(
+export async function fetchWorkItemSummariesByIds<T extends WorkItemSummary = WorkItemSummary>(
   client: AdoRequestClient,
   team: Pick<TeamProfile, 'orgName' | 'projectName'>,
   ids: number[],

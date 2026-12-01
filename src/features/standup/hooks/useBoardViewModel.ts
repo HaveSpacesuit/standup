@@ -60,6 +60,8 @@ type UseBoardViewModelArgs = {
 }
 
 type UseBoardViewModelResult = {
+  /** Shared Azure DevOps engine used by all pages for data loading, preview, and edits. */
+  queryEngine: AdoQueryEngine | null
   qaAttention: AttentionItemsState
   qaAttentionPreview: WorkItemPreviewSource | null
   projectWorkItemStatesByType: ProjectWorkItemTypeInfo['statesByType']
@@ -631,7 +633,7 @@ export function useBoardViewModel({
   useAutoRefresh({
     options: autoRefresh,
     // A close-out reloads once it finishes; a refresh partway through would show half-moved lanes.
-    active: activeView !== 'tests' && Boolean(pat && selectedTeam) && (activeView !== 'triage' || (hasTriageRules(triageOptions) && !triageSettings?.error)) && !sprintCloseout.running,
+    active: activeView !== 'tests' && activeView !== 'queries' && Boolean(pat && selectedTeam) && (activeView !== 'triage' || (hasTriageRules(triageOptions) && !triageSettings?.error)) && !sprintCloseout.running,
     scope: `${activeView}:${activeView === 'triage' ? triageScope : selectedTeamId}`,
     syncedAt: activeView === 'triage' ? triageSyncedAt : activeView === 'backlog' ? backlogSyncedAt : activeView === 'qa-activity' ? qaSyncedAt : teamDataSyncedAt,
     isLoading: activeView === 'triage' ? triageLoading : activeView === 'backlog' ? backlogBugsLoading : activeView === 'qa-activity' ? teamIterationsLoading || qaBucketsLoading || qaAttention.loading : isTeamDataLoading,
@@ -639,6 +641,7 @@ export function useBoardViewModel({
   })
 
   return {
+    queryEngine: dataQueryEngine,
     qaAttention,
     qaAttentionPreview,
     projectWorkItemStatesByType,

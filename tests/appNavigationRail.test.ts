@@ -86,6 +86,8 @@ const { qaOptionsStorageKey } = await server.ssrLoadModule('/src/features/standu
 const { assignmentOptionsStorageKey } = await server.ssrLoadModule('/src/features/standup/utils/assignmentOptions.ts')
 const { backlogOptionsStorageKey } = await server.ssrLoadModule('/src/features/standup/utils/backlogOptions.ts')
 const { triageOptionsStorageKey } = await server.ssrLoadModule('/src/features/standup/utils/triageOptions.ts')
+const { pinnedQueriesStorageKey } = await server.ssrLoadModule('/src/features/standup/utils/savedQueries.ts')
+const QUERY_ID = '348eb859-5ad0-4ced-a9b2-93b37077a2f5'
 const { tagRulesStorageKey, SELECTED_TEAM_STORAGE_KEY } = await server.ssrLoadModule('/src/features/standup/hooks/useBoardPreferences.ts')
 const { useBoardPreferences: renderBoardPreferences } = await server.ssrLoadModule('/src/features/standup/hooks/useBoardPreferences.ts')
 const { getPatSessionSignal } = await server.ssrLoadModule('/src/adoAuth.ts')
@@ -409,7 +411,7 @@ test('production hooks preserve real storage on Cancel and Save imported options
   const thirdTeam = { ...team, id: 'three', displayName: 'Three' }
   const imported = buildTeamDataExport({
     teamProfile: thirdTeam, assignmentOptions: createDefaultAssignmentOptions(),
-    qaOptions: { ...createDefaultQaOptions(), lookbackDays: 42 }, assignmentTagRules: [],
+    qaOptions: { ...createDefaultQaOptions(), lookbackDays: 42 }, assignmentTagRules: [], pinnedQueryIds: [QUERY_ID],
   })
   const importDraft = async (data: unknown) => {
     ui.tab('teams')
@@ -438,6 +440,7 @@ test('production hooks preserve real storage on Cancel and Save imported options
   for (const key of [assignmentOptionsStorageKey('three'), backlogOptionsStorageKey('three'), triageOptionsStorageKey('three'), tagRulesStorageKey('three')]) {
     assert.notEqual(localStorage.getItem(key), null)
   }
+  assert.deepEqual(JSON.parse(localStorage.getItem(pinnedQueriesStorageKey('three'))!), [QUERY_ID])
   assert.equal(localStorage.getItem(SELECTED_TEAM_STORAGE_KEY), 'three', 're-importing a team selects the latest imported team only after Save')
   const state = renderState()
   assert.equal(state.teamProfiles[1].displayName, 'Edited imported team')
@@ -447,6 +450,7 @@ test('production hooks preserve real storage on Cancel and Save imported options
 
 test('production export downloads draft/new team configuration and staged recovery options without writing storage', async (t) => {
   const { transfer, snapshot } = productionSettings(t)
+  localStorage.setItem(pinnedQueriesStorageKey(team.id), JSON.stringify([QUERY_ID]))
   const before = snapshot()
   const newTeam = { ...team, id: 'new-team', displayName: 'Draft team' }
   const imported = buildTeamDataExport({
@@ -473,6 +477,7 @@ test('production export downloads draft/new team configuration and staged recove
   assert.throws(() => transfer.handleExportTeamData(team.id, team), /saved Triage options error/)
   transfer.handleExportTeamData(team.id, { ...team, displayName: 'Recovery draft' }, { ...imported, teamProfile: team })
   assert.equal(JSON.parse(await downloaded!.text()).teamProfile.displayName, 'Recovery draft')
+  assert.deepEqual(JSON.parse(await downloaded!.text()).pinnedQueryIds, [QUERY_ID], 'a staged import without pins keeps the saved pins')
   transfer.handleExportTeamData(newTeam.id, { ...newTeam, displayName: 'Edited draft' }, imported)
   const result = JSON.parse(await downloaded!.text())
   assert.equal(result.teamProfile.displayName, 'Edited draft')
@@ -543,6 +548,7 @@ test('a late global Save failure rolls back imports, deletions, preferences and 
   const { ui, dom, snapshot, runtimeSnapshot } = productionSettings(t)
   localStorage.setItem('standup:azdo-pat', 'legacy-pat')
   localStorage.setItem(tagRulesStorageKey(team.id), '[{"id":"old","tag":"Blocked","action":"Blocked"}]')
+  localStorage.setItem(pinnedQueriesStorageKey(team.id), JSON.stringify([QUERY_ID]))
   localStorage.setItem(`standup:triage-visits:${team.id}`, '{"old":"visit"}')
   const before = snapshot()
   const beforeRuntime = runtimeSnapshot()
@@ -619,6 +625,7 @@ test('a late global Save failure rolls back imports, deletions, preferences and 
   assert.equal(localStorage.getItem('standup:azdo-pat'), null)
   assert.equal(localStorage.getItem(qaOptionsStorageKey(team.id)), null)
   assert.equal(localStorage.getItem(tagRulesStorageKey(team.id)), null)
+  assert.equal(localStorage.getItem(pinnedQueriesStorageKey(team.id)), null)
   assert.equal(patSignal.aborted, true)
 })
 

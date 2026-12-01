@@ -6,6 +6,7 @@ import { parseImportedTeamData } from './teamDataTransfer'
 import { assignmentOptionsStorageKey, serializeAssignmentOptions } from './features/standup/utils/assignmentOptions'
 import { backlogOptionsStorageKey, serializeBacklogOptions } from './features/standup/utils/backlogOptions'
 import { qaOptionsStorageKey, serializeQaOptions } from './features/standup/utils/qaOptions'
+import { pinnedQueriesStorageKey } from './features/standup/utils/savedQueries'
 import { tagRulesStorageKey } from './features/standup/hooks/useBoardPreferences'
 import { triageOptionsStorageKey } from './features/standup/utils/triageOptions'
 
@@ -28,6 +29,7 @@ function seedDefaultTeamProfiles(): TeamProfile[] {
     localStorage.setItem(backlogOptionsStorageKey(teamId), serializeBacklogOptions(teamData.backlogOptions))
     localStorage.setItem(triageOptionsStorageKey(teamId), JSON.stringify(teamData.triageOptions))
     localStorage.setItem(tagRulesStorageKey(teamId), JSON.stringify(teamData.assignmentTagRules))
+    if (teamData.pinnedQueryIds) localStorage.setItem(pinnedQueriesStorageKey(teamId), JSON.stringify(teamData.pinnedQueryIds))
     seededProfiles.push(teamData.teamProfile)
   }
 

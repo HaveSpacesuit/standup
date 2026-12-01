@@ -31,6 +31,7 @@ import { SELECTED_TEAM_STORAGE_KEY, tagRulesStorageKey } from './useBoardPrefere
 import { loadTriageSettings, parseTriageOptions, triageOptionsStorageKey, type TriageOptions, type TriageSettings } from '../utils/triageOptions'
 import { triageNotDuplicatesStorageKey } from '../utils/triageNotDuplicates'
 import { triageVisitStorageKey } from '../utils/triageVisits'
+import { pinnedQueriesStorageKey } from '../utils/savedQueries'
 import { createDefaultAssignmentOptions } from '../utils/standupOptionDefaults'
 
 export type GlobalSettingsDraft = {
@@ -202,6 +203,7 @@ export function useStandupAppState(): UseStandupAppStateResult {
         localStorage.removeItem(triageVisitStorageKey(team.id))
         localStorage.removeItem(triageNotDuplicatesStorageKey(team.id))
         localStorage.removeItem(tagRulesStorageKey(team.id))
+        localStorage.removeItem(pinnedQueriesStorageKey(team.id))
       }
     }
 
@@ -315,7 +317,7 @@ export function useStandupAppState(): UseStandupAppStateResult {
         for (const key of [
           qaOptionsStorageKey(team.id), qaCardHighlightOptionsStorageKey(team.id), assignmentOptionsStorageKey(team.id),
           backlogOptionsStorageKey(team.id), triageOptionsStorageKey(team.id), triageVisitStorageKey(team.id),
-          triageNotDuplicatesStorageKey(team.id), tagRulesStorageKey(team.id),
+          triageNotDuplicatesStorageKey(team.id), tagRulesStorageKey(team.id), pinnedQueriesStorageKey(team.id),
         ]) write(key, null)
       }
     }
@@ -326,6 +328,7 @@ export function useStandupAppState(): UseStandupAppStateResult {
       write(backlogOptionsStorageKey(id), serializeBacklogOptions(data.backlogOptions))
       write(triageOptionsStorageKey(id), JSON.stringify(data.triageOptions))
       write(tagRulesStorageKey(id), JSON.stringify(data.assignmentTagRules))
+      if (data.pinnedQueryIds) write(pinnedQueriesStorageKey(id), JSON.stringify(data.pinnedQueryIds))
     }
     if (selectedTeamId !== draft.selectedTeamId) write(SELECTED_TEAM_STORAGE_KEY, selectedTeamId)
     if (draft.rememberLastView !== rememberLastView) write(REMEMBER_LAST_VIEW_STORAGE_KEY, String(draft.rememberLastView))

@@ -21,6 +21,7 @@ import { DEFAULT_ASSIGNMENT_SPRINT_FILTER, parseEffortSuggestions } from './feat
 import { DEFAULT_QA_LOOKBACK_DAYS, EMPTY_SPRINT_FILTER, normalizeQaLookbackDays } from './features/standup/utils/qaOptions'
 import { parseAttentionTags } from './features/standup/utils/attentionTags'
 import { createDefaultTriageOptions, parseTriageOptions, type TriageOptions } from './features/standup/utils/triageOptions'
+import { SAVED_QUERY_ID_PATTERN } from './features/standup/utils/savedQueries'
 
 export type TeamDataExport = {
   schemaVersion: 1
@@ -31,6 +32,8 @@ export type TeamDataExport = {
   qaOptions: QaOptions
   backlogOptions: BacklogOptions
   triageOptions: TriageOptions
+  /** Saved-query IDs pinned on the Queries page; absent in older exports, which leave a team's pins unchanged. */
+  pinnedQueryIds?: string[]
 }
 
 const VALID_TAG_RULE_ACTIONS = new Set<TagRuleAction>([
@@ -298,6 +301,13 @@ function parseImportedBacklogOptions(value: unknown): BacklogOptions {
   }
 }
 
+function parsePinnedQueryIds(value: unknown): string[] {
+  const message = 'Imported pinned queries must be an array of Azure DevOps query IDs.'
+  const ids = parseStringArray(value, message)
+  if (ids.some((id) => !SAVED_QUERY_ID_PATTERN.test(id))) throw new Error(message)
+  return [...new Set(ids.map((id) => id.toLowerCase()))]
+}
+
 export function buildTeamDataExport({
   teamProfile,
   assignmentOptions,
@@ -305,6 +315,7 @@ export function buildTeamDataExport({
   qaOptions,
   backlogOptions,
   triageOptions = createDefaultTriageOptions(),
+  pinnedQueryIds,
 }: Omit<TeamDataExport, 'schemaVersion' | 'exportedAt' | 'triageOptions'> & { triageOptions?: TriageOptions }): TeamDataExport {
   return {
     schemaVersion: 1,
@@ -315,6 +326,7 @@ export function buildTeamDataExport({
     qaOptions,
     backlogOptions,
     triageOptions,
+    ...(pinnedQueryIds ? { pinnedQueryIds } : {}),
   }
 }
 
@@ -350,5 +362,6 @@ export function parseImportedTeamData(jsonText: string): TeamDataExport {
     qaOptions: parseQaOptions(parsed.qaOptions),
     backlogOptions: parseImportedBacklogOptions(parsed.backlogOptions),
     triageOptions: parsed.triageOptions === undefined ? createDefaultTriageOptions() : parseTriageOptions(parsed.triageOptions),
+    ...(parsed.pinnedQueryIds === undefined ? {} : { pinnedQueryIds: parsePinnedQueryIds(parsed.pinnedQueryIds) }),
   }
 }

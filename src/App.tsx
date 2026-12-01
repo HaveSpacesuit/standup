@@ -29,6 +29,7 @@ function App({ colorScheme, onToggleColorScheme }: AppProps) {
   const qualityAssuranceQuickFilterInputRef = useRef<HTMLInputElement | null>(null)
   const backlogQuickFilterInputRef = useRef<HTMLInputElement | null>(null)
   const triageQuickFilterInputRef = useRef<HTMLInputElement | null>(null)
+  const queriesQuickFilterInputRef = useRef<HTMLInputElement | null>(null)
   const {
     teamProfiles,
     teamProfilesUnreadable,
@@ -56,6 +57,7 @@ function App({ colorScheme, onToggleColorScheme }: AppProps) {
   } = useStandupAppState()
 
   const {
+    queryEngine,
     qaAttention,
     qaAttentionPreview,
     projectWorkItemStatesByType,
@@ -210,6 +212,7 @@ function App({ colorScheme, onToggleColorScheme }: AppProps) {
       'qa-activity': qualityAssuranceQuickFilterInputRef,
       backlog: backlogQuickFilterInputRef,
       triage: triageQuickFilterInputRef,
+      queries: queriesQuickFilterInputRef,
     },
   })
 
@@ -378,6 +381,17 @@ function App({ colorScheme, onToggleColorScheme }: AppProps) {
           iterationsError: teamIterationsError,
           rememberLastView,
           preview: triagePreview,
+        }}
+        queriesPageProps={{
+          patConfigured,
+          autoRefresh,
+          queryEngine,
+          teamOptions: teamProfiles,
+          selectedTeamId,
+          onTeamChange,
+          teamManagementUrl,
+          quickFilterInputRef: queriesQuickFilterInputRef,
+          rememberLastView,
         }}
         backlogPageProps={{
           patConfigured,

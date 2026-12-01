@@ -12,7 +12,7 @@ export type TeamOption = TeamProfile
 const MANAGE_TEAM_VALUE = '__manage-team__'
 
 /** Select clones every child into an option, so this drops the injected props to stay a plain separator. */
-function TeamMenuSeparator() {
+export function SelectMenuSeparator() {
   return <Divider component="li" role="separator" />
 }
 
@@ -84,7 +84,7 @@ export function TeamToolbarControls({
                 {getTeamProfileLabel(team)}
               </MenuItem>
             )),
-            <TeamMenuSeparator key="manage-team-separator" />,
+            <SelectMenuSeparator key="manage-team-separator" />,
             <MenuItem key={MANAGE_TEAM_VALUE} value={MANAGE_TEAM_VALUE}>
               <Icon href={svgUserAdd} />
               Manage team

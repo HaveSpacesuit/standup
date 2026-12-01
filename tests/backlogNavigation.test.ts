@@ -97,13 +97,14 @@ test('the initial window title and favicon use the ADO Team Explorer branding', 
   }
 })
 
-test('the navigation rail lists Triage between Quality Assurance and Backlog', () => {
+test('the navigation rail lists Queries after Triage and before Backlog', () => {
   assert.deepEqual(
     renderNavigationAnchors('development').map(({ label, href }) => [label, href]),
     [
       ['Development', '#development'],
       ['Quality Assurance', '#qa-activity'],
       ['Triage', '#triage'],
+      ['Queries', '#queries'],
       ['Backlog', '#backlog'],
       ['Tests', '#tests'],
     ],
