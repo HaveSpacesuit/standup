@@ -242,6 +242,39 @@ test('the table keeps fixed column widths like the Backlog, and tags stay in the
   assert.match(host.querySelector('tbody th[scope="row"]')!.textContent!, /Escalated/)
 })
 
+test('a skeleton like the Backlog\'s stands in for the Signals bar and rows on the first load and on Refresh', async (t) => {
+  const { engine } = createEngine()
+  let release = () => {}
+  const hold = () => new Promise<void>((resolve) => { release = resolve })
+  let gate = hold()
+  engine.getSavedQueryResults = async () => {
+    await gate
+    return { ...results }
+  }
+  const host = await mount(t, engine)
+  const loadingStatus = () => [...host.querySelectorAll('[role="status"]')].find((node) => /Loading query/.test(node.textContent ?? ''))
+  const skeleton = () => host.querySelector('[data-queries-signals-skeleton]')
+
+  assert.equal(loadingStatus()?.textContent, 'Loading query...Running “Service cases” in Azure DevOps.')
+  assert.equal(skeleton()?.getAttribute('aria-hidden'), 'true')
+  assert.equal(host.querySelector('[data-attention-facet]'), null, 'the skeleton stands in for the Signals bar')
+  assert.ok(host.querySelector('[aria-label="Refresh"]')!.hasAttribute('disabled'))
+
+  await act(async () => release())
+  assert.equal(loadingStatus(), undefined)
+  assert.equal(skeleton(), null)
+  assert.ok(signalBar(host))
+
+  gate = hold()
+  await click(host.querySelector('[aria-label="Refresh"]'))
+  assert.ok(loadingStatus(), 'a refresh shows the skeleton again')
+  assert.ok(skeleton())
+
+  await act(async () => release())
+  assert.equal(loadingStatus(), undefined)
+  assert.ok(signalBar(host))
+})
+
 test('rows work like the Backlog: tools follow the title, a click previews beside the table, a right-click opens the menu', async (t) => {
   const { engine } = createEngine()
   const menus: number[] = []

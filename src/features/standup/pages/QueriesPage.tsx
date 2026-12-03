@@ -55,6 +55,7 @@ import { useRememberedView } from '../hooks/useRememberedView'
 import { createWorkItemPreviewSource, useWorkItemPreview } from '../hooks/useWorkItemPreview'
 import { isPreviewRowClick, usePreviewPanelWidth, usePreviewSelection } from '../hooks/usePreviewPanel'
 import { PageToolbar } from '../components/PageToolbar'
+import { QueriesLoadingState } from '../components/QueriesLoadingState'
 import { QuickFilterField } from '../components/QuickFilterField'
 import { SelectMenuSeparator, TeamToolbarControls } from '../components/TeamToolbarControls'
 import { SyncStatus } from '../components/SyncStatus'
@@ -1128,7 +1129,7 @@ export function QueriesPage(props: Props) {
           <Button variant="contained" onClick={() => setAddOpen(true)}>Add a query</Button>
         </Box>
       ) : loading ? (
-        <Box role="status" sx={{ flex: 1, display: 'grid', placeItems: 'center' }}><CircularProgress /></Box>
+        <QueriesLoadingState queryName={queryNames[selectedId] ?? (selectedQuery?.id === selectedId ? selectedQuery.name : undefined)} />
       ) : error ? null : (
         <Box sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
           {items.length ? (

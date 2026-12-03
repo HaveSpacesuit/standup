@@ -690,6 +690,8 @@ team's pinned queries; exports made before pinning existed leave them unchanged.
 to that team's pinned queries. Each query's display options and daily result history are saved in this browser,
 scoped to the Azure DevOps organization, project, and query, and are not in team exports. Query options >
 **Mark everything as seen** sets the current result IDs as the next daily baseline.
+While the query runs, on the first load and on each refresh (automatic ones included), placeholders for the Signals
+bar and rows stand in for the results, as on Backlog and Triage, under a **Loading query...** status that names the query.
 The Queries page supports the global auto-refresh setting while it is active.
 
 ### Backlog view
