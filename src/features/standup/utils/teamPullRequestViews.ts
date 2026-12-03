@@ -6,13 +6,18 @@ export type PullRequestAttentionFacet = 'validation' | 'stale' | 'no-reviewers' 
 
 const STALE_AFTER_DAYS = 14
 const DAY_MS = 24 * 60 * 60 * 1000
+const COMMENT_REQUIREMENTS_POLICY_TYPE = 'comment requirements'
 
-/** Unknown, pending, and failing checks never count as passing; a run that passed and then expired does. */
-function areRequiredChecksPassing(pr: TeamPullRequest): boolean {
+/**
+ * Unknown, pending, and failing checks never count as passing; a run that passed and then expired does.
+ * `ignoreComments` skips Comment requirements policies, which unresolved review threads fail.
+ */
+function areRequiredChecksPassing(pr: TeamPullRequest, { ignoreComments = false } = {}): boolean {
   const checks = pr.summary.checks
   if (!checks || checks.state === 'unavailable') return false
   return checks.checks.every((check) =>
-    check.optional || check.state === 'passing' || check.state === 'skipped',
+    check.optional || check.state === 'passing' || check.state === 'skipped'
+    || (ignoreComments && check.policyType === COMMENT_REQUIREMENTS_POLICY_TYPE),
   )
 }
 
@@ -42,7 +47,8 @@ function currentUserHasAlreadyReviewed(pr: TeamPullRequest, userId: string): boo
 
 export function isReadyForCurrentUser(pr: TeamPullRequest, userId?: string): boolean {
   if (!userId || !pr.author?.id || pr.isDraft || pr.author.id.toLowerCase() === userId.toLowerCase()) return false
-  return areRequiredChecksPassing(pr)
+  // Open comment threads are part of the review, often the reviewer's own, so they don't take a PR off To review.
+  return areRequiredChecksPassing(pr, { ignoreComments: true })
     && hasCurrentUserReviewAssignment(pr, userId)
     && !currentUserHasAlreadyReviewed(pr, userId)
 }
@@ -78,7 +84,7 @@ export function hasAttentionFacet(
 }
 
 // These policies fail on routine author follow-up (open comments, missing links), not environment or pipeline health.
-const AUTHOR_PROCESS_POLICY_TYPES = new Set(['comment requirements', 'work item linking'])
+const AUTHOR_PROCESS_POLICY_TYPES = new Set([COMMENT_REQUIREMENTS_POLICY_TYPE, 'work item linking'])
 
 export function countSharedFailingChecks(items: readonly TeamPullRequest[]): Array<{ name: string; pullRequestCount: number }> {
   const counts = new Map<string, { name: string; ids: Set<number> }>()

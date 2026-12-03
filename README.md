@@ -27,7 +27,9 @@ requiring Graph membership access for that team. Direct membership in other revi
 checked when available (Azure DevOps Graph read access is required); lookup failures show a warning
 but do not exclude configured-team assignments. Drafts, your own PRs, PRs you have already reviewed,
 and PRs with pending, failing, or unavailable required validation remain excluded. A required check
-that passed and has since expired still counts as passing, so those PRs stay in the list.
+that passed and has since expired still counts as passing, so those PRs stay in the list. Unresolved
+comments (a failing Comment requirements policy) don't exclude a PR either, since resolving review
+threads is part of the review.
 
 The toolbar has a quick filter beside the page title, as on Backlog and Triage; `/` and Ctrl/Cmd+F
 focus it. The page shows no PR count; while the filter has text, screen readers hear one ("3 of 8 PRs").

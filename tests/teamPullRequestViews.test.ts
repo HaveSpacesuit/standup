@@ -113,6 +113,25 @@ test('configured-team eligibility keeps the validation, authorship, draft and pr
   assert.deepEqual(getPullRequestsForView([teamPr, unrelated], 'ready-for-me', 'me'), [teamPr])
 })
 
+test('To review keeps PRs blocked only by unresolved comments, but not ones with failing or pending validation', () => {
+  const comments = (state: string) =>
+    ({ name: 'Comment requirements', policyType: 'comment requirements', state, optional: false, expired: false, source: 'policy-derived' })
+  const build = (state: string, expired = false) =>
+    ({ name: 'CI', policyType: 'build', state, optional: false, expired, source: 'policy-derived' })
+  const withChecks = (...checks: unknown[]) => pr({
+    reviewers: [{ id: 'me', isContainer: false, vote: 0 }],
+    summary: { ...pr().summary, checks: { state: 'failing', checks } },
+  })
+
+  const openComments = withChecks(comments('failing'), build('passing'))
+  assert.equal(isReadyForCurrentUser(openComments, 'me'), true)
+  assert.equal(isReadyForCurrentUser(withChecks(comments('pending'), build('passing', true)), 'me'), true, 'an expired pass still counts')
+  assert.equal(isReadyForCurrentUser(withChecks(comments('failing'), build('failing')), 'me'), false)
+  assert.equal(isReadyForCurrentUser(withChecks(comments('failing'), build('failing', true)), 'me'), false)
+  assert.equal(isReadyForCurrentUser(withChecks(comments('failing'), build('pending')), 'me'), false)
+  assert.deepEqual(getPullRequestsForView([openComments], 'ready-for-me', 'me'), [openComments])
+})
+
 test('attention facets use required validation failures, stale age and missing reviewers', () => {
   const staleNoReview = pr({ createdAt: '2020-01-01T00:00:00Z', reviewers: [] })
   const expiredRequired = pr({
