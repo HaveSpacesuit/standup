@@ -204,6 +204,7 @@ for (const [hash, expectedView] of [
   ['backlog', 'backlog'],
   ['queries', 'queries'],
   ['tests', 'tests'],
+  ['pull-requests', 'pull-requests'],
   ['unknown-page', 'development'],
 ]) {
   test(`the #${hash} hash opens the ${expectedView} view`, (t) => {

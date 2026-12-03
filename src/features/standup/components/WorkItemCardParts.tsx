@@ -1,8 +1,19 @@
 import { Box } from '@mui/material'
+import type { ReactNode } from 'react'
 import type { WorkItemSummary } from '../../../ado/types'
 import { TERTIARY_TEXT_COLOR, visuallyHiddenSx } from './developmentCardDisplay'
 
 export const EFFORT_BADGE_HEIGHT = 18
+
+export function CardItemLabel({ icon, id, text }: { icon: ReactNode; id: number; text?: string }) {
+  return (
+    <>
+      {icon}
+      <Box component="span" sx={{ fontWeight: 600, color: 'text.secondary', fontVariantNumeric: 'tabular-nums' }}>{id}</Box>
+      {text && <> <span>{text}</span></>}
+    </>
+  )
+}
 
 export function EffortBadge({ effort, struck = false }: { effort: number; struck?: boolean }) {
   return (

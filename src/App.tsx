@@ -30,6 +30,7 @@ function App({ colorScheme, onToggleColorScheme }: AppProps) {
   const backlogQuickFilterInputRef = useRef<HTMLInputElement | null>(null)
   const triageQuickFilterInputRef = useRef<HTMLInputElement | null>(null)
   const queriesQuickFilterInputRef = useRef<HTMLInputElement | null>(null)
+  const pullRequestsQuickFilterInputRef = useRef<HTMLInputElement | null>(null)
   const {
     teamProfiles,
     teamProfilesUnreadable,
@@ -213,6 +214,7 @@ function App({ colorScheme, onToggleColorScheme }: AppProps) {
       backlog: backlogQuickFilterInputRef,
       triage: triageQuickFilterInputRef,
       queries: queriesQuickFilterInputRef,
+      'pull-requests': pullRequestsQuickFilterInputRef,
     },
   })
 
@@ -392,6 +394,17 @@ function App({ colorScheme, onToggleColorScheme }: AppProps) {
           teamManagementUrl,
           quickFilterInputRef: queriesQuickFilterInputRef,
           rememberLastView,
+        }}
+        pullRequestsPageProps={{
+          rememberLastView,
+          patConfigured,
+          autoRefresh,
+          queryEngine,
+          teamOptions: teamProfiles,
+          selectedTeamId,
+          onTeamChange,
+          teamManagementUrl,
+          quickFilterInputRef: pullRequestsQuickFilterInputRef,
         }}
         backlogPageProps={{
           patConfigured,

@@ -7,6 +7,7 @@ type PolicyEvaluationListResponse = {
 }
 
 type PolicyEvaluationApiResponse = {
+  evaluationId?: string
   status?: string
   configuration?: {
     isBlocking?: boolean
@@ -268,6 +269,7 @@ export async function fetchPullRequestPolicies(
       if (!shouldIncludePolicyEvaluationType(policyType)) {
         continue
       }
+      const normalizedPolicyType = policyType.toLowerCase()
 
       const checkName = evaluation.context?.build?.definition?.name?.trim()
         || evaluation.configuration?.settings?.displayName?.trim()
@@ -279,6 +281,13 @@ export async function fetchPullRequestPolicies(
         optional: evaluation.configuration?.isBlocking === false,
         expired: evaluation.context?.isExpired === true,
         source: 'policy-derived',
+        policyType: normalizedPolicyType,
+        ...(normalizedPolicyType === 'build' && evaluation.evaluationId
+          ? {
+              evaluationId: evaluation.evaluationId,
+              ...(typeof evaluation.context?.buildId === 'number' ? { buildId: evaluation.context.buildId } : {}),
+            }
+          : {}),
       })
     }
 

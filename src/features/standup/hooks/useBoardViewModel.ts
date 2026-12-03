@@ -219,7 +219,8 @@ export function useBoardViewModel({
     selectedTeam: effectiveTeam,
     reloadNonce: iterationsReloadNonce,
   })
-  const scopedQueryEngine = teamIterationsLoading || teamMetadataIterationsError ? null : dataQueryEngine
+  // The PR inbox loads its own repository data; do not also load the Development board and its histories.
+  const scopedQueryEngine = activeView === 'pull-requests' || teamIterationsLoading || teamMetadataIterationsError ? null : dataQueryEngine
 
   const {
     selectedAssignmentIterationPaths,
@@ -524,7 +525,7 @@ export function useBoardViewModel({
       return
     }
 
-    if (activeView === 'tests') return
+    if (activeView === 'tests' || activeView === 'pull-requests') return
 
     if (assignmentOptionsByTeam?.[selectedTeam.id]?.includeQaTestersInStandup) {
       adoQueryEngine.clearQualityAssuranceDataCache(selectedTeam.id)
@@ -610,7 +611,7 @@ export function useBoardViewModel({
 
   const isTeamDataLoading = teamIterationsLoading || membersLoading || workItemsLoading || pullRequestBoardItemsLoading || assigneesLoading
   const { syncedAt: teamDataSyncedAt, markRefreshRequested: markTeamDataRefreshRequested } = useTeamDataSyncedAt({
-    teamId: selectedTeam?.id ?? '',
+    teamId: activeView === 'pull-requests' ? '' : selectedTeam?.id ?? '',
     isLoading: isTeamDataLoading,
     failed: Boolean(teamIterationsError || membersError || workItemsError),
   })
@@ -633,7 +634,7 @@ export function useBoardViewModel({
   useAutoRefresh({
     options: autoRefresh,
     // A close-out reloads once it finishes; a refresh partway through would show half-moved lanes.
-    active: activeView !== 'tests' && activeView !== 'queries' && Boolean(pat && selectedTeam) && (activeView !== 'triage' || (hasTriageRules(triageOptions) && !triageSettings?.error)) && !sprintCloseout.running,
+    active: activeView !== 'tests' && activeView !== 'queries' && activeView !== 'pull-requests' && Boolean(pat && selectedTeam) && (activeView !== 'triage' || (hasTriageRules(triageOptions) && !triageSettings?.error)) && !sprintCloseout.running,
     scope: `${activeView}:${activeView === 'triage' ? triageScope : selectedTeamId}`,
     syncedAt: activeView === 'triage' ? triageSyncedAt : activeView === 'backlog' ? backlogSyncedAt : activeView === 'qa-activity' ? qaSyncedAt : teamDataSyncedAt,
     isLoading: activeView === 'triage' ? triageLoading : activeView === 'backlog' ? backlogBugsLoading : activeView === 'qa-activity' ? teamIterationsLoading || qaBucketsLoading || qaAttention.loading : isTeamDataLoading,

@@ -178,8 +178,7 @@ test('short ages round down to hours, days, then weeks', () => {
 test('a quiet card drops details implied by the board and keeps effort as a labelled bubble', () => {
   const html = render({ item: baseItem, currentIterationName: 'Sprint 42' })
   const text = textOf(html)
-  assert.match(text, /4821/)
-  assert.match(text, /Add folder rename to the web client/)
+  assert.match(text, /4821 Add folder rename to the web client/)
   assert.match(text, /Effort 5/)
   assert.doesNotMatch(text, /In Progress/)
   assert.doesNotMatch(text, /Sprint 42/)

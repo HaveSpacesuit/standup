@@ -1,7 +1,7 @@
 import Box from '@mui/material/Box'
 import { AppTooltip } from './AppTooltip'
 import type { WorkItemPullRequestSummary } from '../../../ado/queryEngine'
-import { getPullRequestProgress, type ProgressSegmentState } from './developmentCardDisplay'
+import { getPullRequestProgress, type ProgressSegmentState, type PullRequestProgress } from './developmentCardDisplay'
 
 const TRACK_COLOR = 'var(--stratakit-color-bg-glow-on-surface-neutral-pressed)'
 const ATTENTION_COLOR = 'var(--stratakit-color-bg-attention-base)'
@@ -55,10 +55,15 @@ function Segment({ state, fill = 1, ring = false, size }: SegmentProps) {
 
 /**
  * Checks → review → complete, as three small segments. StrataKit has no stepped progress
- * component, so this is built from its color tokens.
+ * component, so this is built from its color tokens. Pass `progress` when the caller knows more
+ * than the PR summary does.
  */
-export function PullRequestProgressStrip({ pullRequest, size = 'regular' }: { pullRequest: WorkItemPullRequestSummary; size?: StripSize }) {
-  const progress = getPullRequestProgress(pullRequest)
+export function PullRequestProgressStrip({ pullRequest, progress: progressOverride, size = 'regular' }: {
+  pullRequest: WorkItemPullRequestSummary
+  progress?: PullRequestProgress
+  size?: StripSize
+}) {
+  const progress = progressOverride ?? getPullRequestProgress(pullRequest)
 
   return (
     <AppTooltip title={progress.label}>

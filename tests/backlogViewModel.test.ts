@@ -139,6 +139,25 @@ test('the Backlog view loads the selected team\'s open bugs ranked by value', as
   assert.match(query, /\[System\.State\] NOT IN \('Closed'\)/)
 })
 
+test('opening Pull requests does not load Development data or histories, and returning to Development still loads', async (t) => {
+  mockAzureDevOps(t, { bugs: [] })
+  const boardItems = t.mock.method(AdoQueryEngine.prototype, 'getWorkItemsForCurrentAndNextIteration')
+  const unlinked = t.mock.method(AdoQueryEngine.prototype, 'getUnlinkedActivePullRequestItems')
+  const history = t.mock.method(AdoQueryEngine.prototype, 'getWorkItemUpdates')
+  const result = await renderBoard(t, 'pull-requests')
+  assert.ok(result().queryEngine, 'the PR inbox still receives the shared data engine')
+  assert.equal(boardItems.mock.callCount(), 0)
+  assert.equal(unlinked.mock.callCount(), 0)
+  assert.equal(history.mock.callCount(), 0)
+  assert.equal(result().teamDataSyncedAt, null, 'the PR page must not mark the Development board as synced')
+  await act(async () => result().onRefresh())
+  assert.equal(boardItems.mock.callCount(), 0)
+
+  dom.window.history.replaceState(null, '', '/#development')
+  await act(async () => dom.window.dispatchEvent(new dom.window.HashChangeEvent('hashchange')))
+  assert.equal(boardItems.mock.callCount(), 1)
+})
+
 test('Refresh on the Backlog view queries the bugs and the work item metadata again', async (t) => {
   const state = { bugs: [minorGlitch, dataLoss, slowPage] }
   const api = mockAzureDevOps(t, state)

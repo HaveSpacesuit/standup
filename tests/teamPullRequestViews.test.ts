@@ -1,0 +1,394 @@
+import assert from 'node:assert/strict'
+import { after, test } from 'node:test'
+import { createServer } from 'vite'
+
+const server = await createServer({ configFile: false, server: { middlewareMode: true, ws: false } })
+after(() => server.close())
+const { getPullRequestsForView, hasAttentionFacet, isReadyForCurrentUser, countSharedFailingChecks, summarizePullRequestQueue } =
+  await server.ssrLoadModule('/src/features/standup/utils/teamPullRequestViews.ts')
+const { getPullRequestActivityLine, getPullRequestChecksLine, getPullRequestGateProgress, getPullRequestTableStep } =
+  await server.ssrLoadModule('/src/features/standup/components/pullRequestTableDisplay.ts')
+const { filterPullRequests, formatPullRequestCount, getPullRequestVisibleText } =
+  await server.ssrLoadModule('/src/features/standup/utils/pullRequestFilter.ts')
+const { getPullRequestProgress } = await server.ssrLoadModule('/src/features/standup/components/developmentCardDisplay.ts')
+
+function pr(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 1,
+    title: 'PR',
+    url: 'https://dev.azure.com/org/project/_git/repo/pullrequest/1',
+    repositoryName: 'repo',
+    createdAt: '2025-01-01T00:00:00Z',
+    author: { id: 'author-id', displayName: 'Author' },
+    isDraft: false,
+    reviewers: [{ id: 'reviewer-id', isContainer: false, vote: 0 }],
+    summary: {
+      id: 1,
+      title: 'PR',
+      url: 'https://dev.azure.com/org/project/_git/repo/pullrequest/1',
+      reviewPolicy: { requiredApprovals: 1, state: 'failing' },
+      checks: { state: 'none', total: 0, passing: 0, pending: 0, failing: 0, failingNames: [], checks: [] },
+    },
+    linkedWorkItems: [],
+    workItemsUnavailable: false,
+    ...overrides,
+  }
+}
+
+test('To review requires an outstanding direct or group review and clear required checks', () => {
+  const direct = pr({ reviewers: [{ id: 'me', isContainer: false, vote: 0 }] })
+  const group = pr({ reviewers: [{ id: 'group', isContainer: true, vote: 0, assignedToCurrentUserGroup: true }] })
+  const alreadyApproved = pr({ reviewers: [{ id: 'me', isContainer: false, vote: 10 }] })
+  const pendingCheck = pr({
+    reviewers: [{ id: 'me', isContainer: false, vote: 0 }],
+    summary: { ...pr().summary, checks: { state: 'pending', checks: [{ name: 'CI', state: 'pending', optional: false, expired: false, source: 'build' }] } },
+  })
+  const unknownChecks = pr({
+    reviewers: [{ id: 'me', isContainer: false, vote: 0 }],
+    summary: { ...pr().summary, checks: { state: 'unavailable', checks: [] } },
+  })
+  const unknownAuthor = pr({
+    author: undefined,
+    reviewers: [{ id: 'me', isContainer: false, vote: 0 }],
+  })
+
+  assert.equal(isReadyForCurrentUser(direct, 'ME'), true)
+  assert.equal(isReadyForCurrentUser(group, 'me'), true)
+  assert.equal(isReadyForCurrentUser(alreadyApproved, 'me'), false)
+  assert.equal(isReadyForCurrentUser(pendingCheck, 'me'), false)
+  assert.equal(isReadyForCurrentUser(unknownChecks, 'me'), false)
+  assert.equal(isReadyForCurrentUser(unknownAuthor, 'me'), false)
+  assert.deepEqual(getPullRequestsForView([direct, group, alreadyApproved], 'ready-for-me', 'me').map((item) => item.id), [1, 1])
+})
+
+test('My PRs matches author identity and excludes other authors', () => {
+  const own = pr({ id: 2, author: { id: 'me' } })
+  const other = pr({ id: 3, author: { id: 'someone-else' } })
+  assert.deepEqual(getPullRequestsForView([own, other], 'my-pull-requests', 'ME'), [own])
+  assert.deepEqual(getPullRequestsForView([own, other], 'my-pull-requests'), [])
+})
+
+test('only My PRs shows drafts and my PRs outside the team-or-me review queue', () => {
+  const published = pr({ id: 1, author: { id: 'me' } })
+  const draftForTeam = pr({ id: 2, author: { id: 'me' }, isDraft: true })
+  const ownUnreviewed = pr({ id: 3, author: { id: 'me' }, reviewers: [], outsideReviewQueue: true })
+  const ownDraft = pr({ id: 4, author: { id: 'me' }, isDraft: true, reviewers: [], outsideReviewQueue: true })
+  const colleagueDraft = pr({
+    id: 5, isDraft: true, reviewers: [{ id: 'team', isContainer: true, vote: 0, assignedToConfiguredTeam: true }],
+  })
+  const items = [published, draftForTeam, ownUnreviewed, ownDraft, colleagueDraft]
+  const ids = (view: string) => getPullRequestsForView(items, view, 'me').map((item: { id: number }) => item.id)
+  assert.deepEqual(ids('team'), [1])
+  assert.deepEqual(ids('my-pull-requests'), [1, 2, 3, 4])
+  assert.deepEqual(ids('ready-for-me'), [])
+})
+
+test('configured-team eligibility keeps the validation, authorship, draft and previous-vote safeguards', () => {
+  const teamReviewer = { id: 'team', isContainer: true, vote: 0, assignedToConfiguredTeam: true }
+  const teamPr = pr({ reviewers: [teamReviewer] })
+  assert.equal(isReadyForCurrentUser(teamPr, 'me'), true)
+  assert.equal(isReadyForCurrentUser(teamPr), false)
+  assert.equal(isReadyForCurrentUser({ ...teamPr, isDraft: true }, 'me'), false)
+  assert.equal(isReadyForCurrentUser({ ...teamPr, author: { id: 'ME' } }, 'me'), false)
+  assert.equal(isReadyForCurrentUser({ ...teamPr, author: undefined }, 'me'), false)
+  for (const vote of [10, 5, -5, -10]) {
+    assert.equal(isReadyForCurrentUser({
+      ...teamPr, reviewers: [teamReviewer, { id: 'ME', isContainer: false, vote }],
+    }, 'me'), false)
+    assert.equal(isReadyForCurrentUser({
+      ...teamPr, reviewers: [{ ...teamReviewer, vote }],
+    }, 'me'), false)
+  }
+  for (const checks of [
+    { state: 'unavailable', checks: [] },
+    { state: 'pending', checks: [{ name: 'CI', state: 'pending' }] },
+    { state: 'failing', checks: [{ name: 'CI', state: 'failing' }] },
+    { state: 'failing', checks: [{ name: 'CI', state: 'failing', expired: true }] },
+  ]) {
+    assert.equal(isReadyForCurrentUser({ ...teamPr, summary: { ...teamPr.summary, checks } }, 'me'), false)
+  }
+  const expiredPass = { state: 'passing', checks: [{ name: 'CI', state: 'passing', expired: true }] }
+  assert.equal(isReadyForCurrentUser({ ...teamPr, summary: { ...teamPr.summary, checks: expiredPass } }, 'me'), true)
+  const unrelated = pr({ reviewers: [{ id: 'other-team', isContainer: true, vote: 0 }] })
+  assert.deepEqual(getPullRequestsForView([teamPr, unrelated], 'ready-for-me', 'me'), [teamPr])
+})
+
+test('attention facets use required validation failures, stale age and missing reviewers', () => {
+  const staleNoReview = pr({ createdAt: '2020-01-01T00:00:00Z', reviewers: [] })
+  const expiredRequired = pr({
+    summary: {
+      ...pr().summary,
+      checks: { state: 'passing', checks: [{ name: 'CI', state: 'passing', optional: false, expired: true, source: 'build' }] },
+    },
+  })
+  const optionalFailure = pr({
+    summary: {
+      ...pr().summary,
+      checks: { state: 'failing', checks: [{ name: 'Optional', state: 'failing', optional: true, expired: false, source: 'build' }] },
+    },
+  })
+  const now = Date.parse('2026-01-01T00:00:00Z')
+  assert.equal(hasAttentionFacet(staleNoReview, 'stale', now), true)
+  assert.equal(hasAttentionFacet(staleNoReview, 'no-reviewers', now), true)
+  assert.equal(hasAttentionFacet({ ...staleNoReview, isDraft: true }, 'no-reviewers', now), false, 'publishing adds required reviewers')
+  assert.equal(hasAttentionFacet(expiredRequired, 'validation', now), true)
+  assert.equal(hasAttentionFacet(optionalFailure, 'validation', now), false)
+})
+
+test('waiting for first review needs passing required checks (expired passes count) and no votes', () => {
+  const withChecks = (checks: unknown[], overrides: Record<string, unknown> = {}) =>
+    pr({ summary: { ...pr().summary, checks: { state: 'passing', checks } }, ...overrides })
+  const check = (state: string, extra: Record<string, unknown> = {}) =>
+    ({ name: 'CI', state, optional: false, expired: false, source: 'policy-derived', ...extra })
+  const optionalFailure = { name: 'Lint', state: 'failing', optional: true, expired: false, source: 'policy-derived' }
+
+  assert.equal(hasAttentionFacet(withChecks([check('passing'), optionalFailure]), 'first-review'), true)
+  assert.equal(hasAttentionFacet(withChecks([check('passing', { expired: true })]), 'first-review'), true)
+  assert.equal(hasAttentionFacet(withChecks([check('failing')]), 'first-review'), false)
+  assert.equal(hasAttentionFacet(withChecks([check('failing', { expired: true })]), 'first-review'), false)
+  assert.equal(hasAttentionFacet(withChecks([check('pending')]), 'first-review'), false)
+  assert.equal(hasAttentionFacet(withChecks([check('passing')], {
+    reviewers: [{ id: 'a', isContainer: false, vote: 0 }, { id: 'b', isContainer: false, vote: -5 }],
+  }), 'first-review'), false)
+  assert.equal(hasAttentionFacet(withChecks([check('passing')], { isDraft: true }), 'first-review'), false)
+  assert.equal(hasAttentionFacet(pr({ summary: { ...pr().summary, checks: { state: 'unavailable', checks: [] } } }), 'first-review'), false)
+})
+
+test('shared validation failures count distinct PRs only', () => {
+  const first = pr({ id: 1, summary: { checks: { checks: [{ name: 'CI', state: 'failing', optional: false }] } } })
+  const second = pr({ id: 2, summary: { checks: { checks: [{ name: 'ci', state: 'failing', optional: false }] } } })
+  const third = pr({ id: 3, summary: { checks: { checks: [{ name: 'Optional', state: 'failing', optional: true }] } } })
+  assert.deepEqual(countSharedFailingChecks([first, second, third]), [{ name: 'CI', pullRequestCount: 2 }])
+})
+
+test('shared check watch ignores author-process policies but keeps shared pipeline failures', () => {
+  const checks = [
+    { name: 'Comments resolved', policyType: 'comment requirements', state: 'failing', optional: false },
+    { name: 'Work item linking', policyType: 'work item linking', state: 'failing', optional: false },
+    { name: 'CI', policyType: 'build', state: 'failing', optional: false },
+  ]
+  const items = [1, 2, 3].map((id) => pr({ id, summary: { checks: { checks } } }))
+  assert.deepEqual(countSharedFailingChecks(items), [{ name: 'CI', pullRequestCount: 3 }])
+})
+
+test('queue snapshot buckets exact age boundaries and keeps unknown data out of healthy counts', () => {
+  const now = Date.parse('2026-12-02T12:00:00Z')
+  const daysAgo = (days: number) => new Date(now - days * 86_400_000).toISOString()
+  const items = [0, 2.99, 3, 6.99, 7, 14].map((days, index) => pr({
+    id: index + 1,
+    createdAt: daysAgo(days),
+    author: { id: index % 2 ? 'AUTHOR-ID' : 'author-id' },
+  }))
+  items.push(pr({ id: 7, createdAt: undefined, author: undefined, summary: { checks: { state: 'unavailable' } } }))
+  items.push(pr({ id: 8, createdAt: 'invalid', author: { uniqueName: 'other@example.com' }, repositoryName: 'other-repo' }))
+  assert.deepEqual(summarizePullRequestQueue(items, now), {
+    authorCount: 2, repositoryCount: 2, unknownAuthors: 1, unavailableChecks: 1,
+    ages: { under3: 2, from3To6: 2, from7: 2, unknown: 2 }, oldestDays: 14,
+  })
+  assert.deepEqual(summarizePullRequestQueue([], now), {
+    authorCount: 0, repositoryCount: 0, unknownAuthors: 0, unavailableChecks: 0,
+    ages: { under3: 0, from3To6: 0, from7: 0, unknown: 0 }, oldestDays: undefined,
+  })
+})
+
+function check(name: string, overrides: Record<string, unknown> = {}) {
+  return { name, state: 'passing', optional: false, expired: false, source: 'build', ...overrides }
+}
+
+function withChecks(checks: Array<Record<string, unknown>>, overrides: Record<string, unknown> = {}) {
+  const ready = pr()
+  return pr({
+    ...overrides,
+    summary: {
+      ...ready.summary,
+      approvalCount: 1,
+      reviewPolicy: { requiredApprovals: 1, state: 'passing' },
+      checks: { state: 'passing', checks },
+      ...(overrides.summary as Record<string, unknown> | undefined),
+    },
+  })
+}
+
+test('completion gates match the Development strip unless a required check expired or the PR is a draft', () => {
+  const passing = withChecks([check('CI')])
+  assert.deepEqual(getPullRequestGateProgress(passing), getPullRequestProgress(passing.summary))
+  assert.equal(getPullRequestGateProgress(passing).ready, true)
+
+  const expired = getPullRequestGateProgress(withChecks([
+    check('CI', { expired: true, evaluationId: 'eval-1', buildId: 7 }),
+    check('Coverage', { optional: true, state: 'pending' }),
+  ]))
+  assert.equal(expired.checks.state, 'attention')
+  assert.equal(expired.ready, false)
+  assert.match(expired.checks.label, /^Required checks expired: CI · /)
+  assert.match(expired.label, /Not ready to complete\.$/)
+
+  const failingAndExpired = getPullRequestGateProgress(withChecks([check('CI', { state: 'failing' }), check('Web', { expired: true })]))
+  assert.equal(failingAndExpired.checks.state, 'critical')
+  assert.match(failingAndExpired.checks.label, / · Required checks expired: Web$/)
+
+  const draft = getPullRequestGateProgress({ ...passing, isDraft: true })
+  assert.equal(draft.checks.state, 'positive')
+  assert.equal(draft.ready, false)
+  assert.match(draft.label, /Draft, not ready to complete\.$/)
+})
+
+test('the checks line names the most urgent required state and lists every check for its tooltip', () => {
+  const line = getPullRequestChecksLine(withChecks([
+    check('CI', { state: 'failing' }),
+    check('Web', { expired: true }),
+    check('Lint', { state: 'pending' }),
+    check('Coverage', { optional: true, state: 'failing' }),
+    check('Docs', { state: 'skipped' }),
+  ]))
+  assert.deepEqual(line, {
+    text: '1 check failing',
+    tone: 'critical',
+    details: ['CI: Failing', 'Web: Expired', 'Lint: Pending', 'Coverage: Failing (optional)', 'Docs: Not applicable'],
+  })
+  assert.deepEqual(
+    [
+      [check('A', { expired: true }), check('B', { expired: true, state: 'pending' })],
+      [check('A', { state: 'pending' })],
+      [check('A'), check('B', { optional: true, state: 'failing' })],
+      [check('A', { state: 'skipped' })],
+    ].map((checks) => {
+      const { text, tone } = getPullRequestChecksLine(withChecks(checks))
+      return [text, tone]
+    }),
+    [['2 checks expired', 'attention'], ['1 check pending', 'neutral'], ['Checks passing', 'neutral'], ['No required checks', 'neutral']],
+  )
+  assert.equal(getPullRequestChecksLine(pr({ summary: { ...pr().summary, checks: { state: 'unavailable', checks: [] } } })).text, 'Checks unavailable')
+})
+
+test('the next step puts failures and expired validations first and says who acts', () => {
+  const step = (item: unknown, me?: string) => {
+    const { text, detail, queueChecks } = getPullRequestTableStep(item, me)
+    return { text, detail, queueChecks }
+  }
+  const queueable = check('CI', { expired: true, evaluationId: 'eval-1', buildId: 7 })
+
+  assert.deepEqual(step(withChecks([queueable, check('Web', { expired: true })]), 'author-id'), {
+    text: 'Re-run 2 expired checks',
+    detail: undefined,
+    queueChecks: [{ name: 'CI', evaluationId: 'eval-1' }],
+  })
+  assert.deepEqual(step(withChecks([check('Web', { expired: true, evaluationId: 'eval-2' })]), 'AUTHOR-ID'), {
+    text: 'Re-run expired check: Web',
+    detail: 'You · queue in Azure DevOps',
+    queueChecks: [],
+  })
+  assert.deepEqual(step(withChecks([check('Lint', { state: 'failing' }), queueable])), {
+    text: 'Fix failing check: Lint',
+    detail: 'Author',
+    queueChecks: [{ name: 'CI', evaluationId: 'eval-1' }],
+  })
+  assert.equal(step(withChecks([check('CI')], { isDraft: true })).text, 'Publish draft')
+  // Builds don't run on their own for drafts, so expired or pending checks still leave publishing as the step.
+  assert.deepEqual(step(withChecks([queueable], { isDraft: true }), 'author-id'), {
+    text: 'Publish draft', detail: 'You', queueChecks: [{ name: 'CI', evaluationId: 'eval-1' }],
+  })
+  assert.equal(step(withChecks([check('CI', { state: 'pending' })], { isDraft: true })).text, 'Publish draft')
+  assert.equal(step(withChecks([check('CI', { state: 'failing' })], { isDraft: true })).text, 'Fix failing check: CI')
+  assert.deepEqual(step(withChecks([check('CI')], {
+    reviewers: [],
+    summary: { approvalCount: 0, reviewPolicy: { requiredApprovals: 1, state: 'failing' } },
+  })), { text: 'Add reviewers', detail: 'Author', queueChecks: [] })
+  assert.deepEqual(step(withChecks([check('CI')], {
+    reviewers: [{ id: 'me', isContainer: false, vote: 0 }],
+    summary: { approvalCount: 0, reviewPolicy: { requiredApprovals: 1, state: 'failing' } },
+  }), 'me'), { text: 'Needs 1 more approval', detail: 'You · review requested', queueChecks: [] })
+  assert.deepEqual(step(withChecks([check('CI')])), { text: 'Ready to complete', detail: 'Author · complete in Azure DevOps', queueChecks: [] })
+})
+
+test('multiple failing or pending checks use compact next steps with names only in the tooltip', () => {
+  for (const state of ['failing', 'pending']) {
+    for (const count of [2, 6]) {
+      const checks = Array.from({ length: count }, (_, index) =>
+        check(`Long validation pipeline name ${index + 1}`, { state }),
+      )
+      const step = getPullRequestTableStep(withChecks([
+        ...checks,
+        check('Optional validation', { state, optional: true }),
+      ]), 'AUTHOR-ID')
+
+      assert.equal(step.text, state === 'failing' ? `Fix ${count} failing checks` : `Waiting on ${count} checks`)
+      assert.equal(step.detail, state === 'failing' ? 'You' : 'Pipeline')
+      assert.equal(step.tone, state === 'failing' ? 'critical' : 'neutral')
+      assert.equal(step.tooltip, `Required checks ${state}: ${checks.map((item) => item.name).join(', ')}`)
+    }
+  }
+})
+
+test('compact next steps preserve single-check names and blocker priority', () => {
+  const pending = check('CI', { state: 'pending' })
+  assert.equal(getPullRequestTableStep(withChecks([
+    pending, check('Optional', { state: 'pending', optional: true }),
+  ])).text, 'Waiting on CI')
+
+  const pendingChecks = [pending, check('Web', { state: 'pending' })]
+  assert.equal(getPullRequestTableStep(withChecks([
+    ...pendingChecks, check('Lint', { state: 'failing' }),
+  ])).text, 'Fix failing check: Lint')
+  assert.equal(getPullRequestTableStep(withChecks(pendingChecks, {
+    summary: { reviewState: 'rejected' },
+  })).text, 'Rejected — rework needed')
+  assert.equal(getPullRequestTableStep(withChecks([
+    ...pendingChecks, check('Build', { expired: true }),
+  ])).text, 'Re-run expired check: Build')
+})
+
+test('the Open for activity line names the newest action with a compact time ago', () => {
+  const now = Date.parse('2025-03-10T12:00:00Z')
+  const minutesAgo = (minutes: number) => new Date(now - minutes * 60_000).toISOString()
+  const line = (latestActivity?: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
+    getPullRequestActivityLine({ latestActivity, ...extra }, now)
+
+  assert.equal(line({ kind: 'pushed', at: minutesAgo(0.5) }).text, 'Pushed just now')
+  assert.equal(line({ kind: 'approved', vote: 10, at: minutesAgo(25) }).text, 'Approved 25m ago')
+  assert.equal(line({ kind: 'commented', at: minutesAgo(2 * 60) }).text, 'Commented 2h ago')
+  assert.equal(line({ kind: 'waiting', vote: -5, at: minutesAgo(3 * 24 * 60) }).text, 'Reviewed 3d ago')
+  assert.equal(line({ kind: 'pushed', at: minutesAgo(100 * 24 * 60) }).text, 'Pushed 3mo ago')
+  assert.match(line({ kind: 'approved', vote: 5, at: minutesAgo(60), actorName: 'Jean' }).detail, /^Jean approved with suggestions · \S/)
+  assert.match(line({ kind: 'waiting', vote: -5, at: minutesAgo(60) }).detail, /^Voted Waiting for author · \S/)
+  assert.deepEqual(line(), { text: 'No activity yet', muted: true })
+  assert.deepEqual(line(undefined, { activityUnavailable: true }), { text: 'Activity unavailable', muted: true })
+})
+
+test('the quick filter searches the text each PR row shows, but not its age or latest activity', () => {
+  const failingLint = { name: 'Lint', state: 'failing', optional: false, expired: false, source: 'build' }
+  const linked = pr({
+    id: 7,
+    title: 'Harden login',
+    author: { id: 'ada', displayName: 'Ada Lovelace' },
+    linkedWorkItems: [{ id: 4321, title: 'Login fails on Safari', workItemType: 'Bug' }],
+    latestActivity: { kind: 'pushed', at: '2025-03-10T10:00:00Z' },
+    summary: { ...pr().summary, checks: { state: 'failing', total: 1, passing: 0, pending: 0, failing: 1, failingNames: ['Lint'], checks: [failingLint] } },
+  })
+  const anonymous = pr({ id: 8, author: undefined, linkedWorkItems: [{ id: 55 }] })
+  const reviewMine = pr({ id: 9 })
+  const items = [linked, anonymous, reviewMine]
+  const ids = (input: string, currentUserId?: string) => filterPullRequests(items, input, currentUserId).map((item: { id: number }) => item.id)
+
+  assert.equal(filterPullRequests(items, '  '), items)
+  assert.equal(filterPullRequests(items, 'REPO'), items, 'an unfiltered list keeps its identity so memoized rows do not re-render')
+  assert.deepEqual(ids('  ADA '), [7])
+  assert.deepEqual(ids('pr 7'), [7])
+  assert.deepEqual(ids('4321'), [7])
+  assert.deepEqual(ids('safari'), [7])
+  assert.deepEqual(ids('lint: failing'), [7])
+  assert.deepEqual(ids('unknown author'), [8])
+  assert.deepEqual(ids('review requested'), [])
+  assert.deepEqual(ids('review requested', 'reviewer-id'), [9])
+  assert.deepEqual(ids('pushed'), [])
+  assert.deepEqual(ids('2025'), [])
+  assert.ok(getPullRequestVisibleText(linked).includes('Bug'))
+  assert.deepEqual(ids('55'), [8])
+  assert.ok(getPullRequestVisibleText(anonymous).includes('Work item'), 'an unreadable linked item shows as "Work item 55"')
+  assert.ok(!getPullRequestVisibleText(anonymous).includes(undefined))
+
+  assert.equal(formatPullRequestCount(1, 1), '1 PR')
+  assert.equal(formatPullRequestCount(8, 8), '8 PRs')
+  assert.equal(formatPullRequestCount(3, 8), '3 of 8 PRs')
+  assert.equal(formatPullRequestCount(0, 1), '0 of 1 PR')
+})

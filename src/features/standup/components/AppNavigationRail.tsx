@@ -26,6 +26,7 @@ import { AppTooltip as Tooltip } from './AppTooltip'
 import { Icon } from '@stratakit/mui'
 import { unstable_NavigationRail as NavigationRail } from '@stratakit/structures'
 import svgDeveloper from '@stratakit/icons/developer.svg'
+import svgGitMerge from '@stratakit/icons/git-merge.svg'
 import svgInspection from '@stratakit/icons/inspection.svg'
 import svgCategory from '@stratakit/icons/category.svg'
 import svgIssueReport from '@stratakit/icons/issue-report.svg'
@@ -37,7 +38,7 @@ import svgArrowDown from '@stratakit/icons/arrow-down.svg'
 import svgArrowUp from '@stratakit/icons/arrow-up.svg'
 import svgHelp from '@stratakit/icons/help.svg'
 import svgInfo from '@stratakit/icons/info.svg'
-import { PAT_SCOPES, QUICK_ASSIGN_PAT_REQUIREMENT } from '../../../adoAuth'
+import { PAT_SCOPES, PR_VALIDATION_PAT_REQUIREMENT, QUICK_ASSIGN_PAT_REQUIREMENT } from '../../../adoAuth'
 import { getTeamProfileLabel, type TeamProfile } from '../../../appSettings'
 import { parseImportedTeamData, type TeamDataExport } from '../../../teamDataTransfer'
 import { validateTeamProfile, type TeamProfileFormField } from '../utils/teamProfileValidation'
@@ -507,6 +508,15 @@ export function AppNavigationRail({
           </NavigationRail.ListItem>
           <NavigationRail.ListItem>
             <NavigationRail.Anchor
+              href="#pull-requests"
+              label="Pull requests"
+              icon={`${svgGitMerge}#icon-large`}
+              active={activeView === 'pull-requests'}
+              style={{inlineSize: 'unset'}}
+            />
+          </NavigationRail.ListItem>
+          <NavigationRail.ListItem>
+            <NavigationRail.Anchor
               href="#backlog"
               label="Backlog"
               icon={`${svgIssueReport}#icon-large`}
@@ -716,7 +726,9 @@ export function AppNavigationRail({
                       </Typography>
                     ))}
                   </Box>
-                  <Typography variant="body-sm" color="text.secondary" sx={{ mt: 1 }}>{QUICK_ASSIGN_PAT_REQUIREMENT}</Typography>
+                  <Typography variant="body-sm" color="text.secondary" sx={{ mt: 1 }}>
+                    {QUICK_ASSIGN_PAT_REQUIREMENT} {PR_VALIDATION_PAT_REQUIREMENT}
+                  </Typography>
                 </Box>
 
                 <Stack direction="row" spacing={1}>

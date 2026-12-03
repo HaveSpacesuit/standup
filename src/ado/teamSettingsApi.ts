@@ -9,7 +9,7 @@ type GraphDescriptorResponse = {
   value?: string
 }
 
-export async function fetchTeamSubjectDescriptor(
+export async function fetchTeamId(
   client: AdoRequestClient,
   team: Pick<TeamProfile, 'orgName' | 'projectName' | 'teamName'>,
   signal?: AbortSignal,
@@ -24,7 +24,15 @@ export async function fetchTeamSubjectDescriptor(
     signal,
   })
 
-  const teamId = teamReference.id?.trim()
+  return teamReference.id?.trim() || null
+}
+
+export async function fetchTeamSubjectDescriptor(
+  client: AdoRequestClient,
+  team: Pick<TeamProfile, 'orgName' | 'projectName' | 'teamName'>,
+  signal?: AbortSignal,
+): Promise<string | null> {
+  const teamId = await fetchTeamId(client, team, signal)
   if (!teamId) {
     return null
   }

@@ -1,0 +1,618 @@
+import assert from 'node:assert/strict'
+import { after, test } from 'node:test'
+import { createServer } from 'vite'
+
+const server = await createServer({ configFile: false, server: { middlewareMode: true, ws: false } })
+after(() => server.close())
+const { fetchTeamPullRequestInbox, publishDraftPullRequest, requeueExpiredPullRequestBuild } = await server.ssrLoadModule('/src/ado/teamPullRequestInboxApi.ts')
+const { AdoWriteError } = await server.ssrLoadModule('/src/ado/httpClient.ts')
+const { isReadyForCurrentUser } = await server.ssrLoadModule('/src/features/standup/utils/teamPullRequestViews.ts')
+const { AdoQueryEngine } = await server.ssrLoadModule('/src/ado/queryEngine.ts')
+const { resolveLatestPullRequestActivity } = await server.ssrLoadModule('/src/ado/pullRequestActivity.ts')
+const { fetchTeamSubjectDescriptor } = await server.ssrLoadModule('/src/ado/teamSettingsApi.ts')
+
+const team = { orgName: 'pr-inbox-api-test', projectName: 'project', teamName: 'team', repoName: 'SharePortal' }
+const repository = { id: 'repo-id', project: { id: 'project-id' } }
+const teamId = 'ado-team-id'
+const teamPath = '/_apis/projects/project/teams/team'
+
+/** The reviewer a PR list query asks for, or `creator:<id>` for the signed-in user's own PRs. */
+function listedBy(params?: Record<string, unknown>): unknown {
+  return params?.['searchCriteria.creatorId'] === undefined
+    ? params?.['searchCriteria.reviewerId']
+    : `creator:${params['searchCriteria.creatorId']}`
+}
+
+test('the inbox queries both reviewer identities, retaining group review and linked work-item details', async () => {
+  const calls: Array<{ method?: string; path: string; params?: Record<string, unknown> }> = []
+  let canReadIcons = true
+  const client = {
+    async request<T>(options: { method?: string; path: string; params?: Record<string, unknown> }): Promise<T> {
+      calls.push(options)
+      if (options.path === '/project/_apis/git/repositories/SharePortal') return repository as T
+      if (options.path === teamPath) return { id: teamId } as T
+      if (options.path === '/project/_apis/git/repositories/repo-id/pullrequests') {
+        return {
+          value: [{
+            pullRequestId: 42,
+            title: 'Add inbox support',
+            status: 'active',
+            targetRefName: 'refs/heads/master',
+            creationDate: '2025-01-01T00:00:00Z',
+            isDraft: false,
+            createdBy: { id: 'author-id', displayName: 'Author', uniqueName: 'author@example.com' },
+            repository: { id: 'repo-id', name: 'SharePortal' },
+            reviewers: [
+              { id: 'reviewer-group', displayName: 'Review group', isContainer: true, vote: 0 },
+              { id: teamId, displayName: 'Configured team', isContainer: true, vote: 0 },
+            ],
+            _links: { web: { href: 'https://dev.azure.com/org/project/_git/repo/pullrequest/42' } },
+          }],
+        } as T
+      }
+      if (options.path === '/_apis/connectionData') return { authenticatedUser: { id: 'current-user' } } as T
+      if (options.path === '/_apis/graph/descriptors/current-user') return { value: 'user-descriptor' } as T
+      if (options.path === '/_apis/graph/descriptors/reviewer-group') return { value: 'review-group-descriptor' } as T
+      if (options.path.includes('/_apis/policy/evaluations')) return { value: [] } as T
+      if (options.path.endsWith('/pullRequests/42/workitems')) return { value: [{ id: '7' }, { id: '8' }, { id: '9' }] } as T
+      if (options.path === '/project/_apis/git/repositories/repo-id/pullRequests/42/threads') {
+        return { value: [{
+          publishedDate: '2025-01-03T00:00:00Z',
+          properties: { CodeReviewThreadType: { $value: 'RefUpdate' }, CodeReviewRefUpdatedByDisplayName: { $value: 'Author' } },
+          comments: [{ publishedDate: '2025-01-03T00:00:00Z', commentType: 'system', content: 'The reference was updated.' }],
+        }] } as T
+      }
+      if (options.path === '/_apis/wit/workitemsbatch') {
+        return { value: [
+          { id: 7, fields: { 'System.Title': 'Add PR dashboard', 'System.WorkItemType': 'User Story' } },
+          { id: 8, fields: { 'System.Title': 'Fix rendering', 'System.WorkItemType': 'Bug' } },
+        ] } as T
+      }
+      if (options.path === '/_apis/wit/workitemicons') {
+        if (!canReadIcons) throw new Error('Access denied')
+        return { value: [{ id: 'icon_book', url: '/story.svg' }, { id: 'icon_insect', url: '/bug.svg' }] } as T
+      }
+      throw new Error(`Unexpected request: ${options.path}`)
+    },
+    async requestPage<T>(options: { path: string; params?: Record<string, unknown> }): Promise<{ data: T; continuationToken: null }> {
+      calls.push({ path: options.path, params: options.params })
+      assert.equal(options.path, '/_apis/graph/memberships/user-descriptor')
+      assert.equal(options.params?.direction, 'up')
+      assert.equal(options.params?.depth, 1)
+      return { data: { value: [{ containerDescriptor: 'review-group-descriptor' }] } as T, continuationToken: null }
+    },
+  }
+
+  const result = await fetchTeamPullRequestInbox(client, team)
+  assert.equal(result.items.length, 1)
+  assert.equal(result.items[0].repositoryName, 'SharePortal')
+  assert.equal(result.items[0].reviewers[0].assignedToCurrentUserGroup, true)
+  assert.deepEqual(result.items[0].linkedWorkItems, [
+    { id: 7, title: 'Add PR dashboard', workItemType: 'User Story', workItemIconUrl: '/story.svg', state: undefined, parentId: undefined },
+    { id: 8, title: 'Fix rendering', workItemType: 'Bug', workItemIconUrl: '/bug.svg', state: undefined, parentId: undefined },
+    { id: 9 },
+  ])
+  assert.equal(calls.filter((call) => call.path === '/_apis/wit/workitemicons').length, 1)
+  assert.deepEqual(result.items[0].latestActivity, { kind: 'pushed', at: '2025-01-03T00:00:00Z', actorName: 'Author' })
+  assert.equal(result.items[0].activityUnavailable, undefined)
+  assert.equal(isReadyForCurrentUser(result.items[0], 'current-user'), true)
+  assert.equal(result.currentUserUnavailable, false)
+  assert.equal(result.groupMembershipUnavailable, false)
+  const listCalls = calls.filter((call) => call.path === '/project/_apis/git/repositories/repo-id/pullrequests')
+  assert.deepEqual(listCalls.map((call) => listedBy(call.params)), [teamId, 'current-user', 'creator:current-user'])
+  assert.equal(result.items[0].outsideReviewQueue, undefined, 'a reviewer match keeps the PR in the review queue')
+  for (const call of listCalls) {
+    assert.equal(call.params?.['searchCriteria.status'], 'active')
+    assert.equal(call.params?.['searchCriteria.targetRefName'], undefined)
+    assert.equal(call.params?.['$top'], 100)
+  }
+  assert.equal(calls.filter((call) => call.path.endsWith('/policy/evaluations')).length, 1, 'overlapping results are enriched once')
+  assert.equal(calls.filter((call) => call.path.endsWith('/threads')).length, 1)
+  assert.equal(calls.some((call) => call.path.startsWith('/repo-id/')), false)
+  assert.equal(calls.some((call) => call.path === '/project/_apis/git/pullrequests'), false)
+  assert.equal(calls.some((call) => /wiql|\/_apis\/wit\/workitems$|\/_apis\/projects\/project$/.test(call.path)), false)
+
+  canReadIcons = false
+  const withoutIcons = await fetchTeamPullRequestInbox(client, { ...team, orgName: 'pr-inbox-without-icons' })
+  assert.equal(withoutIcons.items[0].workItemsUnavailable, false)
+  assert.deepEqual(withoutIcons.items[0].linkedWorkItems[0], { ...result.items[0].linkedWorkItems[0], workItemIconUrl: undefined })
+})
+
+test('configured-team review assignments remain ready without Graph access', async () => {
+  for (const membershipFailure of ['team-only', 'user-descriptor', 'memberships', 'group-descriptor']) {
+    const graphCalls: string[] = []
+    const client = {
+      async request<T>(options: { path: string; params?: Record<string, unknown> }): Promise<T> {
+        if (options.path === '/project/_apis/git/repositories/SharePortal') return repository as T
+        if (options.path === teamPath) return { id: teamId } as T
+        if (options.path.endsWith('/connectionData')) return { authenticatedUser: { id: 'me' } } as T
+        if (options.path.endsWith('/pullrequests')) return { value: [{
+          pullRequestId: 42, status: 'active', repository: { id: 'repo-id', name: 'SharePortal' },
+          createdBy: { id: 'author-id', displayName: 'Author' },
+          reviewers: [
+            { id: teamId.toUpperCase(), isContainer: true, vote: 0 },
+            ...(membershipFailure === 'team-only' ? [] : [{ id: 'other-group', isContainer: true, vote: 0 }]),
+          ],
+        }] } as T
+        if (options.path.endsWith('/policy/evaluations') || options.path.endsWith('/workitems')) return { value: [] } as T
+        if (options.path.includes('/graph/')) {
+          graphCalls.push(options.path)
+          if (membershipFailure === 'user-descriptor' || membershipFailure === 'team-only') {
+            throw new Error('Azure DevOps query failed (HTTP 403).')
+          }
+          if (options.path.endsWith('/descriptors/me')) return { value: 'user-descriptor' } as T
+          if (options.path.endsWith('/descriptors/other-group')) return {} as T
+        }
+        throw new Error(`Unexpected request: ${options.path}`)
+      },
+      async requestPage<T>(options: { path: string }): Promise<{ data: T; continuationToken: null }> {
+        graphCalls.push(options.path)
+        if (membershipFailure === 'memberships') throw new Error('Azure DevOps query failed (HTTP 403).')
+        return { data: { value: [{ containerDescriptor: 'other-group-descriptor' }] } as T, continuationToken: null }
+      },
+    }
+    const result = await fetchTeamPullRequestInbox(client, team)
+    assert.equal(isReadyForCurrentUser(result.items[0], result.currentUserId), true, membershipFailure)
+    assert.equal(result.items[0].reviewers[0].assignedToConfiguredTeam, true)
+    assert.equal(result.items[0].reviewers[0].assignedToCurrentUserGroup, undefined, 'team selection is not membership proof')
+    assert.equal(result.groupMembershipUnavailable, membershipFailure !== 'team-only')
+    if (membershipFailure === 'team-only') assert.deepEqual(graphCalls, [])
+    else {
+      assert.equal(result.items[0].reviewers[1].assignedToConfiguredTeam, undefined)
+      assert.equal(result.items[0].reviewers[1].assignedToCurrentUserGroup, undefined)
+    }
+  }
+})
+
+test('team-only and personal-only assignments across branches are merged without unrelated enrichment', async () => {
+  const calls: Array<{ path: string; params?: Record<string, unknown> }> = []
+  const pr = (id: number) => ({
+    pullRequestId: id,
+    title: `PR ${id}`,
+    status: 'active',
+    targetRefName: id % 2 === 0 ? 'refs/heads/master' : 'refs/heads/release/Next',
+    isDraft: id === 1,
+    repository: { id: 'repo-id', name: 'repo' },
+    reviewers: [],
+  })
+  const expectedIds = Array.from({ length: 36 }, (_, i) => i + 1)
+  const client = {
+    async request<T>(options: typeof calls[number]): Promise<T> {
+      calls.push(options)
+      if (options.path === '/project/_apis/git/repositories/SharePortal') return repository as T
+      if (options.path === teamPath) return { id: teamId } as T
+      if (options.path.endsWith('/repositories/repo-id/pullrequests')) {
+        assert.equal(options.params?.['searchCriteria.targetRefName'], undefined)
+        assert.equal(options.params?.['searchCriteria.status'], 'active')
+        if (listedBy(options.params) === 'creator:me') return { value: [] } as T
+        assert.ok([teamId, 'me'].includes(String(options.params?.['searchCriteria.reviewerId'])))
+        return { value: [
+          ...(options.params?.['searchCriteria.reviewerId'] === teamId ? expectedIds.slice(0, 18) : expectedIds.slice(17)).map(pr),
+          { ...pr(100), status: 'completed' },
+          { ...pr(103), repository: { id: 'other-repo', name: 'other' } },
+        ] } as T
+      }
+      if (options.path.endsWith('/_apis/policy/evaluations')) return { value: [] } as T
+      if (options.path.endsWith('/workitems')) return { value: [] } as T
+      if (options.path.endsWith('/threads')) return { value: [] } as T
+      if (options.path === '/_apis/connectionData') return { authenticatedUser: { id: 'me' } } as T
+      throw new Error(`Unexpected request: ${options.path}`)
+    },
+  }
+  const result = await fetchTeamPullRequestInbox(client, { ...team, orgName: 'pr-scope-scale-test' })
+  assert.deepEqual(result.items.map((item: { id: number }) => item.id), expectedIds)
+  assert.equal(result.items[0].isDraft, true)
+  assert.deepEqual(new Set(result.items.map((item: { targetBranch?: string }) => item.targetBranch)), new Set(['master', 'release/Next']))
+  assert.ok(result.items.every((item: { linkedWorkItems: unknown[] }) => item.linkedWorkItems.length === 0))
+  assert.equal(calls.filter((call) => call.path.endsWith('/_apis/policy/evaluations')).length, 36)
+  assert.equal(calls.filter((call) => /\/pullRequests\/\d+\/workitems$/.test(call.path)).length, 36)
+  assert.equal(calls.filter((call) => /\/pullRequests\/\d+\/threads$/.test(call.path)).length, 36)
+  assert.equal(calls.filter((call) => call.path.endsWith('/pullrequests')).length, 3)
+  assert.equal(calls.length, 6 + 3 * 36, 'repository, team, user, two reviewer lists and my-PRs list, then health, link, and activity reads per unique PR')
+  assert.equal(calls.some((call) => /wiql|\/_apis\/wit\//.test(call.path)), false)
+  assert.equal(calls.some((call) => call.path.includes('/graph/')), false)
+  assert.equal(calls.some((call) => call.path === '/project/_apis/git/pullrequests'), false)
+})
+
+test('missing repository or team identity fails visibly without broadening the query', async () => {
+  const calls: string[] = []
+  let metadata: { id?: string } = repository
+  let teamReference: { id?: string } = { id: teamId }
+  const client = {
+    async request<T>(options: { path: string }): Promise<T> {
+      calls.push(options.path)
+      if (options.path === '/project/_apis/git/repositories/SharePortal') return metadata as T
+      if (options.path === teamPath) return teamReference as T
+      if (options.path.endsWith('/connectionData')) return { authenticatedUser: { id: 'me' } } as T
+      throw new Error(`Unexpected request: ${options.path}`)
+    },
+  }
+  await assert.rejects(fetchTeamPullRequestInbox(client, { ...team, repoName: '  ' }), /Configure the team repository/)
+  await assert.rejects(fetchTeamPullRequestInbox(client, { ...team, teamName: '  ' }), /Configure the Azure DevOps team name/)
+  assert.equal(calls.length, 0)
+  teamReference = {}
+  await assert.rejects(fetchTeamPullRequestInbox(client, team), /did not return the configured team identity/)
+  teamReference = { id: teamId }
+  metadata = {}
+  await assert.rejects(fetchTeamPullRequestInbox(client, team), /did not return the configured repository/)
+  assert.equal(calls.some((path) => path.endsWith('/pullrequests')), false)
+})
+
+test('unavailable current-user identity returns only team assignments and marks the result incomplete', async () => {
+  for (const failIdentityRequest of [false, true]) {
+    const reviewerIds: unknown[] = []
+    const client = {
+      async request<T>(options: { path: string; params?: Record<string, unknown> }): Promise<T> {
+        if (options.path === '/project/_apis/git/repositories/SharePortal') return repository as T
+        if (options.path === teamPath) return { id: teamId } as T
+        if (options.path.endsWith('/connectionData')) {
+          if (failIdentityRequest) throw new Error('Identity lookup unavailable')
+          return {} as T
+        }
+        if (options.path.endsWith('/repositories/repo-id/pullrequests')) {
+          reviewerIds.push(options.params?.['searchCriteria.reviewerId'])
+          return { value: [{
+            pullRequestId: 42, status: 'active', repository: { id: 'repo-id', name: 'SharePortal' },
+          }] } as T
+        }
+        if (options.path.endsWith('/policy/evaluations') || options.path.endsWith('/workitems')) return { value: [] } as T
+        throw new Error(`Unexpected request: ${options.path}`)
+      },
+    }
+    const result = await fetchTeamPullRequestInbox(client, team)
+    assert.deepEqual(reviewerIds, [teamId])
+    assert.deepEqual(result.items.map((item: { id: number }) => item.id), [42])
+    assert.equal(result.currentUserId, undefined)
+    assert.equal(result.currentUserUnavailable, true)
+  }
+})
+
+test('a failed team lookup or PR list query surfaces the error without an unfiltered fallback', async () => {
+  for (const failingRequest of ['team-lookup', teamId, 'me', 'creator:me']) {
+    const reviewerIds: unknown[] = []
+    const failure = new Error(`Request failed: ${failingRequest}`)
+    const client = {
+      async request<T>(options: { path: string; params?: Record<string, unknown> }): Promise<T> {
+        if (options.path === '/project/_apis/git/repositories/SharePortal') return repository as T
+        if (options.path === teamPath) {
+          if (failingRequest === 'team-lookup') throw failure
+          return { id: teamId } as T
+        }
+        if (options.path.endsWith('/connectionData')) return { authenticatedUser: { id: 'me' } } as T
+        if (options.path.endsWith('/repositories/repo-id/pullrequests')) {
+          const reviewerId = listedBy(options.params)
+          reviewerIds.push(reviewerId)
+          if (reviewerId === failingRequest) throw failure
+          return { value: [] } as T
+        }
+        throw new Error(`Unexpected request: ${options.path}`)
+      },
+    }
+    await assert.rejects(fetchTeamPullRequestInbox(client, team), (error) => error === failure)
+    assert.deepEqual(reviewerIds, failingRequest === 'team-lookup' ? [] : [teamId, 'me', 'creator:me'])
+  }
+})
+
+test('the shared team lookup still resolves the configured team subject descriptor', async () => {
+  const calls: string[] = []
+  const controller = new AbortController()
+  const client = {
+    async request<T>(options: { path: string; signal?: AbortSignal }): Promise<T> {
+      calls.push(options.path)
+      assert.equal(options.signal, controller.signal)
+      if (options.path === '/_apis/projects/Project%20name/teams/Review%20team') return { id: teamId } as T
+      if (options.path === `/_apis/graph/descriptors/${teamId}`) return { value: 'team-descriptor' } as T
+      throw new Error(`Unexpected request: ${options.path}`)
+    },
+  }
+  const descriptor = await fetchTeamSubjectDescriptor(
+    client, { ...team, projectName: 'Project name', teamName: 'Review team' }, controller.signal,
+  )
+  assert.equal(descriptor, 'team-descriptor')
+  assert.deepEqual(calls, ['/_apis/projects/Project%20name/teams/Review%20team', `/_apis/graph/descriptors/${teamId}`])
+})
+
+test('linked-work-item and activity failures do not prevent an active repository PR from loading', async () => {
+  const client = {
+    async request<T>(options: { path: string }): Promise<T> {
+      if (options.path === '/project/_apis/git/repositories/SharePortal') return repository as T
+      if (options.path === teamPath) return { id: teamId } as T
+      if (options.path.endsWith('/pullrequests')) return { value: [{
+        pullRequestId: 42, status: 'active', targetRefName: 'refs/heads/master',
+        repository: { id: 'repo-id', name: 'SharePortal' },
+      }] } as T
+      if (options.path.endsWith('/policy/evaluations')) return { value: [] } as T
+      if (options.path.endsWith('/pullRequests/42/workitems')) throw new Error('Azure DevOps query failed (HTTP 404). Try refreshing.')
+      if (options.path.endsWith('/pullRequests/42/threads')) throw new Error('Azure DevOps query failed (HTTP 403).')
+      if (options.path.endsWith('/connectionData')) return { authenticatedUser: { id: 'me' } } as T
+      throw new Error(`Unexpected request: ${options.path}`)
+    },
+  }
+  const result = await fetchTeamPullRequestInbox(client, team)
+  assert.equal(result.items.length, 1)
+  assert.equal(result.items[0].workItemsUnavailable, true)
+  assert.equal(result.items[0].activityUnavailable, true)
+  assert.equal(result.items[0].latestActivity, undefined)
+  assert.equal(result.items[0].summary.checks.state, 'none')
+})
+
+test('latest PR activity is the newest push, review vote, comment, or draft publish', () => {
+  const system = (type: string, publishedDate: string, properties: Record<string, unknown> = {}, content = '') => ({
+    publishedDate,
+    properties: { CodeReviewThreadType: { $type: 'System.String', $value: type }, ...properties },
+    comments: [{ publishedDate, commentType: 'system', content }],
+  })
+  const comment = (publishedDate: string, extra: Record<string, unknown> = {}) =>
+    ({ publishedDate, commentType: 'text', author: { displayName: 'Reviewer' }, ...extra })
+  const pushed = system('RefUpdate', '2025-03-01T10:00:00Z', { CodeReviewRefUpdatedByDisplayName: { $value: 'Author' } })
+  const approved = system('VoteUpdate', '2025-03-02T10:00:00Z', {
+    CodeReviewVoteResult: { $value: '5' }, CodeReviewVotedByDisplayName: { $value: 'Reviewer' },
+  })
+  const codeComment = { publishedDate: '2025-03-01T12:00:00Z', comments: [comment('2025-03-01T12:00:00Z')] }
+
+  assert.deepEqual(resolveLatestPullRequestActivity([pushed, approved, codeComment]),
+    { kind: 'approved', vote: 5, at: '2025-03-02T10:00:00Z', actorName: 'Reviewer' })
+  assert.deepEqual(resolveLatestPullRequestActivity([pushed, codeComment]),
+    { kind: 'commented', at: '2025-03-01T12:00:00Z', actorName: 'Reviewer' })
+  assert.deepEqual(resolveLatestPullRequestActivity([
+    pushed,
+    approved,
+    system('VoteUpdate', '2025-03-05T00:00:00Z', { CodeReviewVoteResult: { $value: '0' } }),
+    system('ReviewersUpdate', '2025-03-05T00:00:00Z'),
+    system('MergeAttempt', '2025-03-05T00:00:00Z'),
+    { publishedDate: '2025-03-05T00:00:00Z', comments: [comment('2025-03-05T00:00:00Z', { isDeleted: true })] },
+    { isDeleted: true, publishedDate: '2025-03-05T00:00:00Z', comments: [comment('2025-03-05T00:00:00Z')] },
+  ])?.kind, 'approved', 'vote resets, reviewer changes, merge attempts, and deleted comments are not activity')
+  assert.deepEqual(resolveLatestPullRequestActivity([
+    approved,
+    { ...approved, comments: [approved.comments[0], comment('2025-03-03T09:00:00Z', { author: { displayName: 'Author' } })] },
+  ]), { kind: 'commented', at: '2025-03-03T09:00:00Z', actorName: 'Author' }, 'a reply counts, even on a system thread')
+  assert.deepEqual(resolveLatestPullRequestActivity([
+    pushed,
+    system('IsDraftUpdate', '2025-03-04T00:00:00Z', {}, 'Author published the pull request'),
+    system('IsDraftUpdate', '2025-03-06T00:00:00Z', {}, 'Author marked the pull request as a draft'),
+  ]), { kind: 'published', at: '2025-03-04T00:00:00Z' })
+  assert.equal(resolveLatestPullRequestActivity([]), undefined)
+})
+
+test('each reviewer query paginates independently and deduplicates across pages and reviewers before enrichment', async () => {
+  const listCalls: Array<Record<string, unknown> | undefined> = []
+  let healthReads = 0
+  const pr = (id: number) => ({
+    pullRequestId: id, status: 'active', targetRefName: 'refs/heads/master',
+    repository: { id: 'repo-id', name: 'SharePortal' },
+  })
+  const client = {
+    async request<T>(options: { path: string; params?: Record<string, unknown> }): Promise<T> {
+      if (options.path === '/project/_apis/git/repositories/SharePortal') return repository as T
+      if (options.path === teamPath) return { id: teamId } as T
+      if (options.path.endsWith('/pullrequests')) {
+        listCalls.push(options.params)
+        const offset = options.params?.['searchCriteria.reviewerId'] === teamId ? 0 : 50
+        return { value: options.params?.['$skip'] === 0
+          ? Array.from({ length: 100 }, (_, i) => pr(i + offset + 1))
+          : [pr(offset + 100), pr(offset + 101)] } as T
+      }
+      if (options.path.endsWith('/policy/evaluations')) { healthReads++; return { value: [] } as T }
+      if (options.path.endsWith('/workitems')) return { value: [] } as T
+      if (options.path.endsWith('/connectionData')) return { authenticatedUser: { id: 'me' } } as T
+      throw new Error(`Unexpected request: ${options.path}`)
+    },
+  }
+  const result = await fetchTeamPullRequestInbox(client, team)
+  assert.equal(result.items.length, 151)
+  assert.equal(healthReads, 151)
+  for (const reviewerId of [teamId, 'me']) {
+    assert.deepEqual(listCalls.filter((params) => params?.['searchCriteria.reviewerId'] === reviewerId)
+      .map((params) => [params?.['$skip'], params?.['$top'], params?.['searchCriteria.targetRefName']]), [
+      [0, 100, undefined], [100, 100, undefined],
+    ])
+  }
+})
+
+test('my own active PRs outside the review queue, including drafts, are added once and marked outside the queue', async () => {
+  const calls: Array<{ path: string; params?: Record<string, unknown> }> = []
+  const pr = (id: number, authorId: string, extra: Record<string, unknown> = {}) => ({
+    pullRequestId: id, status: 'active', repository: { id: 'repo-id', name: 'SharePortal' },
+    createdBy: { id: authorId, displayName: authorId }, reviewers: [], ...extra,
+  })
+  const client = {
+    async request<T>(options: { path: string; params?: Record<string, unknown> }): Promise<T> {
+      calls.push(options)
+      if (options.path === '/project/_apis/git/repositories/SharePortal') return repository as T
+      if (options.path === teamPath) return { id: teamId } as T
+      if (options.path.endsWith('/connectionData')) return { authenticatedUser: { id: 'me' } } as T
+      if (options.path.endsWith('/repositories/repo-id/pullrequests')) {
+        const listed = listedBy(options.params)
+        if (listed === teamId) return { value: [pr(1, 'colleague'), pr(3, 'me', { reviewers: [{ id: teamId, isContainer: true, vote: 0 }] })] } as T
+        if (listed === 'creator:me') {
+          assert.equal(options.params?.['searchCriteria.reviewerId'], undefined)
+          assert.equal(options.params?.['searchCriteria.status'], 'active')
+          return { value: [
+            pr(3, 'me'),
+            // A group reviewer on my own draft doesn't make To review need my group memberships.
+            pr(4, 'me', { isDraft: true, reviewers: [{ id: 'other-group', isContainer: true, vote: 0 }] }),
+            pr(5, 'me', { repository: { id: 'other-repo', name: 'Other' } }),
+            pr(6, 'me', { status: 'completed' }),
+          ] } as T
+        }
+        return { value: [] } as T
+      }
+      if (/\/(policy\/evaluations|workitems|threads)$/.test(options.path)) return { value: [] } as T
+      throw new Error(`Unexpected request: ${options.path}`)
+    },
+  }
+  const result = await fetchTeamPullRequestInbox(client, { ...team, orgName: 'pr-my-drafts-test' })
+  assert.deepEqual(
+    result.items.map((item: { id: number; isDraft: boolean; outsideReviewQueue?: boolean }) => [item.id, item.isDraft, item.outsideReviewQueue]),
+    [[1, false, undefined], [3, false, undefined], [4, true, true]],
+  )
+  assert.equal(calls.filter((call) => call.path.endsWith('/policy/evaluations')).length, 3)
+  assert.equal(calls.some((call) => call.path.includes('/graph/')), false)
+  assert.equal(result.groupMembershipUnavailable, false)
+})
+
+test('a shared inbox load survives consumer abort and caches by repository and configured team', async (t) => {
+  let releaseQuery: (() => void) | undefined
+  let queries = 0
+  const requestedReviewers: string[] = []
+  t.mock.method(globalThis, 'fetch', async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(String(input))
+    if (/\/repositories\/(SharePortal|Other%20repo)$/.test(url.pathname)) {
+      queries++
+      if (queries === 1) {
+        await new Promise<void>((resolve, reject) => {
+          releaseQuery = resolve
+          init?.signal?.addEventListener('abort', () => reject(init.signal!.reason), { once: true })
+        })
+      }
+      return Response.json(repository)
+    }
+    if (url.pathname.endsWith('/teams/team')) return Response.json({ id: teamId })
+    if (url.pathname.endsWith('/teams/Other%20team')) return Response.json({ id: 'other-team-id' })
+    if (url.pathname.endsWith('/repositories/repo-id/pullrequests')) {
+      assert.equal(url.searchParams.has('searchCriteria.targetRefName'), false)
+      requestedReviewers.push(String(listedBy(Object.fromEntries(url.searchParams))))
+      return Response.json({ value: [] })
+    }
+    if (url.pathname.endsWith('/connectionData')) return Response.json({ authenticatedUser: { id: 'me' } })
+    if (url.pathname.endsWith('/projects/project')) return Response.json({ id: 'project-id' })
+    throw new Error(`Unexpected request: ${url.pathname}`)
+  })
+  const engine = new AdoQueryEngine('mock-token')
+  const engineTeam = { ...team, id: 'team-id', orgName: 'pr-abort-cache-test' }
+  const controller = new AbortController()
+  const first = engine.getTeamPullRequestInbox(engineTeam, controller.signal)
+  const consumer = engine.getTeamPullRequestInbox(engineTeam)
+  // StrictMode cleans up the first effect before mounting its replacement.
+  controller.abort()
+  releaseQuery!()
+  const [result, shared] = await Promise.all([first, consumer])
+  assert.deepEqual(result, shared)
+  assert.equal(queries, 1)
+  assert.equal((await engine.getTeamPullRequestInbox(engineTeam)).syncedAt, result.syncedAt)
+  assert.equal(queries, 1)
+  await engine.getTeamPullRequestInbox({ ...engineTeam, areaPath: 'project\\Other' })
+  assert.equal(queries, 1, 'area changes do not affect repository PR scope')
+  await engine.getTeamPullRequestInbox({ ...engineTeam, repoName: 'Other repo' })
+  assert.equal(queries, 2)
+  await engine.getTeamPullRequestInbox({ ...engineTeam, teamName: 'Other team' })
+  assert.equal(queries, 3)
+  await engine.getTeamPullRequestInbox(engineTeam, undefined, { forceRefresh: true })
+  assert.equal(queries, 4)
+  assert.deepEqual(requestedReviewers, [
+    teamId, 'me', 'creator:me',
+    teamId, 'me', 'creator:me',
+    'other-team-id', 'me', 'creator:me',
+    teamId, 'me', 'creator:me',
+  ])
+})
+
+function requeueClient({
+  status = 'completed',
+  expired = true,
+  policyStatus = 'queued',
+  patchError,
+}: {
+  status?: string
+  expired?: boolean
+  policyStatus?: string
+  patchError?: Error
+} = {}) {
+  const calls: Array<{ method?: string; path: string; body?: unknown }> = []
+  return {
+    calls,
+    client: {
+      async request<T>(options: { method?: string; path: string; body?: unknown }): Promise<T> {
+        calls.push(options)
+        if (options.path.endsWith('/_apis/policy/evaluations/evaluation-1')) {
+          if (options.method === 'PATCH') {
+            if (patchError) throw patchError
+            return {} as T
+          }
+          return {
+            status: policyStatus,
+            evaluationId: 'evaluation-1',
+            configuration: { isBlocking: true, isEnabled: true, type: { displayName: 'Build' } },
+            context: { isExpired: expired, buildId: 100 },
+          } as T
+        }
+        if (options.path.endsWith('/_apis/build/builds/100')) {
+          return { status, finishTime: status === 'completed' ? '2025-01-01T00:00:00Z' : undefined } as T
+        }
+        throw new Error(`Unexpected request: ${options.path}`)
+      },
+    },
+  }
+}
+
+test('requeue validates that the required expired build has finished before PATCHing its evaluation', async () => {
+  const { client, calls } = requeueClient()
+  await requeueExpiredPullRequestBuild(client, team, { id: 42, repositoryId: 'repo-id' }, 'evaluation-1')
+  const patch = calls.find((call) => call.method === 'PATCH')
+  assert.equal(patch?.path, '/project/_apis/policy/evaluations/evaluation-1')
+  assert.deepEqual(patch?.body, { status: 'queued' })
+})
+
+test('requeue refuses active builds and no longer-expired evaluations without PATCHing', async () => {
+  for (const options of [{ status: 'inProgress' }, { expired: false }, { policyStatus: 'notApplicable' }]) {
+    const { client, calls } = requeueClient(options)
+    await assert.rejects(
+      requeueExpiredPullRequestBuild(client, team, { id: 42, repositoryId: 'repo-id' }, 'evaluation-1'),
+    )
+    assert.equal(calls.some((call) => call.method === 'PATCH'), false)
+  }
+})
+
+test('requeue permission failures explain the Code read/write PAT requirement', async () => {
+  const { client } = requeueClient({ patchError: new AdoWriteError(403) })
+  await assert.rejects(
+    requeueExpiredPullRequestBuild(client, team, { id: 42, repositoryId: 'repo-id' }, 'evaluation-1'),
+    (error: unknown) => error instanceof AdoWriteError
+      && error.action === 'requeue'
+      && /Code \(Read & write\)/.test(error.message),
+  )
+})
+
+function publishClient(outcome: { isDraft?: boolean } | Error) {
+  const calls: Array<{ method?: string; path: string; params?: Record<string, unknown>; body?: unknown; contentType?: string }> = []
+  return {
+    calls,
+    client: {
+      async request<T>(options: typeof calls[number]): Promise<T> {
+        calls.push(options)
+        if (outcome instanceof Error) throw outcome
+        return { pullRequestId: 42, ...outcome } as T
+      },
+    },
+  }
+}
+
+test('publish PATCHes the draft flag off and checks that Azure DevOps published the PR', async () => {
+  const { client, calls } = publishClient({ isDraft: false })
+  await publishDraftPullRequest(client, team, { id: 42, repositoryId: 'repo-id' })
+  assert.deepEqual(calls.map(({ method, path, params, body, contentType }) => ({ method, path, params, body, contentType })), [{
+    method: 'PATCH',
+    path: '/project/_apis/git/repositories/repo-id/pullrequests/42',
+    params: { 'api-version': '7.1' },
+    body: { isDraft: false },
+    contentType: 'application/json',
+  }])
+
+  await assert.rejects(publishDraftPullRequest(publishClient({ isDraft: true }).client, team, { id: 42, repositoryId: 'repo-id' }), /kept this pull request as a draft/)
+  const missingRepository = publishClient({ isDraft: false })
+  await assert.rejects(publishDraftPullRequest(missingRepository.client, team, { id: 42, repositoryId: '' }), /repository/)
+  assert.equal(missingRepository.calls.length, 0)
+})
+
+test('publish permission failures explain the Code read/write PAT requirement', async () => {
+  for (const status of [401, 403]) {
+    await assert.rejects(
+      publishDraftPullRequest(publishClient(new AdoWriteError(status)).client, team, { id: 42, repositoryId: 'repo-id' }),
+      (error: unknown) => error instanceof AdoWriteError
+        && error.action === 'publish'
+        && /Code \(Read & write\)/.test(error.message)
+        && /The draft was not published\./.test(error.message),
+    )
+  }
+})

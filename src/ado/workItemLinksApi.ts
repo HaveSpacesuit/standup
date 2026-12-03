@@ -161,7 +161,12 @@ export async function fetchWorkItemLinkTypes(client: AdoRequestClient, orgName: 
 }
 
 /** Each work item's title, type, state and parent, in the order asked for; items that can't be read are left out. */
-export async function fetchWorkItemLinkTargets(client: AdoRequestClient, orgName: string, ids: readonly number[]): Promise<WorkItemLinkTarget[]> {
+export async function fetchWorkItemLinkTargets(
+  client: AdoRequestClient,
+  orgName: string,
+  ids: readonly number[],
+  signal?: AbortSignal,
+): Promise<WorkItemLinkTarget[]> {
   const unique = [...new Set(ids.filter(isWorkItemId))]
   if (!unique.length) return []
   const found = new Map<number, WorkItemLinkTarget>()
@@ -171,6 +176,7 @@ export async function fetchWorkItemLinkTargets(client: AdoRequestClient, orgName
       orgName,
       path: '/_apis/wit/workitemsbatch',
       body: { ids: chunk, fields: ['System.Title', 'System.WorkItemType', 'System.State', 'System.Parent'], errorPolicy: 'Omit' },
+      signal,
     })
     for (const item of response?.value ?? []) {
       if (!isWorkItemId(item?.id)) continue

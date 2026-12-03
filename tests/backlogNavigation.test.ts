@@ -24,6 +24,7 @@ const server = await createServer({
 after(() => server.close())
 const { Root } = await server.ssrLoadModule('@stratakit/mui')
 const { default: issueReportIcon } = await server.ssrLoadModule('@stratakit/icons/issue-report.svg')
+const { default: gitMergeIcon } = await server.ssrLoadModule('@stratakit/icons/git-merge.svg')
 const { default: chartLineIcon } = await server.ssrLoadModule('@stratakit/icons/chart-line.svg')
 const { default: binderIcon } = await server.ssrLoadModule('@stratakit/icons/binder.svg')
 const { AppNavigationRail } = await server.ssrLoadModule('/src/features/standup/components/AppNavigationRail.tsx')
@@ -97,7 +98,7 @@ test('the initial window title and favicon use the ADO Team Explorer branding', 
   }
 })
 
-test('the navigation rail lists Queries after Triage and before Backlog', () => {
+test('the navigation rail places team pull requests between Queries and Backlog', () => {
   assert.deepEqual(
     renderNavigationAnchors('development').map(({ label, href }) => [label, href]),
     [
@@ -105,10 +106,17 @@ test('the navigation rail lists Queries after Triage and before Backlog', () => 
       ['Quality Assurance', '#qa-activity'],
       ['Triage', '#triage'],
       ['Queries', '#queries'],
+      ['Pull requests', '#pull-requests'],
       ['Backlog', '#backlog'],
       ['Tests', '#tests'],
     ],
   )
+})
+
+test('the Pull requests link uses the git-merge icon and is active on its page', () => {
+  const pullRequests = renderNavigationAnchors('pull-requests').find(({ label }) => label === 'Pull requests')
+  assert.equal(pullRequests?.icon, `${gitMergeIcon}#icon-large`)
+  assert.equal(pullRequests?.active, true)
 })
 
 test('the Backlog link uses the issue-report (bug) icon', () => {

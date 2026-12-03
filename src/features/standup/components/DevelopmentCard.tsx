@@ -15,7 +15,7 @@ import { DevelopmentPullRequestRow } from './DevelopmentPullRequestRow'
 import { DevelopmentCardCompactLine } from './DevelopmentCardCompactLine'
 import { DevelopmentCardDetails } from './DevelopmentCardDetails'
 import { ChangeBadge, StateBadge } from './DevelopmentCardBadges'
-import { EFFORT_BADGE_HEIGHT, EffortBadge, WorkItemTypeIcon } from './WorkItemCardParts'
+import { CardItemLabel, EFFORT_BADGE_HEIGHT, EffortBadge, WorkItemTypeIcon } from './WorkItemCardParts'
 import { AgingDots } from './AgingDots'
 import { AppTooltip, SuppressTooltips } from './AppTooltip'
 import { AdoAvatar } from './AdoAvatar'
@@ -167,15 +167,11 @@ function CardTitle({ item, model, owner = null, lines, showTitleTooltip = false,
             '&:hover': { textDecoration: 'underline' },
           }}
         >
-          {model.pullRequestOnly ? (
+          <CardItemLabel id={model.displayId} text={model.titleText} icon={model.pullRequestOnly ? (
             <Box component="span" sx={{ display: 'inline-flex', verticalAlign: 'text-bottom', mr: 0.5, color: TERTIARY_TEXT_COLOR }}>
               <Icon href={svgGitBranch} />
             </Box>
-          ) : <WorkItemTypeIcon item={item} />}
-          <Box component="span" sx={{ fontWeight: 600, color: 'text.secondary', mr: 0.5, fontVariantNumeric: 'tabular-nums' }}>
-            {model.displayId}
-          </Box>
-          <Box component="span">{model.titleText}</Box>
+          ) : <WorkItemTypeIcon item={item} />} />
         </Box>
       </AppTooltip>
     </Typography>

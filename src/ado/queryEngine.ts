@@ -11,6 +11,13 @@ import { fetchIterationWindowInfo, fetchTeamIterations } from './teamIterationsA
 import { fetchTeamMembers } from './teamMembersApi'
 import { fetchPullRequestCard, fetchUnlinkedActivePullRequestItems } from './teamPullRequestsApi'
 import { fetchTeamSubjectDescriptor } from './teamSettingsApi'
+import {
+  fetchTeamPullRequestInbox,
+  publishDraftPullRequest,
+  requeueExpiredPullRequestBuild,
+  type TeamPullRequest,
+  type TeamPullRequestInboxResult,
+} from './teamPullRequestInboxApi'
 import { fetchBacklogBugs, fetchRecentlyClosedBugs, resolveClosedBugStates, resolveCompletedBugStates } from './backlogApi'
 import {
   fetchLinkedPullRequests,
@@ -54,6 +61,7 @@ import { fetchSavedQuery, fetchSavedQueryLinks, fetchSavedQueryNames, fetchSaved
 import type { SavedQueryNames, SavedQueryResults, SavedQuerySearchResult, SavedQuerySummary, SavedQueryWorkItemLink } from './savedQueriesApi'
 
 export type { BacklogBug, ClosedBug, CurrentIterationInfo, IterationWindowInfo, TeamIterationOption, TeamMember, WorkItemSummary, WorkItemPullRequestSummary, ResolvedWorkItemAssignee, WorkItemUpdate } from './types'
+export type { TeamPullRequest, TeamPullRequestInboxResult } from './teamPullRequestInboxApi'
 export type { ProjectWorkItemState } from './workItemTypesApi'
 export type { SprintCloseoutCandidate, SprintCloseoutCandidates, SprintScopeChanges } from './workItemsApi'
 export type AttentionItemsResult = { items: WorkItemSummary[]; syncedAt: number }
@@ -148,6 +156,7 @@ export class AdoQueryEngine {
   private readonly triageItemsCache = new Map<string, Promise<TriageResult>>()
   private readonly closedBugsCache = new Map<string, Promise<ClosedBug[]>>()
   private readonly unlinkedPullRequestItemsCache = new Map<string, Promise<WorkItemSummary[]>>()
+  private readonly teamPullRequestInboxCache = new Map<string, Promise<TeamPullRequestInboxResult>>()
   private readonly teamMembersCache = new Map<string, Promise<TeamMember[]>>()
   private readonly currentIterationCache = new Map<string, Promise<IterationWindowInfo>>()
   private readonly teamSubjectDescriptorCache = new Map<string, Promise<string | null>>()
@@ -359,12 +368,14 @@ export class AdoQueryEngine {
           this.unlinkedPullRequestItemsCache.delete(key)
         }
       }
+      this.clearTeamPullRequestInbox(teamId)
       return
     }
 
     this.teamWorkItemsCache.clear()
     this.sprintScopeChangesCache.clear()
     this.unlinkedPullRequestItemsCache.clear()
+    this.teamPullRequestInboxCache.clear()
   }
 
   clearQualityAssuranceDataCache(teamId?: string): void {
@@ -898,5 +909,45 @@ export class AdoQueryEngine {
       visibleWorkItems,
       currentIteration,
     ), options?.forceRefresh)
+  }
+
+  async getTeamPullRequestInbox(
+    team: Pick<TeamProfile, 'id' | 'orgName' | 'projectName' | 'repoName' | 'teamName'>,
+    _signal?: AbortSignal,
+    options?: { forceRefresh?: boolean },
+  ): Promise<TeamPullRequestInboxResult> {
+    const cacheKey = `${team.id}:${orgProjectCacheKey(team)}:${JSON.stringify([team.repoName.trim().toLowerCase(), team.teamName.trim().toLowerCase()])}`
+    return this.getOrLoadCached(
+      this.teamPullRequestInboxCache,
+      cacheKey,
+      // A shared cached load must survive an individual consumer's cleanup (including StrictMode).
+      () => fetchTeamPullRequestInbox(this.client, team),
+      options?.forceRefresh,
+    )
+  }
+
+  async requeueExpiredPullRequestBuild(
+    team: Pick<TeamProfile, 'id' | 'orgName' | 'projectName' | 'teamName'>,
+    pullRequest: Pick<TeamPullRequest, 'id' | 'repositoryId'>,
+    evaluationId: string,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    await requeueExpiredPullRequestBuild(this.client, team, pullRequest, evaluationId, signal)
+    this.clearTeamPullRequestInbox(team.id)
+  }
+
+  async publishDraftPullRequest(
+    team: Pick<TeamProfile, 'id' | 'orgName' | 'projectName'>,
+    pullRequest: Pick<TeamPullRequest, 'id' | 'repositoryId'>,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    await publishDraftPullRequest(this.client, team, pullRequest, signal)
+    this.clearTeamPullRequestInbox(team.id)
+  }
+
+  private clearTeamPullRequestInbox(teamId: string): void {
+    for (const key of this.teamPullRequestInboxCache.keys()) {
+      if (key.startsWith(`${teamId}:`)) this.teamPullRequestInboxCache.delete(key)
+    }
   }
 }

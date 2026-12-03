@@ -68,6 +68,7 @@ export type PullRequestApiResponse = {
   pullRequestId?: number
   title?: string
   status?: string
+  targetRefName?: string
   isDraft?: boolean
   creationDate?: string
   closedDate?: string
@@ -100,6 +101,11 @@ export type PullRequestCheckDetail = {
   optional: boolean
   expired: boolean
   source: 'status' | 'build' | 'policy-derived'
+  /** Lowercased Azure DevOps policy type display name, such as `build` or `comment requirements`. */
+  policyType?: string
+  /** The evaluation record ID is only present for requeueable build-policy checks. */
+  evaluationId?: string
+  buildId?: number
 }
 
 export type PullRequestChecksSummary = {

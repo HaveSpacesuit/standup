@@ -55,6 +55,53 @@ test('a policy permission failure reports checks unavailable with access guidanc
   assert.match(getChecksPresentation(checks).text ?? '', /access denied; verify policy permissions/)
 })
 
+test('required expired build checks retain the evaluation ID needed for a guarded requeue', async () => {
+  const { checks } = await fetchPullRequestPolicies(
+    createClient({
+      value: [{
+        evaluationId: 'evaluation-42',
+        status: 'queued',
+        configuration: {
+          isEnabled: true,
+          isBlocking: true,
+          type: { displayName: 'Build' },
+          settings: { displayName: 'CI validation' },
+        },
+        context: { isExpired: true, buildId: 9001 },
+      }],
+    }),
+    team,
+    42,
+    'project-id',
+  )
+
+  assert.equal(checks.checks[0].evaluationId, 'evaluation-42')
+  assert.equal(checks.checks[0].buildId, 9001)
+  assert.equal(checks.checks[0].expired, true)
+  assert.equal(checks.checks[0].optional, false)
+})
+
+test('checks record their policy type even when the policy has a custom display name', async () => {
+  const { checks } = await fetchPullRequestPolicies(
+    createClient({
+      value: [{
+        status: 'rejected',
+        configuration: {
+          isBlocking: true,
+          type: { displayName: 'Comment requirements' },
+          settings: { displayName: 'Resolve all threads' },
+        },
+      }],
+    }),
+    team,
+    43,
+    'project-id',
+  )
+
+  assert.equal(checks.checks[0].name, 'Resolve all threads')
+  assert.equal(checks.checks[0].policyType, 'comment requirements')
+})
+
 for (const status of ['queued', 'running']) {
   test(`${status} policy evaluations remain pending`, async () => {
     const { checks } = await fetchPullRequestPolicies(

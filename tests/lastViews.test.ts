@@ -97,7 +97,7 @@ test('unavailable storage never breaks loading or saving', () => {
 
 test('last page validates saved routes and round-trips independently of each page view', () => {
   assert.equal(loadLastPage(), null)
-  for (const page of ['development', 'qa-activity', 'triage', 'backlog', 'tests']) {
+  for (const page of ['development', 'qa-activity', 'triage', 'backlog', 'tests', 'pull-requests']) {
     saveLastPage(page)
     assert.equal(loadLastPage(), page)
   }

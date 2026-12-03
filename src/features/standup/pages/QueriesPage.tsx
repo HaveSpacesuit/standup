@@ -1041,9 +1041,6 @@ export function QueriesPage(props: Props) {
             </Select>
           </FormControl>
         ) : null}
-        <Typography variant="body-sm" color="text.secondary" aria-live="polite">
-          {loading ? 'Loading…' : selectedQuery ? `${items.length} work items` : ''}
-        </Typography>
         <QuickFilterField
           label="Quick filter query work items"
           value={filter}

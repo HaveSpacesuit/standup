@@ -220,12 +220,10 @@ export function TriagePage(props: Props) {
   return (
     <>
       <PageToolbar iconHref={svgCategory} title="Triage" isPageTitle wrap>
-        <Typography variant="body-sm" color="text.secondary" aria-live="polite">
-          {showCount ? formatTriageCount(items.length - shownCleared, totalCount, shownCleared) : ''}
-        </Typography>
         <QuickFilterField
           label="Quick filter triage items" value={filter} onChange={setFilter} onClear={() => setFilter('')}
           inputRef={props.quickFilterInputRef} disabled={!canLoad}
+          resultStatus={showCount ? formatTriageCount(items.length - shownCleared, totalCount, shownCleared) : ''}
         />
         <AppTooltip title="Open the Triage rules as an Azure DevOps query, for bulk edits" describeChild>
           <span>

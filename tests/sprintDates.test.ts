@@ -38,7 +38,7 @@ test('day counts coarsen to weeks, months, and years as they grow, never steppin
   const cases: Array<[number, string]> = [
     [0, '0d'], [13, '13d'],
     [14, '2w'], [60, '8w'],
-    [61, '2mo'], [364, '11mo'],
+    [61, '2mo'], [257, '8mo'], [364, '11mo'],
     [365, '1y'], [443, '1y'], [729, '1y'], [730, '2y'],
   ]
   for (const [days, expected] of cases) {

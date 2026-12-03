@@ -26,7 +26,7 @@ type BacklogToolbarProps = {
   onRefresh: () => void
   onOpenSettings: () => void
   isLoading: boolean
-  /** "43 bugs" or "12 of 43 bugs"; null while there is no list to count. */
+  /** "43 bugs" or "12 of 43 bugs", read to screen readers while the quick filter has text; null while there is no list to count. */
   countLabel: string | null
   syncedAt: number | null
   /** Whether Plan a sprint is open; its strip then takes the place of the button, as the presenter bar does for standup. */
@@ -69,15 +69,6 @@ export function BacklogToolbar({
 
   return (
     <PageToolbar iconHref={svgIssueReport} title="Backlog" isPageTitle wrap>
-      {/* Polite, so screen readers hear the new count once filtering settles. */}
-      <Typography
-        variant="body-sm"
-        color="text.secondary"
-        aria-live="polite"
-        sx={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}
-      >
-        {countLabel}
-      </Typography>
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25 }}>
         <QuickFilterField
           label="Quick filter bugs"
@@ -86,6 +77,7 @@ export function BacklogToolbar({
           onClear={onQuickFilterClear}
           inputRef={quickFilterInputRef}
           disabled={!patConfigured}
+          resultStatus={countLabel ?? ''}
         />
       </Box>
 

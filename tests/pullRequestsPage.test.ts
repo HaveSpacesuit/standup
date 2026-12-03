@@ -1,0 +1,260 @@
+import './stratakitNodeGlobals.ts'
+import assert from 'node:assert/strict'
+import { after, test } from 'node:test'
+import { act, createElement } from 'react'
+import { JSDOM } from 'jsdom'
+import { createServer } from 'vite'
+import type { TeamPullRequestInboxResult } from '../src/ado/teamPullRequestInboxApi.ts'
+
+const dom = new JSDOM('<!doctype html><body></body>', { url: 'http://localhost/#pull-requests' })
+const { document } = dom.window
+Object.assign(globalThis, {
+  window: dom.window, document, Document: dom.window.Document, HTMLElement: dom.window.HTMLElement,
+  Node: dom.window.Node, ShadowRoot: dom.window.ShadowRoot, MutationObserver: dom.window.MutationObserver,
+  IS_REACT_ACT_ENVIRONMENT: true,
+})
+const { createRoot } = await import('react-dom/client')
+const server = await createServer({
+  configFile: false, server: { middlewareMode: true, ws: false }, ssr: { noExternal: [/^@stratakit\//] },
+})
+after(async () => { await server.close(); dom.window.close() })
+const { Root } = await server.ssrLoadModule('@stratakit/mui')
+const { PullRequestsPage } = await server.ssrLoadModule('/src/features/standup/pages/PullRequestsPage.tsx')
+
+function inbox(version: number): TeamPullRequestInboxResult {
+  return {
+    currentUserId: 'me', currentUserUnavailable: false, groupMembershipUnavailable: false, syncedAt: Date.now(),
+    items: ['me', 'colleague'].map((author, index) => {
+      const id = index + 1
+      const title = `${author} change ${version}`
+      const url = `https://example.test/pr/${id}`
+      return {
+        id, title, url, author: { id: author }, repositoryName: 'repo', isDraft: false,
+        linkedWorkItems: id === 1 ? [
+          { id: 42, title: 'Associated story', workItemType: 'Bug', workItemIconUrl: '/bug.svg' },
+          { id: 43, title: 'Fallback linked item', workItemType: 'User Story' },
+        ] : [],
+        workItemsUnavailable: false, reviewers: [{ id: 'me', isContainer: false, vote: 0 }],
+        ...(id === 1 ? { latestActivity: { kind: 'pushed' as const, at: new Date(Date.now() - 2 * 3_600_000).toISOString(), actorName: 'Me' } } : {}),
+        summary: { id, title, url, checks: id === 1
+          ? {
+              state: 'passing', total: 1, passing: 1, pending: 0, failing: 0, failingNames: [],
+              checks: [{ name: 'CI', state: 'passing', optional: false, expired: true, source: 'build', evaluationId: 'evaluation-1', buildId: 7 }],
+            }
+          : { state: 'none', total: 0, passing: 0, pending: 0, failing: 0, failingNames: [], checks: [] } },
+      }
+    }),
+  }
+}
+
+test('all PR views replace their data with skeletons until each inbox request settles', async (t) => {
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  t.after(async () => { await act(async () => root.unmount()); host.remove() })
+  const loads: PromiseWithResolvers<TeamPullRequestInboxResult>[] = []
+  const props = {
+    queryEngine: { getTeamPullRequestInbox: () => {
+      const load = Promise.withResolvers<TeamPullRequestInboxResult>()
+      loads.push(load)
+      return load.promise
+    } },
+    autoRefresh: { enabled: false, minutes: 15 }, rememberLastView: false,
+    teamOptions: [{ id: 't', displayName: 'Team', teamName: 'team', repoName: 'repo', projectName: 'project', orgName: 'org' }],
+    selectedTeamId: 't', onTeamChange: () => {}, teamManagementUrl: '', quickFilterInputRef: { current: null },
+  }
+  const render = (patConfigured: boolean) => act(async () => root.render(createElement(Root, null,
+    createElement(PullRequestsPage, { ...props, patConfigured }))))
+  const click = (button: HTMLButtonElement) => act(async () => button.click())
+  const refresh = () => host.querySelector<HTMLButtonElement>('button[aria-label="Refresh"]')!
+  const viewButtons = () => [...host.querySelectorAll<HTMLButtonElement>('[aria-label="Pull request view"] button')]
+  const shown = () => host.querySelector('section:not([hidden])')!
+  const assertLoading = (view: string) => {
+    assert.equal(shown().getAttribute('aria-label'), view)
+    assert.equal(shown().getAttribute('aria-busy'), 'true')
+    assert.ok(shown().querySelector('[aria-hidden="true"] .MuiSkeleton-root'))
+    for (const previousContent of host.querySelectorAll('table, article[aria-label="Queue snapshot"]')) {
+      assert.ok(previousContent.closest('[hidden]'), 'previous results must not be visible during refresh')
+    }
+    assert.equal(host.querySelector('[data-attention-facet]'), null)
+    assert.equal(refresh().disabled, true)
+  }
+
+  await render(false)
+  assert.equal(loads.length, 0)
+  assert.match(shown().textContent!, /Add an Azure DevOps PAT/)
+  await render(true)
+  assertLoading('Team PRs')
+  await act(async () => loads[0].resolve(inbox(0)))
+  const firstTitleCell = shown().querySelector('tbody th')!
+  const prMetadata = firstTitleCell.querySelector('[data-pr-metadata]')!
+  const linkedItemsRow = firstTitleCell.querySelector('[data-linked-work-items]')!
+  assert.ok(prMetadata.textContent?.includes('PR 1 · repo'))
+  assert.ok([...firstTitleCell.children].indexOf(prMetadata) < [...firstTitleCell.children].indexOf(linkedItemsRow))
+  assert.deepEqual([...linkedItemsRow.querySelectorAll<HTMLAnchorElement>('a')].map((link) => link.textContent), [
+    '42 Associated story',
+    'User Story 43 Fallback linked item',
+  ])
+  assert.ok(linkedItemsRow.querySelector('[role="img"][aria-label="Bug"]'))
+  assert.deepEqual([...linkedItemsRow.querySelectorAll<HTMLAnchorElement>('a')].map((link) => [link.target, link.rel]), [
+    ['_blank', 'noopener noreferrer'],
+    ['_blank', 'noopener noreferrer'],
+  ])
+  assert.equal(shown().querySelectorAll('tbody tr')[1].querySelector('[data-linked-work-items]'), null)
+  const activityLines = [...shown().querySelectorAll('[data-pr-activity]')]
+  assert.deepEqual(activityLines.map((line) => line.querySelector('time')?.textContent ?? line.textContent), [
+    'Pushed 2h ago',
+    'Latest activity: No activity yet',
+  ])
+  assert.match(activityLines[0].textContent!, /^Latest activity: Pushed 2h ago\. Me pushed · \S/)
+  const queueButton = shown().querySelector<HTMLButtonElement>('button[aria-label="Queue validation for PR 1: CI"]')!
+  assert.equal(queueButton.textContent, 'Queue validation')
+  assert.ok(queueButton.classList.contains('MuiButton-text'), 'the queue action is a borderless button, not a link')
+  assert.ok(queueButton.querySelector('.MuiButton-startIcon svg'))
+  assert.equal(
+    host.querySelector('[data-attention-facet="first-review"] [aria-pressed]')?.getAttribute('aria-label'),
+    'Waiting for first review, 2 pull requests',
+  )
+
+  for (const [index, label] of ['Team PRs', 'My PRs', 'To review'].entries()) {
+    await click(viewButtons()[index])
+    assert.equal(shown().getAttribute('aria-label'), label)
+    assert.ok(shown().querySelector('table'))
+    await click(refresh())
+    assertLoading(label)
+    await act(async () => loads[index + 1].resolve(inbox(index + 1)))
+    assert.equal(refresh().disabled, false)
+    const titles = [...shown().querySelectorAll('tbody th > a')].map((link) => link.textContent)
+    const authors = index === 0 ? ['me', 'colleague'] : [index === 1 ? 'me' : 'colleague']
+    assert.deepEqual(titles, authors.map((author) => `${author} change ${index + 1}`))
+  }
+
+  await click(refresh())
+  await act(async () => loads.at(-1)!.reject(new Error('Refresh failed')))
+  assert.match(shown().querySelector('[role="alert"]')!.textContent!, /Refresh failed/)
+  await click(shown().querySelector<HTMLButtonElement>('[role="alert"] button')!)
+  assertLoading('To review')
+  await act(async () => loads.at(-1)!.resolve({ ...inbox(5), items: [] }))
+  assert.match(shown().textContent!, /No PRs are currently waiting on your review/)
+  assert.equal(shown().querySelector('[role="alert"], table'), null)
+})
+
+// React tracks an input's value, so typing has to go through the native setter for the change to be noticed.
+const setNativeValue = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value')!.set!
+
+test('the quick filter narrows rows and Needs attention counts in every view but leaves the snapshot whole', async (t) => {
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  t.after(async () => { await act(async () => root.unmount()); host.remove() })
+  const quickFilterInputRef = { current: null as HTMLInputElement | null }
+  await act(async () => root.render(createElement(Root, null, createElement(PullRequestsPage, {
+    queryEngine: { getTeamPullRequestInbox: async () => inbox(0) },
+    autoRefresh: { enabled: false, minutes: 15 }, rememberLastView: false, patConfigured: true,
+    teamOptions: [{ id: 't', displayName: 'Team', teamName: 'team', repoName: 'repo', projectName: 'project', orgName: 'org' }],
+    selectedTeamId: 't', onTeamChange: () => {}, teamManagementUrl: '', quickFilterInputRef,
+  }))))
+  const filter = host.querySelector<HTMLInputElement>('input[aria-label="Quick filter pull requests"]')!
+  const typeFilter = (text: string) => act(async () => {
+    setNativeValue.call(filter, text)
+    filter.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+  })
+  const count = () => host.querySelector('header [aria-live="polite"]')!.textContent
+  const shown = () => host.querySelector('section:not([hidden])')!
+  const titles = () => [...shown().querySelectorAll('tbody th > a')].map((link) => link.textContent)
+  const firstReview = () => host.querySelector('[data-attention-facet="first-review"] [aria-pressed]')?.getAttribute('aria-label')
+  const snapshot = () => shown().querySelector('article[aria-label="Queue snapshot"]')!.textContent
+
+  assert.equal(quickFilterInputRef.current, filter, 'the "/" shortcut focuses this field through the ref')
+  assert.equal(count(), '', 'no count is announced before filtering')
+  const wholeSnapshot = snapshot()
+  await typeFilter('Colleague')
+  assert.deepEqual(titles(), ['colleague change 0'])
+  assert.equal(count(), '1 of 2 PRs')
+  assert.equal(firstReview(), 'Waiting for first review, 1 pull request')
+  assert.equal(snapshot(), wholeSnapshot)
+
+  await act(async () => host.querySelectorAll<HTMLButtonElement>('[aria-label="Pull request view"] button')[1].click())
+  assert.equal(shown().getAttribute('aria-label'), 'My PRs')
+  assert.equal(filter.value, 'Colleague')
+  assert.equal(count(), '0 of 1 PR')
+  assert.equal(shown().querySelector('[role="status"]')?.textContent, 'No pull requests match the quick filter. Clear it to see My PRs.')
+  assert.equal(shown().querySelector('table'), null)
+
+  await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Clear quick filter"]')!.click())
+  assert.equal(filter.value, '')
+  assert.deepEqual(titles(), ['me change 0'])
+  assert.equal(count(), '')
+  assert.equal(shown().querySelector('[role="status"]'), null)
+})
+
+test('my drafts show only in My PRs, marked Draft, and Publish confirms before reloading', async (t) => {
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  t.after(async () => { await act(async () => root.unmount()); host.remove() })
+  let published = false
+  let loads = 0
+  const publishCalls: Array<[string, number]> = []
+  const withDraft = (): TeamPullRequestInboxResult => {
+    const data = inbox(0)
+    const [mine] = data.items
+    const url = 'https://example.test/pr/3'
+    const draft = {
+      ...mine, id: 3, title: 'me draft', url, isDraft: !published, reviewers: [], outsideReviewQueue: true,
+      linkedWorkItems: [], latestActivity: undefined, summary: { ...mine.summary, id: 3, title: 'me draft', url },
+    }
+    return { ...data, items: [...data.items, draft] }
+  }
+  await act(async () => root.render(createElement(Root, null, createElement(PullRequestsPage, {
+    queryEngine: {
+      getTeamPullRequestInbox: async () => {
+        loads++
+        return withDraft()
+      },
+      publishDraftPullRequest: async (team: { id: string }, pr: { id: number }) => {
+        publishCalls.push([team.id, pr.id])
+        if (publishCalls.length === 1) throw new Error('Publish denied')
+        published = true
+      },
+    },
+    autoRefresh: { enabled: false, minutes: 15 }, rememberLastView: false, patConfigured: true,
+    teamOptions: [{ id: 't', displayName: 'Team', teamName: 'team', repoName: 'repo', projectName: 'project', orgName: 'org' }],
+    selectedTeamId: 't', onTeamChange: () => {}, teamManagementUrl: '', quickFilterInputRef: { current: null },
+  }))))
+  const shown = () => host.querySelector('section:not([hidden])')!
+  const titles = () => [...shown().querySelectorAll('tbody th > a')].map((link) => link.textContent)
+  const draftRow = () => [...shown().querySelectorAll('tbody tr')].find((row) => row.querySelector('th > a')?.textContent === 'me draft')!
+  const publishButton = () => draftRow().querySelector<HTMLButtonElement>('button[aria-label="Publish draft PR 3"]')
+  const confirm = async () => {
+    const dialog = document.querySelector('[role="dialog"]')!
+    assert.match(dialog.textContent!, /Publish draft PR\?/)
+    await act(async () => [...dialog.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Publish')!.click())
+    await act(async () => {})
+  }
+
+  assert.deepEqual(titles(), ['me change 0', 'colleague change 0'])
+  await act(async () => host.querySelectorAll<HTMLButtonElement>('[aria-label="Pull request view"] button')[1].click())
+  assert.deepEqual(titles(), ['me change 0', 'me draft'])
+  assert.equal(draftRow().querySelector('th [data-pr-draft]')?.textContent, 'Draft')
+  assert.equal(draftRow().querySelector('[data-pr-metadata]')?.textContent, 'PR 3 · repo')
+  assert.equal(shown().querySelectorAll('[data-pr-draft]').length, 1)
+  assert.match(draftRow().textContent!, /Publish draft/)
+  assert.equal(publishButton()?.textContent, 'Publish')
+  assert.ok(publishButton()!.classList.contains('MuiButton-text'))
+  assert.ok(draftRow().querySelector('button[aria-label="Queue validation for PR 3: CI"]'), 'an expired draft can still queue validation')
+  assert.equal(host.querySelector('[data-attention-facet="no-reviewers"] [aria-pressed]')?.getAttribute('aria-label'), 'No reviewers, 0 pull requests')
+
+  await act(async () => publishButton()!.click())
+  await confirm()
+  assert.deepEqual(publishCalls, [['t', 3]])
+  assert.match(document.querySelector('[role="dialog"] [role="alert"]')!.textContent!, /Publish denied/)
+  assert.equal(loads, 1, 'a failed publish keeps the dialog open without reloading')
+
+  await confirm()
+  assert.deepEqual(publishCalls, [['t', 3], ['t', 3]])
+  assert.equal(loads, 2)
+  assert.deepEqual(titles(), ['me change 0', 'me draft'])
+  assert.equal(draftRow().querySelector('[data-pr-draft]'), null)
+  assert.equal(publishButton(), null)
+})

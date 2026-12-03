@@ -6,6 +6,72 @@ The app is a browser-based React + TypeScript single-page app. It does not have 
 
 ## What the app does
 
+### Pull requests
+
+The Pull requests page sits between Queries and Backlog. Its toolbar **View** selector offers
+**Team PRs**, **My PRs**, and **To review**, and follows the global setting for remembering your last view.
+All three views are scoped to active PRs in the selected team's configured repository. **Team PRs**
+and **To review** cover the review queue: PRs that have either the configured Azure DevOps team or
+the signed-in user assigned as a reviewer. The app resolves the team's identity from its configured
+team name and the user's identity from the PAT, then unions two `searchCriteria.reviewerId` queries
+and a `searchCriteria.creatorId` query for your own PRs, removing duplicates before loading PR details.
+**My PRs** shows all of your active PRs in the repository, including drafts and PRs with no reviewers
+yet (Azure DevOps adds required reviewers when a draft is published). Drafts appear only in **My PRs**.
+There is no target-branch, area-path, or sprint restriction, and PRs without linked work items are
+included. If the current user cannot be identified, the team queue is shown with a warning
+that personal assignments are unavailable; an unresolved team is reported as an error.
+Only those PRs' checks and linked work-item details are loaded; there is no work-item area scan.
+
+**To review** includes outstanding reviews assigned to you or the configured team without
+requiring Graph membership access for that team. Direct membership in other reviewer groups is
+checked when available (Azure DevOps Graph read access is required); lookup failures show a warning
+but do not exclude configured-team assignments. Drafts, your own PRs, PRs you have already reviewed,
+and PRs with pending, failing, or unavailable required validation remain excluded. A required check
+that passed and has since expired still counts as passing, so those PRs stay in the list.
+
+The toolbar has a quick filter beside the page title, as on Backlog and Triage; `/` and Ctrl/Cmd+F
+focus it. The page shows no PR count; while the filter has text, screen readers hear one ("3 of 8 PRs").
+The filter keeps the PRs whose displayed text contains what you type, ignoring case and surrounding
+spaces: the title, `PR id`, repository, target branch, the Draft and Work items unavailable markers,
+each linked work item's type, ID, and title, the author ("Unknown author" when missing), the
+required-check summary and each check in its tooltip (such as "CI: Expired"), and the next step with
+who acts next. **Open for** is left out because the age and latest activity change on their own, so a
+filter on them would stop matching; so is the approval count. The text is kept when you switch views
+or refresh, and clears when you change teams or leave the page. The Needs attention chips count the
+PRs the filter leaves, while the queue snapshot still describes the whole view, like the Backlog's
+summary ribbon. A message appears when no PR in the view matches.
+
+The table lists PRs oldest first, about two lines each, in five columns: **Pull request** (title,
+with a Draft badge on drafts, `PR id · repository → target branch`, and a separate linked-work-item row beneath
+the PR metadata, with each item shown by type icon, bold ID, and title as on Development cards),
+**Author**, **Open for** (age over the latest activity, such as "Pushed 2h ago", whose tooltip names
+who acted and when), **Completion gates** (the Development card's checks →
+approvals → ready strip and approval count, over a one-line required-check summary whose tooltip
+lists each check), and **Next step** (what blocks the PR and who acts next). Multiple failing,
+pending, or expired checks are summarized by count, with check names in the tooltip rather than
+a wrapping list. Unlike the Development card, an expired required check or a draft keeps the
+strip short of ready. Latest activity is read from each PR's discussion threads (one extra request
+per PR) and is the newest push, review vote, comment, or draft publish; vote resets, reviewer changes,
+and policy updates are ignored. If the threads cannot be read, the line shows "Activity unavailable".
+**Needs attention** highlights validation problems, PRs open 14+ days, missing reviewers (drafts excluded), and PRs
+waiting for their first review: no reviewer has voted yet and every required check is passing (a
+pass that has since expired counts; failing, pending, or unknown checks and drafts do not).
+The queue snapshot follows the selected PR view, showing author/repository totals, an age
+distribution (under 3 days, 3-6 days, and 7+ days), and the oldest PR. Displayed ages use
+hours (table only), then days, weeks, months, and years as they grow; sorting and attention thresholds retain exact ages. A shared-check watch
+summarizes repeated required-check failures and can highlight validation issues in the table.
+It ignores Comment requirements and Work item linking policies, which fail on routine author
+follow-up rather than environment or pipeline problems, and it does not treat repeated policy
+failures as proof of a system outage. The standard sync status and
+refresh control reload the team scope; automatic refresh follows the global setting. All three PR views
+show snapshot and table skeletons during the initial load and each refresh instead of displaying stale rows.
+Expired required build validations can be queued with the **Queue validation** button in **Next step** after confirmation, provided
+the previous build has finished. This requires Code (Read & write) and permission to queue the build.
+A draft's next step is **Publish draft** (unless a required check is failing), with a **Publish** button
+beside any **Queue validation** button. After confirmation it publishes the PR in Azure DevOps, which
+adds required reviewers, evaluates branch policies, and opens voting, then reloads the view.
+Publishing requires Code (Read & write).
+
 ### Team assignments view
 
 The default view is a standup-style Kanban board that:
@@ -150,7 +216,7 @@ another page. The setting, last page, and each page's last view are saved in thi
 
 Settings > Display > **Auto-refresh current page** is off by default. When enabled, its interval defaults to
 15 minutes and accepts positive whole minutes. Both choices are saved in local storage (`standup:auto-refresh`),
-not in team exports. Development, Quality Assurance, Triage, Queries, Backlog, and Tests each use their own last-refresh time
+not in team exports. Development, Quality Assurance, Triage, Queries, Pull requests, Backlog, and Tests each use their own last-refresh time
 (per team where applicable). Only the current page refreshes when its data reaches that age; navigating to a
 page with older data refreshes it on entry. Manual refresh resets that page's clock, and an in-progress load
 is never overlapped. Failed automatic refreshes retain the normal error display and wait an interval before
@@ -433,7 +499,8 @@ does not take it off the page at once. It stays where it is until Triage next re
 keep editing it. Its Why chips and readiness give way to a green-outlined **Cleared** chip, whose
 tooltip names the rules it was listed for. In the table the chip sits under Readiness, or under Why
 when there are no readiness checks. The row or card is recessed, with a green edge, and its age flag
-is dropped. Cleared items are left out of the counts: the header reads `3 items · 1 cleared`.
+is dropped. Cleared items are left out of the counts: while the quick filter has text, screen readers
+hear, for example, `2 of 3 items · 1 cleared`.
 Refresh, automatic refresh, or opening the page again drops them. **Undo**, or an edit that makes the
 item qualify again, restores it.
 
@@ -572,7 +639,7 @@ direct-link queries are not supported. The query definition stays in Azure DevOp
 there, then refresh here to load the latest results.
 
 The toolbar follows the Triage page's layout. The query picker beside the page title switches between the team's
-pinned queries, followed by the count and quick filter. **Open in ADO** opens the selected query in Azure DevOps in a
+pinned queries, followed by the quick filter. **Open in ADO** opens the selected query in Azure DevOps in a
 new tab, to edit its definition or make bulk changes. View, Team, **Query options**, the sync status, and Refresh sit on
 the right. Query options also holds **Unpin this query**.
 
@@ -627,7 +694,7 @@ The Queries page supports the global auto-refresh setting while it is active.
 
 ### Backlog view
 
-The Backlog page ranks the selected team's open bugs by development value. It queries only Bugs (no PBIs) under the team's area path, across all sprints, and leaves out bugs in a closed, done, or removed state: those in the Bug type's Completed or Removed state categories, or Closed, Done, Removed, and Completed by name if the type reports none. The header is similar to Quality Assurance's: it has the bug count ("43 bugs", or "12 of 43 bugs" while the quick filter hides some), a quick filter, a **Plan a sprint** button, a **View** toggle for List or Map, the team selector (its menu ends with **Manage team**), a Backlog options button, a "Synced 5m ago" label once the backlog has loaded fresh from Azure DevOps, and a Refresh button that spins while the backlog loads.
+The Backlog page ranks the selected team's open bugs by development value. It queries only Bugs (no PBIs) under the team's area path, across all sprints, and leaves out bugs in a closed, done, or removed state: those in the Bug type's Completed or Removed state categories, or Closed, Done, Removed, and Completed by name if the type reports none. The header is similar to Quality Assurance's: it has a quick filter (no bug count is shown; while the filter has text, screen readers hear "12 of 43 bugs"), a **Plan a sprint** button, a **View** toggle for List or Map, the team selector (its menu ends with **Manage team**), a Backlog options button, a "Synced 5m ago" label once the backlog has loaded fresh from Azure DevOps, and a Refresh button that spins while the backlog loads.
 
 The table has no sorting or column filtering, and bug rows highlight when hovered. Selecting a bug row previews it beside the list, as described under **Preview panel** at the end of this section. Its buttons are on the Value tier headers, each bug's eye button for that preview, Reload and Edit beside it, the Severity, Impact, Effort, sprint, state, and assignee values (each opens its editor, as described under [Editing work items](#editing-work-items)), and a checkbox per bug while planning a sprint, described below. The columns run from why a bug ranks where it does to who has it:
 
@@ -973,6 +1040,10 @@ re-enter. Without the scope, Azure DevOps rejects the write with a 401 that the 
 read, so the app re-reads the item. If nothing changed, it reports that the change was not saved
 and that the PAT is probably missing the scope.
 
+Code (Read) is enough to view pull requests. Publishing a draft or queueing an expired validation on
+the Pull requests page needs **Code (Read & write)** (`vso.code_write`); queueing also needs permission
+to queue builds.
+
 Hover or keyboard-focus a developer's **New** cell to reveal **Quick assign** (the action stays
 visible on touch devices). Select an item from the inline sprint-grouped list, then choose
 **Assign to [developer]**. Only unassigned, unblocked PBIs and Bugs in New within the loaded
@@ -1070,9 +1141,9 @@ Unreadable saved team profiles or QA options produce a recovery warning. Only re
 - member filter for the current board
 - hidden-tag filters persisted per team
 - board toggles for work-item types and sprint scope
-- keyboard shortcut: / or Ctrl/Cmd + F focuses the quick filter on Development, Quality Assurance, Queries, and Backlog
+- keyboard shortcut: / or Ctrl/Cmd + F focuses the quick filter on Development, Quality Assurance, Triage, Queries, Pull requests, and Backlog
 - keyboard shortcut: Ctrl + Up/Down cycles the Development member filter, or moves between speakers during a standup
-- navigation between Development, Quality Assurance, Triage, Queries, Backlog, and Tests pages
+- navigation between Development, Quality Assurance, Triage, Queries, Pull requests, Backlog, and Tests pages
 
 ### Pull request behavior
 

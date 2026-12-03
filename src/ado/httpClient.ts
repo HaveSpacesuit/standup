@@ -26,17 +26,34 @@ export const ADO_AUTH_ERROR_MESSAGE =
   'Azure DevOps rejected the personal access token. It is likely expired, revoked, or missing the required scopes. Open Settings to enter a new PAT.'
 
 /** What a failed write was doing, which words its explanation. */
-export type AdoWriteAction = 'edit' | 'assignment'
+export type AdoWriteAction = 'edit' | 'assignment' | 'requeue' | 'publish'
+
+/** Pull request writes, which need the Code scope rather than Work Items. */
+const CODE_WRITES: Partial<Record<AdoWriteAction, { task: string; permission: string }>> = {
+  requeue: { task: 'queue a validation', permission: 'permission to queue builds' },
+  publish: { task: 'publish a draft', permission: 'permission to contribute to pull requests' },
+}
 
 function writeErrorMessage(status: number, action: AdoWriteAction): string {
   const [noun, feature, nothing] = action === 'assignment'
     ? ['assignment', 'Quick assign', 'Nothing was assigned.']
-    : ['change', 'Editing work items', 'Nothing was changed.']
+    : action === 'requeue'
+      ? ['validation', 'Queue validation', 'No validation was queued.']
+      : action === 'publish'
+        ? ['publish request', 'Publish', 'The draft was not published.']
+        : ['change', 'Editing work items', 'Nothing was changed.']
+  const codeWrite = CODE_WRITES[action]
   // Writes follow a successful read with the same PAT, so a 401 here almost always means missing write scope, not expiry.
   if (status === 401) {
+    if (codeWrite) {
+      return `Azure DevOps rejected the ${noun} (HTTP 401). The PAT needs Code (Read & write) to ${codeWrite.task}. Edit the PAT scope in Azure DevOps and try again. ${nothing}`
+    }
     return `Azure DevOps rejected the ${noun} (HTTP 401). Your PAT can read work items but is most likely missing the Work Items (Read & write) scope. ${QUICK_ASSIGN_PAT_FIX} ${nothing}`
   }
   if (status === 403) {
+    if (codeWrite) {
+      return `Azure DevOps denied the ${noun} (HTTP 403). ${feature} needs the Code (Read & write) PAT scope and ${codeWrite.permission}. ${nothing}`
+    }
     return `Azure DevOps denied the ${noun} (HTTP 403). ${feature} needs the Work Items (Read & write) PAT scope and permission to edit this work item. ${QUICK_ASSIGN_PAT_FIX} ${nothing}`
   }
   return `Azure DevOps could not save the ${noun} (HTTP ${status}). Refresh before trying again.`

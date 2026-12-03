@@ -293,9 +293,9 @@ test('the no-rules card opens Triage options', async (t) => {
 
 test('a quick filter that hides every item says so as muted status text, not the empty-queue card', async (t) => {
   const host = await renderPage(t, { tags: ['Triage'], includeNewBugs: false, excludedIterationPaths: [], ageFlagDays: 2, readinessChecks, waitingTags, similarItems })
-  const count = () => host.querySelector('p[aria-live="polite"]')?.textContent
+  const count = () => host.querySelector('header [aria-live="polite"]')?.textContent
   assert.ok(host.querySelector('table'))
-  assert.equal(count(), '1 item', 'like Backlog, the count names the total alone while nothing is filtered out')
+  assert.equal(count(), '', 'like Backlog, no count is announced while nothing is typed')
   await typeInto(host.querySelector<HTMLInputElement>('input[aria-label="Quick filter triage items"]')!, 'no such item')
   assert.equal(count(), '0 of 1 item')
   assert.equal(host.querySelector('table'), null)

@@ -643,19 +643,21 @@ test('comfortable rows list every tag and the assignee name', async (t) => {
   assert.equal(nestedStyle(titleCell(host, 102).firstElementChild!, '.work-item-title')('text-overflow'), '')
 })
 
-test('the header counts the listed bugs, out of all of them while a filter hides some', async (t) => {
+test('the header shows no count, and screen readers hear one only while the quick filter has text', async (t) => {
+  const status = (host: Element) => host.querySelector('header [aria-live="polite"]')!
+
   const host = await render(t)
-  const count = () => host.querySelector('header [aria-live="polite"]')!.textContent
+  assert.equal(status(host).textContent, '')
+  assert.equal(declaredStyle(status(host))('clip-path'), 'inset(50%)', 'the list itself shows the result, so the count is never drawn')
 
-  assert.equal(count(), '3 bugs')
-
-  const filtered = await render(t, { bugs: bugs.slice(0, 1), totalBugCount: 3 })
-  assert.equal(filtered.querySelector('header [aria-live="polite"]')!.textContent, '1 of 3 bugs')
+  const filtered = await render(t, { bugs: bugs.slice(0, 1), totalBugCount: 3, quickFilterInput: 'login' })
+  assert.equal(status(filtered).textContent, '1 of 3 bugs')
+  assert.equal(declaredStyle(status(filtered))('clip-path'), 'inset(50%)')
 })
 
-test('the header has no count while there is no list to count', async (t) => {
+test('the quick filter status stays empty while there is no list to count', async (t) => {
   for (const overrides of [{ isLoading: true }, { error: 'Failed' }, { teamOptions: [], selectedTeamId: '' }]) {
-    const host = await render(t, { ...overrides, bugs: [] })
+    const host = await render(t, { ...overrides, bugs: [], quickFilterInput: 'ada' })
     assert.equal(host.querySelector('header [aria-live="polite"]')!.textContent, '', JSON.stringify(overrides))
   }
 })
