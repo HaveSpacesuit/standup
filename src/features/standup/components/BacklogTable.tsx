@@ -4,7 +4,7 @@ import type { SxProps, Theme } from '@mui/material/styles'
 import { Icon } from '@stratakit/mui'
 import svgChevronRight from '@stratakit/icons/chevron-right.svg'
 import svgFlag from '@stratakit/icons/flag.svg'
-import svgSortDescending from '@stratakit/icons/sort-descending.svg'
+import svgSortingDescendingAlpha from '@stratakit/icons/sorting-descending-alpha.svg'
 import { AppTooltip as Tooltip } from './AppTooltip'
 import { TipLines } from './TipLines'
 import { CreatedAge, ImpactBars, MissingValue, PersonLabel, SeverityChip, SprintLabel, StateLabel } from './WorkItemFields'
@@ -91,7 +91,7 @@ const COLUMNS: ReadonlyArray<{ key: string; label: ReactNode; width?: number; al
     label: (
       <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5 }}>
         Value
-        <Icon href={svgSortDescending} alt="" />
+        <Icon href={svgSortingDescendingAlpha} alt="" />
       </Box>
     ),
     tip: `Highest Value first. Value = Severity × Impact ÷ Effort × 10, with Effort counted as at least ${MIN_ADJUSTED_EFFORT}.`,

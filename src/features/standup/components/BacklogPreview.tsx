@@ -1,7 +1,7 @@
 import type { RefObject } from 'react'
 import { Box } from '@mui/material'
 import type { SxProps, Theme } from '@mui/material/styles'
-import svgSortDescending from '@stratakit/icons/sort-descending.svg'
+import svgSortingDescendingAlpha from '@stratakit/icons/sorting-descending-alpha.svg'
 import type { WorkItemPreviewImages } from '../hooks/useWorkItemPreview'
 import { UNASSIGNED_LABEL } from '../utils/backlogFilter'
 import type { BacklogTierThresholds } from '../utils/backlogOptions'
@@ -157,7 +157,7 @@ export function BacklogPreviewPanel({
 
   return (
     <WorkItemPreviewPanel {...panel} item={item} facts={facts} editItem={editItem}>
-      <PreviewSection heading="Value" iconHref={svgSortDescending}>
+      <PreviewSection heading="Value" iconHref={svgSortingDescendingAlpha}>
         <BacklogValueBreakdown bug={bug} editItem={editItem} totalBugCount={totalBugCount} tierThresholds={tierThresholds} />
       </PreviewSection>
       <WorkItemPreviewDetails item={item} editItem={editItem} load={load} images={images} now={now} />

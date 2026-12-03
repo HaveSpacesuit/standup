@@ -1,8 +1,8 @@
 import { Box, Button, IconButton, Typography } from '@mui/material'
 import { useTheme } from '@mui/material/styles'
 import { Icon } from '@stratakit/mui'
-import svgCollapseRowsAll from '@stratakit/icons/collapse-rows-all.svg'
-import svgExpandRowsAll from '@stratakit/icons/expand-rows-all.svg'
+import svgRowsCollapseAll from '@stratakit/icons/rows-collapse-all.svg'
+import svgRowsExpandAll from '@stratakit/icons/rows-expand-all.svg'
 import svgChevronRight from '@stratakit/icons/chevron-right.svg'
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import type { IdentityRef } from '../../../ado/identity'
@@ -324,10 +324,10 @@ export function KanbanBoardGrid({
                 {onSetAllRowsCollapsed ? (
                   <>
                     <IconButton size="small" label="Collapse all lanes" onClick={() => onSetAllRowsCollapsed(true)}>
-                      <Icon href={svgCollapseRowsAll} />
+                      <Icon href={svgRowsCollapseAll} />
                     </IconButton>
                     <IconButton size="small" label="Expand all lanes" onClick={() => onSetAllRowsCollapsed(false)}>
-                      <Icon href={svgExpandRowsAll} />
+                      <Icon href={svgRowsExpandAll} />
                     </IconButton>
                   </>
                 ) : null}

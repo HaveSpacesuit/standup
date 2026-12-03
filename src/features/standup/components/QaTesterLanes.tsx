@@ -1,8 +1,8 @@
 import { Box, Button, IconButton, Typography } from '@mui/material'
 import { useTheme } from '@mui/material/styles'
 import { Icon } from '@stratakit/mui'
-import svgCollapseRowsAll from '@stratakit/icons/collapse-rows-all.svg'
-import svgExpandRowsAll from '@stratakit/icons/expand-rows-all.svg'
+import svgRowsCollapseAll from '@stratakit/icons/rows-collapse-all.svg'
+import svgRowsExpandAll from '@stratakit/icons/rows-expand-all.svg'
 import svgInfo from '@stratakit/icons/info.svg'
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { WorkItemSummary } from '../../../ado/queryEngine'
@@ -140,10 +140,10 @@ export function QaTesterLanes({
               {onSetAllRowsCollapsed ? (
                 <>
                   <IconButton size="small" label="Collapse all lanes" onClick={() => onSetAllRowsCollapsed(true)}>
-                    <Icon href={svgCollapseRowsAll} />
+                    <Icon href={svgRowsCollapseAll} />
                   </IconButton>
                   <IconButton size="small" label="Expand all lanes" onClick={() => onSetAllRowsCollapsed(false)}>
-                    <Icon href={svgExpandRowsAll} />
+                    <Icon href={svgRowsExpandAll} />
                   </IconButton>
                 </>
               ) : null}

@@ -4,7 +4,7 @@ import { AppTooltip as Tooltip } from './AppTooltip'
 import { Icon } from '@stratakit/mui'
 import svgCalendar from '@stratakit/icons/calendar.svg'
 import svgCloudSync from '@stratakit/icons/cloud-sync.svg'
-import svgGraphScatterChart from '@stratakit/icons/graph-scatter-chart.svg'
+import svgChartScatter from '@stratakit/icons/chart-scatter.svg'
 import svgIssueReport from '@stratakit/icons/issue-report.svg'
 import svgList from '@stratakit/icons/list.svg'
 import svgSettings from '@stratakit/icons/settings.svg'
@@ -122,7 +122,7 @@ export function BacklogToolbar({
               <ToggleButton value="list" render={<Button size="small" startIcon={<Icon href={svgList} />} />}>
                 List
               </ToggleButton>
-              <ToggleButton value="map" render={<Button size="small" startIcon={<Icon href={svgGraphScatterChart} />} />}>
+              <ToggleButton value="map" render={<Button size="small" startIcon={<Icon href={svgChartScatter} />} />}>
                 Map
               </ToggleButton>
             </ToggleButtonGroup>
