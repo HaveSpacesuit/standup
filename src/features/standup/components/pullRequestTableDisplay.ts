@@ -1,4 +1,6 @@
 import svgGitMerge from '@stratakit/icons/git-merge.svg'
+import svgHourglass from '@stratakit/icons/hourglass.svg'
+import svgInspection from '@stratakit/icons/inspection.svg'
 import svgRetry from '@stratakit/icons/retry.svg'
 import svgStatusDraft from '@stratakit/icons/status-draft.svg'
 import svgUserAdd from '@stratakit/icons/user-add.svg'
@@ -6,7 +8,7 @@ import { isPullRequestReviewSatisfied } from '../../../ado/pullRequestReview'
 import type { PullRequestActivity, PullRequestActivityKind } from '../../../ado/pullRequestActivity'
 import type { TeamPullRequest } from '../../../ado/teamPullRequestInboxApi'
 import type { PullRequestCheckDetail } from '../../../ado/types'
-import { isReadyForCurrentUser } from '../utils/teamPullRequestViews'
+import { COMMENT_REQUIREMENTS_POLICY_TYPE, isAwaitingCurrentUserReview, isReadyForCurrentUser } from '../utils/teamPullRequestViews'
 import { getChecksPresentation } from './pullRequestChecksPresentation'
 import {
   formatShortAge,
@@ -174,6 +176,45 @@ export function getPullRequestChecksLine(pr: TeamPullRequest): PullRequestChecks
 }
 
 /**
+ * The current user's review turn, which comes before the author-facing feedback and comment steps when review
+ * feedback is all that's left: waiting on the author to answer the user's feedback, or updated since it.
+ */
+function getCurrentUserReviewStep(
+  pr: TeamPullRequest,
+  currentUserId: string | undefined,
+  groups: ReturnType<typeof groupRequiredChecks>,
+  queueChecks: QueueableCheck[],
+): PullRequestTableStep | undefined {
+  const feedback = pr.currentUserFeedback
+  if (!currentUserId || !feedback?.state || !isAwaitingCurrentUserReview(pr, currentUserId)) return undefined
+  if (feedback.state === 'updated') {
+    return isReadyForCurrentUser(pr, currentUserId) ? {
+      tone: 'neutral',
+      iconHref: svgInspection,
+      text: 'Updated since your review',
+      tooltip: 'Since your latest comment or vote, someone pushed, the author commented, or someone replied in your threads.',
+      detail: 'You · review again',
+      queueChecks,
+    } : undefined
+  }
+  if (groups.unavailable || groups.pending.length || groups.failing.some((check) => check.policyType !== COMMENT_REQUIREMENTS_POLICY_TYPE)) {
+    return undefined
+  }
+  const user = currentUserId.toLowerCase()
+  const vote = pr.reviewers.find((reviewer) => !reviewer.isContainer && reviewer.id.toLowerCase() === user)?.vote ?? 0
+  const voted = vote === -10 ? 'You rejected' : vote < 0 ? 'You voted Wait for author' : undefined
+  const threads = feedback.openThreadCount ? `${feedback.openThreadCount} open thread${feedback.openThreadCount === 1 ? '' : 's'}` : undefined
+  return {
+    tone: 'neutral',
+    iconHref: svgHourglass,
+    text: 'Waiting on author',
+    tooltip: 'Ready for your review again after a push, a comment from the author, or a reply in your threads.',
+    detail: voted && threads ? `${voted} · ${threads}` : voted ?? `Your ${threads}`,
+    queueChecks,
+  }
+}
+
+/**
  * The Development card's next step, plus what only this page knows: expired validations, drafts,
  * missing reviewers, and whether the current user is the author or an outstanding reviewer.
  */
@@ -193,6 +234,8 @@ export function getPullRequestTableStep(pr: TeamPullRequest, currentUserId?: str
     queueChecks,
   })
 
+  const reviewStep = getCurrentUserReviewStep(pr, currentUserId, groups, queueChecks)
+  if (reviewStep) return reviewStep
   if (groups.failing.length || pr.summary.reviewState) {
     return fromBase(owner, groups.failing.length > 1 ? `Fix ${groups.failing.length} failing checks` : base.text)
   }

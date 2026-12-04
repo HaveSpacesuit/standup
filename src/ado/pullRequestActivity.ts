@@ -5,15 +5,19 @@ type ThreadProperty = { $value?: unknown } | undefined
 export type PullRequestThreadApiResponse = {
   publishedDate?: string
   isDeleted?: boolean
+  /** active, pending, fixed, wontFix, closed, byDesign, or unknown; system threads usually have none. */
+  status?: string
   properties?: Record<string, ThreadProperty>
   comments?: Array<{
     publishedDate?: string
     content?: string
     commentType?: string
     isDeleted?: boolean
-    author?: { displayName?: string }
+    author?: { id?: string; displayName?: string }
   }>
 }
+
+type ThreadComment = NonNullable<PullRequestThreadApiResponse['comments']>[number]
 
 export type PullRequestActivityKind = 'pushed' | 'approved' | 'waiting' | 'rejected' | 'commented' | 'published'
 
@@ -73,4 +77,72 @@ export function resolveLatestPullRequestActivity(threads: readonly PullRequestTh
     }
   }
   return latest?.activity
+}
+
+export type ReviewerFeedback = {
+  /** Open (active or pending) threads the reviewer commented in. */
+  openThreadCount: number
+  /**
+   * `awaiting-author`: nothing has happened since the reviewer's latest comment or Wait for author or Reject vote.
+   * `updated`: since then, someone else pushed, the author commented, or someone replied in a thread the reviewer commented in.
+   * Absent when the reviewer has no open threads or blocking vote, or when their latest feedback has no readable time.
+   */
+  state?: 'awaiting-author' | 'updated'
+}
+
+const OPEN_THREAD_STATUSES = new Set(['active', 'pending'])
+
+function textComments(thread: PullRequestThreadApiResponse): ThreadComment[] {
+  return (thread.comments ?? []).filter((comment) => comment.commentType === 'text' && !comment.isDeleted)
+}
+
+function timeOf(value: string | undefined): number {
+  return parseIsoDate(value) ?? Number.NEGATIVE_INFINITY
+}
+
+/**
+ * Whether a reviewer's open feedback is still waiting on the author. Resolving the reviewer's threads ends that
+ * feedback; a push, an author comment anywhere, or any reply in the reviewer's threads answers it.
+ */
+export function resolveReviewerFeedback(
+  threads: readonly PullRequestThreadApiResponse[],
+  reviewer: { id: string; vote: number },
+  authorId?: string,
+): ReviewerFeedback {
+  const reviewerId = reviewer.id.toLowerCase()
+  const author = authorId?.toLowerCase()
+  const isReviewer = (id: string | undefined) => id?.toLowerCase() === reviewerId
+  const live = threads.filter((thread) => !thread.isDeleted)
+
+  let openThreadCount = 0
+  let reviewedAt = Number.NEGATIVE_INFINITY
+  for (const thread of live) {
+    const own = textComments(thread).filter((comment) => isReviewer(comment.author?.id))
+    if (own.length && OPEN_THREAD_STATUSES.has(thread.status?.toLowerCase() ?? '')) openThreadCount++
+    for (const comment of own) reviewedAt = Math.max(reviewedAt, timeOf(comment.publishedDate))
+    if (reviewer.vote < 0
+      && readProperty(thread, 'CodeReviewThreadType') === 'VoteUpdate'
+      && isReviewer(readProperty(thread, 'CodeReviewVotedByTfId'))
+      && Number(readProperty(thread, 'CodeReviewVoteResult')) < 0) {
+      reviewedAt = Math.max(reviewedAt, timeOf(thread.publishedDate))
+    }
+  }
+  if ((!openThreadCount && reviewer.vote >= 0) || !Number.isFinite(reviewedAt)) return { openThreadCount }
+
+  const updated = live.some((thread) => {
+    if (readProperty(thread, 'CodeReviewThreadType') === 'RefUpdate'
+      && !isReviewer(readProperty(thread, 'CodeReviewRefUpdatedByTfId'))
+      && timeOf(thread.publishedDate) > reviewedAt) {
+      return true
+    }
+    const comments = textComments(thread)
+    const reviewerThread = comments.some((comment) => isReviewer(comment.author?.id))
+    return comments.some((comment) => {
+      const commenter = comment.author?.id?.toLowerCase()
+      return commenter !== reviewerId
+        && (reviewerThread || (author !== undefined && commenter === author))
+        && timeOf(comment.publishedDate) > reviewedAt
+    })
+  })
+  return { openThreadCount, state: updated ? 'updated' : 'awaiting-author' }
 }

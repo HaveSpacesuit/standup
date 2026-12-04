@@ -59,10 +59,12 @@ import {
 import {
   getPullRequestsForView,
   hasAttentionFacet,
+  PULL_REQUEST_VIEW_FACETS,
   PULL_REQUEST_VIEWS,
   type PullRequestAttentionFacet,
   type PullRequestView,
 } from '../utils/teamPullRequestViews'
+import { loadPullRequestAttentionFacet, savePullRequestAttentionFacet } from '../utils/pullRequestAttentionPreferences'
 import { filterPullRequests, formatPullRequestCount, UNKNOWN_AUTHOR_LABEL } from '../utils/pullRequestFilter'
 import { useActiveAppView } from '../hooks/useAppNavigation'
 import { useAutoRefresh } from '../hooks/useAutoRefresh'
@@ -96,6 +98,13 @@ const FACETS = [
     label: 'Waiting for first review',
     tone: 'attention',
     description: 'No reviewer has voted yet and required checks are passing (an expired pass counts). Drafts are excluded.',
+  },
+  {
+    key: 'ready-for-you',
+    label: 'Ready for your review',
+    tone: 'info',
+    description: 'You\'re a reviewer who hasn\'t approved, required checks pass (an expired pass counts; open comments don\'t block), '
+      + 'and your open threads or Wait for author/Reject vote have had a push, an author comment, or a reply since.',
   },
 ] as const
 
@@ -496,7 +505,7 @@ const PullRequestRow = memo(function PullRequestRow({
   onLoadMergeStrategies: LoadMergeStrategies
   onComplete: CompletePr
 }) {
-  const matches = attentionFacet ? hasAttentionFacet(pr, attentionFacet) : true
+  const matches = attentionFacet ? hasAttentionFacet(pr, attentionFacet, { currentUserId }) : true
 
   return (
     <TableRow
@@ -532,7 +541,15 @@ export function PullRequestsPage({
 }: PullRequestsPageProps) {
   const active = useActiveAppView() === 'pull-requests'
   const [view, setView] = useRememberedView('pull-requests', PULL_REQUEST_VIEWS, rememberLastView)
-  const [attentionFacet, setAttentionFacet] = useState<PullRequestAttentionFacet | null>(null)
+  // Each view keeps its own chip, such as To review's "Ready for your review", across views and visits.
+  const [attentionFacets, setAttentionFacets] = useState(() => Object.fromEntries(
+    PULL_REQUEST_VIEWS.map((key) => [key, loadPullRequestAttentionFacet(key)]),
+  ) as Record<PullRequestView, PullRequestAttentionFacet | null>)
+  const attentionFacet = attentionFacets[view]
+  const setAttentionFacet = useCallback((facet: PullRequestAttentionFacet | null) => {
+    setAttentionFacets((current) => ({ ...current, [view]: facet }))
+    savePullRequestAttentionFacet(view, facet)
+  }, [view])
   const [filter, setFilter] = useState('')
   const [refreshVersion, setRefreshVersion] = useState(0)
   const [data, setData] = useState<Awaited<ReturnType<AdoQueryEngine['getTeamPullRequestInbox']>> | null>(null)
@@ -593,13 +610,18 @@ export function PullRequestsPage({
     () => filterPullRequests(viewItems, filter, currentData?.currentUserId),
     [viewItems, filter, currentData?.currentUserId],
   )
+  const currentUserId = currentData?.currentUserId
+  const viewFacets = useMemo(() => FACETS.filter((facet) => PULL_REQUEST_VIEW_FACETS[view].includes(facet.key)), [view])
   const facetCounts = useMemo(() => Object.fromEntries(
-    FACETS.map((facet) => [facet.key, filteredItems.filter((pr) => hasAttentionFacet(pr, facet.key)).length]),
-  ) as Record<PullRequestAttentionFacet, number>, [filteredItems])
+    viewFacets.map((facet) => [facet.key, filteredItems.filter((pr) => hasAttentionFacet(pr, facet.key, { currentUserId })).length]),
+  ) as Record<PullRequestAttentionFacet, number>, [currentUserId, filteredItems, viewFacets])
   const highlightedCount = attentionFacet
-    ? facetCounts[attentionFacet]
+    ? facetCounts[attentionFacet] ?? 0
     : filteredItems.length
-  const toggleValidationHighlight = useCallback(() => setAttentionFacet((facet) => facet === 'validation' ? null : 'validation'), [])
+  const toggleValidationHighlight = useCallback(
+    () => setAttentionFacet(attentionFacet === 'validation' ? null : 'validation'),
+    [attentionFacet, setAttentionFacet],
+  )
   const sortedItems = useMemo(() => [...filteredItems].sort((left, right) => {
     const leftOpened = openedAt(left)
     const rightOpened = openedAt(right)
@@ -681,7 +703,7 @@ export function PullRequestsPage({
 
       {loading ? <PullRequestsLoadingState viewLabel={VIEW_OPTIONS[view].label} /> : (
         <AttentionBar
-          facets={FACETS}
+          facets={viewFacets}
           facetCounts={facetCounts}
           totalItems={filteredItems.length}
           activeFacet={attentionFacet}
@@ -725,7 +747,7 @@ export function PullRequestsPage({
               {view === 'team'
                 ? 'No active pull requests in the configured repository are assigned to this team or to you for review.'
                 : view === 'ready-for-me'
-                  ? 'No PRs are currently waiting on your review.'
+                  ? 'No active pull requests assigned to you are waiting on your approval.'
                   : 'You have no active pull requests in the configured repository.'}
             </Typography>
           </Paper>

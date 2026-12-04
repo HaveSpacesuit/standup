@@ -140,7 +140,7 @@ test('all PR views replace their data with skeletons until each inbox request se
   await click(shown().querySelector<HTMLButtonElement>('[role="alert"] button')!)
   assertLoading('To review')
   await act(async () => loads.at(-1)!.resolve({ ...inbox(5), items: [] }))
-  assert.match(shown().textContent!, /No PRs are currently waiting on your review/)
+  assert.match(shown().textContent!, /No active pull requests assigned to you are waiting on your approval/)
   assert.equal(shown().querySelector('[role="alert"], table'), null)
 })
 
@@ -425,4 +425,83 @@ test('Complete starts from the PR\'s saved options, then the merge type and bran
     { mergeStrategy: 'rebaseMerge', deleteSourceBranch: true },
     'a merge type the policy forced does not replace the one last picked',
   )
+})
+
+test('each view offers only the chips that can match there, starts To review on Ready for your review, and remembers its own chip', async (t) => {
+  localStorage.clear()
+  const host = document.createElement('div')
+  document.body.append(host)
+  let root = createRoot(host)
+  t.after(async () => { await act(async () => root.unmount()); host.remove(); localStorage.clear() })
+  const assigned = { reviewers: [{ id: 'me', isContainer: false, vote: 0 }] }
+  const page = createElement(Root, null, createElement(PullRequestsPage, {
+    queryEngine: {
+      getTeamPullRequestInbox: async () => ({
+        currentUserId: 'me', currentUserUnavailable: false, groupMembershipUnavailable: false, syncedAt: Date.now(),
+        items: [
+          ready(11, 'colleague', assigned),
+          ready(12, 'colleague', { ...assigned, currentUserFeedback: { openThreadCount: 2, state: 'awaiting-author' } }),
+          ready(13, 'me'),
+        ],
+      }),
+    },
+    autoRefresh: { enabled: false, minutes: 15 }, rememberLastView: false, patConfigured: true,
+    teamOptions: [{ id: 't', displayName: 'Team', teamName: 'team', repoName: 'repo', projectName: 'project', orgName: 'org' }],
+    selectedTeamId: 't', onTeamChange: () => {}, teamManagementUrl: '', quickFilterInputRef: { current: null },
+  }))
+  const remount = async () => {
+    await act(async () => root.unmount())
+    root = createRoot(host)
+    await act(async () => root.render(page))
+  }
+  const chips = () => [...host.querySelectorAll('[data-attention-facet]')]
+  const chipKeys = () => chips().map((chip) => chip.getAttribute('data-attention-facet'))
+  const pressed = () => chips().find((chip) => chip.querySelector('[aria-pressed="true"]'))?.getAttribute('data-attention-facet') ?? null
+  const pick = (key: string) => act(async () => host.querySelector<HTMLElement>(`[data-attention-facet="${key}"]`)!.click())
+  const showView = (index: number) =>
+    act(async () => host.querySelectorAll<HTMLButtonElement>('[aria-label="Pull request view"] button')[index].click())
+  const rows = () => [...host.querySelectorAll('section:not([hidden]) tbody tr')]
+  const saved = (view: string) => localStorage.getItem(`standup:pr-attention:${view}`)
+
+  await act(async () => root.render(page))
+  assert.deepEqual(chipKeys(), ['validation', 'stale', 'no-reviewers', 'first-review', 'ready-for-you'])
+  assert.equal(pressed(), null)
+  await showView(1)
+  assert.deepEqual(chipKeys(), ['validation', 'stale', 'no-reviewers', 'first-review'], 'nobody reviews their own PRs')
+  await showView(2)
+  assert.deepEqual(chipKeys(), ['validation', 'stale', 'first-review', 'ready-for-you'], 'every PR here has you as a reviewer')
+  assert.equal(pressed(), 'ready-for-you')
+  assert.equal(
+    host.querySelector('[data-attention-facet="ready-for-you"] [aria-pressed]')?.getAttribute('aria-label'),
+    'Ready for your review, 1 pull request',
+  )
+  assert.deepEqual(rows().map((row) => [row.querySelector('th > a')?.textContent, row.getAttribute('data-emphasis')]), [
+    ['colleague ready 11', 'match'],
+    ['colleague ready 12', 'dim'],
+  ])
+  assert.match(rows()[1].textContent!, /Waiting on author/)
+  assert.match(rows()[1].textContent!, /Your 2 open threads/)
+
+  await pick('first-review')
+  assert.equal(pressed(), 'first-review')
+  assert.equal(saved('ready-for-me'), 'first-review')
+  await showView(0)
+  assert.equal(pressed(), null, 'each view keeps its own chip')
+  await pick('ready-for-you')
+  assert.equal(saved('team'), 'ready-for-you')
+
+  await remount()
+  assert.equal(pressed(), 'ready-for-you')
+  await showView(2)
+  assert.equal(pressed(), 'first-review')
+  await act(async () => [...host.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Clear')!.click())
+  assert.equal(pressed(), null)
+  assert.equal(saved('ready-for-me'), 'none')
+
+  localStorage.setItem('standup:pr-attention:my-pull-requests', 'ready-for-you')
+  await remount()
+  await showView(2)
+  assert.equal(pressed(), null, 'clearing To review\'s chip outlasts its default')
+  await showView(1)
+  assert.equal(pressed(), null, 'a saved chip the view does not offer is ignored')
 })

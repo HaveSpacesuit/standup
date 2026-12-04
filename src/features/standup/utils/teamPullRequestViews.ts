@@ -2,11 +2,27 @@ import type { TeamPullRequest } from '../../../ado/teamPullRequestInboxApi'
 
 export const PULL_REQUEST_VIEWS = ['team', 'my-pull-requests', 'ready-for-me'] as const
 export type PullRequestView = (typeof PULL_REQUEST_VIEWS)[number]
-export type PullRequestAttentionFacet = 'validation' | 'stale' | 'no-reviewers' | 'first-review'
+export type PullRequestAttentionFacet = 'validation' | 'stale' | 'no-reviewers' | 'first-review' | 'ready-for-you'
+
+/** Each view's Needs attention chips, leaving out any that can never match there. */
+export const PULL_REQUEST_VIEW_FACETS: Record<PullRequestView, readonly PullRequestAttentionFacet[]> = {
+  team: ['validation', 'stale', 'no-reviewers', 'first-review', 'ready-for-you'],
+  // Nobody reviews their own PRs.
+  'my-pull-requests': ['validation', 'stale', 'no-reviewers', 'first-review'],
+  // Every PR in To review has the user as a reviewer.
+  'ready-for-me': ['validation', 'stale', 'first-review', 'ready-for-you'],
+}
+
+/** The chip a view starts with until one is chosen there. */
+export const DEFAULT_PULL_REQUEST_FACETS: Record<PullRequestView, PullRequestAttentionFacet | null> = {
+  team: null,
+  'my-pull-requests': null,
+  'ready-for-me': 'ready-for-you',
+}
 
 const STALE_AFTER_DAYS = 14
 const DAY_MS = 24 * 60 * 60 * 1000
-const COMMENT_REQUIREMENTS_POLICY_TYPE = 'comment requirements'
+export const COMMENT_REQUIREMENTS_POLICY_TYPE = 'comment requirements'
 
 /**
  * Unknown, pending, and failing checks never count as passing; a run that passed and then expired does.
@@ -27,30 +43,28 @@ function isWaitingForFirstReview(pr: TeamPullRequest): boolean {
     && areRequiredChecksPassing(pr)
 }
 
-function hasCurrentUserReviewAssignment(pr: TeamPullRequest, userId: string): boolean {
+/**
+ * To review: someone else's published PR that has the user as a reviewer, directly or through the configured team or
+ * one of their groups that hasn't voted yet, and that the user hasn't approved. A Wait for author or Reject vote keeps it.
+ */
+export function isAwaitingCurrentUserReview(pr: TeamPullRequest, userId?: string): boolean {
+  if (!userId || !pr.author?.id || pr.isDraft) return false
   const user = userId.toLowerCase()
-  return pr.reviewers.some((reviewer) => {
-    if (reviewer.vote !== 0) return false
-    if (reviewer.assignedToConfiguredTeam) return true
-    return reviewer.isContainer
-      ? reviewer.assignedToCurrentUserGroup === true
-      : reviewer.id.toLowerCase() === user
-  })
+  if (pr.author.id.toLowerCase() === user) return false
+  const own = pr.reviewers.find((reviewer) => !reviewer.isContainer && reviewer.id.toLowerCase() === user)
+  if (own) return own.vote <= 0
+  return pr.reviewers.some((reviewer) => reviewer.vote === 0
+    && (reviewer.assignedToConfiguredTeam === true || (reviewer.isContainer && reviewer.assignedToCurrentUserGroup === true)))
 }
 
-function currentUserHasAlreadyReviewed(pr: TeamPullRequest, userId: string): boolean {
-  const user = userId.toLowerCase()
-  return pr.reviewers.some((reviewer) =>
-    !reviewer.isContainer && reviewer.id.toLowerCase() === user && reviewer.vote !== 0,
-  )
-}
-
+/**
+ * Worth opening now: required checks pass (an expired pass counts; open comments don't block), and any open threads or
+ * Wait for author/Reject vote of the user's have had a push, an author comment, or a reply since.
+ */
 export function isReadyForCurrentUser(pr: TeamPullRequest, userId?: string): boolean {
-  if (!userId || !pr.author?.id || pr.isDraft || pr.author.id.toLowerCase() === userId.toLowerCase()) return false
-  // Open comment threads are part of the review, often the reviewer's own, so they don't take a PR off To review.
-  return areRequiredChecksPassing(pr, { ignoreComments: true })
-    && hasCurrentUserReviewAssignment(pr, userId)
-    && !currentUserHasAlreadyReviewed(pr, userId)
+  return isAwaitingCurrentUserReview(pr, userId)
+    && areRequiredChecksPassing(pr, { ignoreComments: true })
+    && pr.currentUserFeedback?.state !== 'awaiting-author'
 }
 
 export function getPullRequestsForView(
@@ -58,7 +72,7 @@ export function getPullRequestsForView(
   view: PullRequestView,
   currentUserId?: string,
 ): TeamPullRequest[] {
-  if (view === 'ready-for-me') return items.filter((pr) => isReadyForCurrentUser(pr, currentUserId))
+  if (view === 'ready-for-me') return items.filter((pr) => isAwaitingCurrentUserReview(pr, currentUserId))
   if (view === 'my-pull-requests') {
     const userId = currentUserId?.toLowerCase()
     return userId ? items.filter((pr) => pr.author?.id?.toLowerCase() === userId) : []
@@ -70,7 +84,7 @@ export function getPullRequestsForView(
 export function hasAttentionFacet(
   pr: TeamPullRequest,
   facet: PullRequestAttentionFacet,
-  now = Date.now(),
+  { currentUserId, now = Date.now() }: { currentUserId?: string; now?: number } = {},
 ): boolean {
   if (facet === 'validation') {
     const checks = pr.summary.checks
@@ -79,6 +93,7 @@ export function hasAttentionFacet(
   // Publishing a draft adds its required reviewers.
   if (facet === 'no-reviewers') return !pr.isDraft && pr.reviewers.length === 0
   if (facet === 'first-review') return isWaitingForFirstReview(pr)
+  if (facet === 'ready-for-you') return isReadyForCurrentUser(pr, currentUserId)
   const createdAt = pr.createdAt ? Date.parse(pr.createdAt) : NaN
   return Number.isFinite(createdAt) && now - createdAt >= STALE_AFTER_DAYS * DAY_MS
 }

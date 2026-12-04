@@ -8,7 +8,7 @@ const { completePullRequest, fetchAllowedMergeStrategies, fetchTeamPullRequestIn
 const { AdoWriteError } = await server.ssrLoadModule('/src/ado/httpClient.ts')
 const { isReadyForCurrentUser } = await server.ssrLoadModule('/src/features/standup/utils/teamPullRequestViews.ts')
 const { AdoQueryEngine } = await server.ssrLoadModule('/src/ado/queryEngine.ts')
-const { resolveLatestPullRequestActivity } = await server.ssrLoadModule('/src/ado/pullRequestActivity.ts')
+const { resolveLatestPullRequestActivity, resolveReviewerFeedback } = await server.ssrLoadModule('/src/ado/pullRequestActivity.ts')
 const { fetchTeamSubjectDescriptor } = await server.ssrLoadModule('/src/ado/teamSettingsApi.ts')
 
 const team = { orgName: 'pr-inbox-api-test', projectName: 'project', teamName: 'team', repoName: 'SharePortal' }
@@ -61,11 +61,22 @@ test('the inbox queries both reviewer identities, retaining group review and lin
       if (options.path.includes('/_apis/policy/evaluations')) return { value: [] } as T
       if (options.path.endsWith('/pullRequests/42/workitems')) return { value: [{ id: '7' }, { id: '8' }, { id: '9' }] } as T
       if (options.path === '/project/_apis/git/repositories/repo-id/pullRequests/42/threads') {
-        return { value: [{
-          publishedDate: '2025-01-03T00:00:00Z',
-          properties: { CodeReviewThreadType: { $value: 'RefUpdate' }, CodeReviewRefUpdatedByDisplayName: { $value: 'Author' } },
-          comments: [{ publishedDate: '2025-01-03T00:00:00Z', commentType: 'system', content: 'The reference was updated.' }],
-        }] } as T
+        return { value: [
+          {
+            publishedDate: '2025-01-02T00:00:00Z',
+            status: 'active',
+            comments: [{ publishedDate: '2025-01-02T00:00:00Z', commentType: 'text', author: { id: 'CURRENT-USER', displayName: 'Me' } }],
+          },
+          {
+            publishedDate: '2025-01-03T00:00:00Z',
+            properties: {
+              CodeReviewThreadType: { $value: 'RefUpdate' },
+              CodeReviewRefUpdatedByDisplayName: { $value: 'Author' },
+              CodeReviewRefUpdatedByTfId: { $value: 'author-id' },
+            },
+            comments: [{ publishedDate: '2025-01-03T00:00:00Z', commentType: 'system', content: 'The reference was updated.' }],
+          },
+        ] } as T
       }
       if (options.path === '/_apis/wit/workitemsbatch') {
         return { value: [
@@ -104,6 +115,7 @@ test('the inbox queries both reviewer identities, retaining group review and lin
   assert.equal(calls.filter((call) => call.path === '/_apis/wit/workitemicons').length, 1)
   assert.deepEqual(result.items[0].latestActivity, { kind: 'pushed', at: '2025-01-03T00:00:00Z', actorName: 'Author' })
   assert.equal(result.items[0].activityUnavailable, undefined)
+  assert.deepEqual(result.items[0].currentUserFeedback, { openThreadCount: 1, state: 'updated' }, 'the author pushed after my comment')
   assert.equal(isReadyForCurrentUser(result.items[0], 'current-user'), true)
   assert.equal(result.currentUserUnavailable, false)
   assert.equal(result.groupMembershipUnavailable, false)
@@ -342,6 +354,7 @@ test('linked-work-item and activity failures do not prevent an active repository
   assert.equal(result.items[0].workItemsUnavailable, true)
   assert.equal(result.items[0].activityUnavailable, true)
   assert.equal(result.items[0].latestActivity, undefined)
+  assert.equal(result.items[0].currentUserFeedback, undefined, 'unknown feedback never holds a PR back from review')
   assert.equal(result.items[0].summary.checks.state, 'none')
 })
 
@@ -382,6 +395,48 @@ test('latest PR activity is the newest push, review vote, comment, or draft publ
     system('IsDraftUpdate', '2025-03-06T00:00:00Z', {}, 'Author marked the pull request as a draft'),
   ]), { kind: 'published', at: '2025-03-04T00:00:00Z' })
   assert.equal(resolveLatestPullRequestActivity([]), undefined)
+})
+
+test('reviewer feedback waits on the author until someone else pushes, the author comments, or someone replies in the reviewer\'s threads', () => {
+  const at = (day: number) => `2025-03-0${day}T00:00:00Z`
+  const text = (authorId: string, day: number, extra: Record<string, unknown> = {}) =>
+    ({ publishedDate: at(day), commentType: 'text', author: { id: authorId }, ...extra })
+  const thread = (status: string, ...comments: Array<Record<string, unknown>>) =>
+    ({ status, publishedDate: comments[0]?.publishedDate, comments })
+  const system = (type: string, day: number, properties: Record<string, string>) => ({
+    publishedDate: at(day),
+    properties: { CodeReviewThreadType: { $value: type }, ...Object.fromEntries(Object.entries(properties).map(([key, value]) => [key, { $value: value }])) },
+    comments: [{ publishedDate: at(day), commentType: 'system' }],
+  })
+  const push = (by: string, day: number) => system('RefUpdate', day, { CodeReviewRefUpdatedByTfId: by })
+  const vote = (by: string, result: number, day: number) =>
+    system('VoteUpdate', day, { CodeReviewVotedByTfId: by, CodeReviewVoteResult: String(result) })
+  const me = { id: 'ME', vote: 0 }
+  const feedback = (threads: unknown[], reviewer = me) => resolveReviewerFeedback(threads, reviewer, 'AUTHOR-ID')
+  const mine = thread('active', text('me', 2))
+
+  assert.deepEqual(feedback([push('author-id', 1), mine]), { openThreadCount: 1, state: 'awaiting-author' })
+  assert.deepEqual(feedback([mine, push('author-id', 3)]), { openThreadCount: 1, state: 'updated' })
+  assert.equal(feedback([mine, push('me', 3)]).state, 'awaiting-author', 'my own push is not an answer')
+  assert.equal(feedback([mine, thread('active', text('author-id', 3))]).state, 'updated', 'an author comment anywhere')
+  assert.equal(feedback([mine, thread('active', text('other', 3))]).state, 'awaiting-author', 'another reviewer\'s own thread')
+  assert.equal(feedback([thread('active', text('me', 2), text('other', 3))]).state, 'updated', 'a reply in my thread')
+  assert.equal(feedback([thread('active', text('me', 2), text('author-id', 3), text('me', 4))]).state, 'awaiting-author',
+    'my reply restarts the wait')
+  assert.deepEqual(feedback([thread('pending', text('me', 2)), thread('fixed', text('me', 3))]), { openThreadCount: 1, state: 'awaiting-author' })
+  assert.deepEqual(feedback([thread('fixed', text('me', 2)), push('author-id', 1)]), { openThreadCount: 0 }, 'resolved threads end the wait')
+  assert.deepEqual(feedback([
+    thread('active', text('me', 2, { isDeleted: true })),
+    { ...thread('active', text('me', 2)), isDeleted: true },
+  ]), { openThreadCount: 0 })
+
+  const waiting = { id: 'me', vote: -5 }
+  assert.deepEqual(feedback([push('author-id', 1), vote('ME', -5, 2)], waiting), { openThreadCount: 0, state: 'awaiting-author' })
+  assert.equal(feedback([vote('me', -5, 2), push('author-id', 3)], waiting).state, 'updated')
+  assert.equal(feedback([vote('me', -5, 2), vote('other', -10, 3), push('author-id', 1)], waiting).state, 'awaiting-author',
+    'another reviewer\'s vote is not an answer')
+  assert.deepEqual(feedback([push('author-id', 1)], waiting), { openThreadCount: 0 }, 'without a vote time, the PR is not held back')
+  assert.deepEqual(feedback([vote('me', -5, 2)]), { openThreadCount: 0 }, 'a reset vote no longer waits')
 })
 
 test('each reviewer query paginates independently and deduplicates across pages and reviewers before enrichment', async () => {

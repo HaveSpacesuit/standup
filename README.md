@@ -22,14 +22,24 @@ included. If the current user cannot be identified, the team queue is shown with
 that personal assignments are unavailable; an unresolved team is reported as an error.
 Only those PRs' checks and linked work-item details are loaded; there is no work-item area scan.
 
-**To review** includes outstanding reviews assigned to you or the configured team without
-requiring Graph membership access for that team. Direct membership in other reviewer groups is
+**To review** lists every published PR that has you as a reviewer, directly, through the configured
+team, or through another reviewer group, and that you haven't approved, whatever its validation
+state. A Wait for author or Reject vote keeps a PR in the list. Configured-team assignments don't
+require Graph membership access for that team. Direct membership in other reviewer groups is
 checked when available (Azure DevOps Graph read access is required); lookup failures show a warning
-but do not exclude configured-team assignments. Drafts, your own PRs, PRs you have already reviewed,
-and PRs with pending, failing, or unavailable required validation remain excluded. A required check
-that passed and has since expired still counts as passing, so those PRs stay in the list. Unresolved
-comments (a failing Comment requirements policy) don't exclude a PR either, since resolving review
-threads is part of the review.
+but do not exclude configured-team assignments. Drafts and your own PRs are excluded.
+
+To review starts with the **Ready for your review** chip pressed, highlighting the PRs worth opening
+now. Every required check must be passing: a pass that has since expired counts, and unresolved
+comments (a failing Comment requirements policy) don't block, since resolving review threads is
+part of the review. Anything you're waiting on must also have been answered. That covers your open
+(Active or Pending) threads you commented in and a Wait for author or Reject vote. They count as
+answered when, after your latest comment or vote, someone else pushed, the PR's author commented
+anywhere, or anyone replied in a thread you commented in. With all your threads resolved and no Wait
+for author or Reject vote, nothing is waiting. Until then the row is dimmed and **Next step** reads
+"Waiting on author" with your vote or open thread count; once answered it reads "Updated since your
+review · You · review again". This reuses the threads loaded for latest activity; if they cannot be
+read, the PR is not held back.
 
 The toolbar has a quick filter beside the page title, as on Backlog and Triage; `/` and Ctrl/Cmd+F
 focus it. The page shows no PR count; while the filter has text, screen readers hear one ("3 of 8 PRs").
@@ -55,9 +65,12 @@ a wrapping list. Unlike the Development card, an expired required check or a dra
 strip short of ready. Latest activity is read from each PR's discussion threads (one extra request
 per PR) and is the newest push, review vote, comment, or draft publish; vote resets, reviewer changes,
 and policy updates are ignored. If the threads cannot be read, the line shows "Activity unavailable".
-**Needs attention** highlights validation problems, PRs open 14+ days, missing reviewers (drafts excluded), and PRs
-waiting for their first review: no reviewer has voted yet and every required check is passing (a
-pass that has since expired counts; failing, pending, or unknown checks and drafts do not).
+**Needs attention** highlights validation problems, PRs open 14+ days, missing reviewers (drafts excluded), PRs
+waiting for their first review (no reviewer has voted yet and every required check is passing; a
+pass that has since expired counts; failing, pending, or unknown checks and drafts do not), and PRs
+**Ready for your review** (described under To review; Team PRs offers it too). A view leaves out chips
+that can never match there: Ready for your review on My PRs and No reviewers on To review. Each view
+remembers its own chip in this browser, including a cleared one, whether or not the last view is remembered.
 The queue snapshot follows the selected PR view, showing author/repository totals, an age
 distribution (under 3 days, 3-6 days, and 7+ days), and the oldest PR. Displayed ages use
 hours (table only), then days, weeks, months, and years as they grow; sorting and attention thresholds retain exact ages. A shared-check watch

@@ -4,8 +4,10 @@ import { AdoWriteError, type AdoRequestClient } from './httpClient'
 import { mapWithConcurrency } from './concurrency'
 import {
   resolveLatestPullRequestActivity,
+  resolveReviewerFeedback,
   type PullRequestActivity,
   type PullRequestThreadApiResponse,
+  type ReviewerFeedback,
 } from './pullRequestActivity'
 import { fetchProjectId, fetchPullRequestPolicies } from './policyEvaluationChecksApi'
 import { resolvePullRequestApprovalCount, resolvePullRequestReviewState } from './pullRequestReview'
@@ -84,6 +86,11 @@ export type TeamPullRequest = {
   /** The newest push, vote, comment, or publish; absent when nothing has happened since the PR opened. */
   latestActivity?: PullRequestActivity
   activityUnavailable?: boolean
+  /**
+   * The signed-in user's open threads or Wait for author/Reject vote on someone else's PR, and whether anything has
+   * happened since. Absent when they have none, on their own PRs, or when the threads could not be loaded.
+   */
+  currentUserFeedback?: ReviewerFeedback
   /**
    * Neither the configured team nor the signed-in user is a reviewer: only the query for the user's own PRs found it,
    * so only My PRs shows it. Drafts usually land here, since publishing is what adds required reviewers.
@@ -278,15 +285,15 @@ async function fetchLinkedWorkItemIds(
   }
 }
 
-async function fetchLatestActivity(
+async function fetchThreads(
   client: AdoRequestClient,
   team: Team,
   pullRequest: PullRequestApiResponse,
   signal?: AbortSignal,
-): Promise<{ activity?: PullRequestActivity; unavailable: boolean }> {
+): Promise<PullRequestThreadApiResponse[] | undefined> {
   const id = pullRequest.pullRequestId
   const repositoryId = pullRequest.repository?.id
-  if (!id || !repositoryId) return { unavailable: true }
+  if (!id || !repositoryId) return undefined
   try {
     const response = await client.request<PullRequestThreadsResponse>({
       method: 'GET',
@@ -295,10 +302,10 @@ async function fetchLatestActivity(
       params: { 'api-version': API_VERSION },
       signal,
     })
-    return { activity: resolveLatestPullRequestActivity(response.value ?? []), unavailable: false }
+    return response.value ?? []
   } catch (error) {
     if (signal?.aborted) throw error
-    return { unavailable: true }
+    return undefined
   }
 }
 
@@ -419,20 +426,29 @@ export async function fetchTeamPullRequestInbox(
 
   const rows = await mapWithConcurrency(validPullRequests, CONCURRENCY, async (pullRequest) => {
     const pullRequestId = pullRequest.pullRequestId!
-    const [policies, links, activity] = await Promise.all([
+    const [policies, links, threads] = await Promise.all([
       fetchPullRequestPolicies(client, team, pullRequestId, projectId, signal),
       fetchLinkedWorkItemIds(client, team, pullRequest, signal),
-      fetchLatestActivity(client, team, pullRequest, signal),
+      fetchThreads(client, team, pullRequest, signal),
     ])
     const authorRef = pullRequest.createdBy
     const author = parseAssignedTo(authorRef)
     const authorId = readId(authorRef)
+    const user = currentUserId?.toLowerCase()
+    const currentUserVote = pullRequest.reviewers?.find((reviewer) =>
+      reviewer.isContainer !== true && reviewer.id?.trim().toLowerCase() === user,
+    )?.vote
+    const feedback = threads && currentUserId && authorId?.toLowerCase() !== user
+      ? resolveReviewerFeedback(threads, { id: currentUserId, vote: typeof currentUserVote === 'number' ? currentUserVote : 0 }, authorId)
+      : undefined
     return {
       pullRequest,
       policies,
       linkedWorkItemIds: links.ids,
       workItemsUnavailable: links.unavailable,
-      activity,
+      activity: threads ? resolveLatestPullRequestActivity(threads) : undefined,
+      activityUnavailable: !threads,
+      feedback: feedback && (feedback.openThreadCount || feedback.state) ? feedback : undefined,
       author: author ? { ...author, ...(authorId ? { id: authorId } : {}) } : undefined,
       reviewers: (pullRequest.reviewers ?? []).flatMap((reviewer) => {
         const mapped = mapReviewer(reviewer, descriptorById)
@@ -460,7 +476,7 @@ export async function fetchTeamPullRequestInbox(
     }
   }
 
-  const items = rows.flatMap(({ pullRequest, policies, linkedWorkItemIds, workItemsUnavailable, activity, author, reviewers }) => {
+  const items = rows.flatMap(({ pullRequest, policies, linkedWorkItemIds, workItemsUnavailable, activity, activityUnavailable, feedback, author, reviewers }) => {
     const id = pullRequest.pullRequestId!
     const url = pullRequestUrl(team.orgName, team.projectName, pullRequest)
     if (!url) return []
@@ -492,8 +508,9 @@ export async function fetchTeamPullRequestInbox(
       summary,
       linkedWorkItems: linkedWorkItemIds.map((workItemId) => workItemTargets.get(workItemId) ?? { id: workItemId }),
       workItemsUnavailable: workItemsUnavailable || (workItemsBatchUnavailable && linkedWorkItemIds.length > 0),
-      ...(activity.activity ? { latestActivity: activity.activity } : {}),
-      ...(activity.unavailable ? { activityUnavailable: true } : {}),
+      ...(activity ? { latestActivity: activity } : {}),
+      ...(activityUnavailable ? { activityUnavailable: true } : {}),
+      ...(feedback ? { currentUserFeedback: feedback } : {}),
       ...(reviewQueueIds.has(id) ? {} : { outsideReviewQueue: true }),
       ...(pullRequest.mergeStatus ? { mergeStatus: pullRequest.mergeStatus } : {}),
       ...(pullRequest.lastMergeSourceCommit?.commitId ? { lastMergeSourceCommitId: pullRequest.lastMergeSourceCommit.commitId } : {}),
