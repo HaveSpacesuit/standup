@@ -47,7 +47,7 @@ const {
   saveRememberLastView,
 } = await server.ssrLoadModule('/src/features/standup/utils/lastViews.ts')
 const { useRememberedView } = await server.ssrLoadModule('/src/features/standup/hooks/useRememberedView.ts')
-const { useActiveAppView } = await server.ssrLoadModule('/src/features/standup/hooks/useAppNavigation.ts')
+const { useActiveAppView, useAppNavigation } = await server.ssrLoadModule('/src/features/standup/hooks/useAppNavigation.ts')
 
 const DEVELOPMENT_VIEWS = ['people', 'sprint'] as const
 const QA_VIEWS = ['testers', 'flow'] as const
@@ -97,7 +97,7 @@ test('unavailable storage never breaks loading or saving', () => {
 
 test('last page validates saved routes and round-trips independently of each page view', () => {
   assert.equal(loadLastPage(), null)
-  for (const page of ['development', 'qa-activity', 'triage', 'backlog', 'tests', 'pull-requests']) {
+  for (const page of ['development', 'qa-activity', 'triage', 'queries', 'backlog', 'tests', 'pull-requests']) {
     saveLastPage(page)
     assert.equal(loadLastPage(), page)
   }
@@ -123,7 +123,7 @@ async function renderPages(t: { after: (fn: () => unknown) => void }) {
   }
 }
 
-for (const page of ['development', 'qa-activity', 'triage', 'backlog', 'tests']) {
+for (const page of ['development', 'qa-activity', 'triage', 'queries', 'backlog', 'tests']) {
   test(`opening without a route restores ${page} for both navigation readers when enabled`, async (t) => {
     saveRememberLastView(true)
     saveLastPage(page)
@@ -175,6 +175,36 @@ test('unavailable storage does not prevent navigation', async (t) => {
   assert.deepEqual(navigation.pages, ['development', 'development'])
   await navigation.navigate('#tests')
   assert.deepEqual(navigation.pages, ['tests', 'tests'])
+})
+
+test('the window title names the active page, including a restored one, and follows navigation', async (t) => {
+  function Harness() {
+    useAppNavigation({
+      patConfigured: true,
+      memberFilterOptions: [],
+      selectedMemberFilter: '',
+      onMemberFilterChange: () => {},
+      quickFilterInputRefs: {},
+    })
+    return null
+  }
+  saveRememberLastView(true)
+  saveLastPage('tests')
+  const root = createRoot(document.createElement('div'))
+  t.after(() => act(() => root.unmount()))
+  await act(async () => root.render(createElement(Harness)))
+  assert.equal(document.title, 'ADO Team Explorer | Tests')
+
+  for (const [hash, title] of [
+    ['#pull-requests', 'ADO Team Explorer | Pull requests'],
+    ['#qa-activity', 'ADO Team Explorer | Quality Assurance'],
+    ['#unknown', 'ADO Team Explorer | Development'],
+    ['#queries', 'ADO Team Explorer | Queries'],
+  ]) {
+    dom.window.history.replaceState(null, '', `/${hash}`)
+    await act(async () => dom.window.dispatchEvent(new dom.window.HashChangeEvent('hashchange')))
+    assert.equal(document.title, title, hash)
+  }
 })
 
 async function renderView(t: { after: (fn: () => unknown) => void }, page: 'development' | 'qa-activity' | 'backlog' | 'tests', views: readonly [string, ...string[]], remember: boolean) {

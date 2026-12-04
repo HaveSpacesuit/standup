@@ -36,11 +36,24 @@ export function saveRememberLastView(rememberLastView: boolean): void {
   writeStoredValue(REMEMBER_LAST_VIEW_STORAGE_KEY, String(rememberLastView))
 }
 
+// Keyed by every page, so tsc flags a new page that restoring would otherwise skip.
+const RESTORABLE_PAGES: Record<AppView, true> = {
+  development: true,
+  'qa-activity': true,
+  triage: true,
+  queries: true,
+  'pull-requests': true,
+  backlog: true,
+  tests: true,
+}
+
+function isRestorablePage(value: string | null): value is AppView {
+  return value !== null && Object.hasOwn(RESTORABLE_PAGES, value)
+}
+
 export function loadLastPage(): AppView | null {
   const stored = readStoredValue(LAST_PAGE_STORAGE_KEY)
-  return stored === 'development' || stored === 'qa-activity' || stored === 'triage' || stored === 'backlog' || stored === 'tests' || stored === 'pull-requests'
-    ? stored
-    : null
+  return isRestorablePage(stored) ? stored : null
 }
 
 export function saveLastPage(page: AppView): void {

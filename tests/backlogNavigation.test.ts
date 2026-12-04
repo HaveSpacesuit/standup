@@ -113,6 +113,13 @@ test('the navigation rail places team pull requests between Queries and Backlog'
   )
 })
 
+test('each navigation rail link names its page in the window title', async () => {
+  const { getAppViewTitle } = await server.ssrLoadModule('/src/features/standup/hooks/useAppNavigation.ts')
+  for (const { label, href } of renderNavigationAnchors('development')) {
+    assert.equal(getAppViewTitle(href!.slice(1)), `ADO Team Explorer | ${label}`)
+  }
+})
+
 test('the Pull requests link uses the git-merge icon and is active on its page', () => {
   const pullRequests = renderNavigationAnchors('pull-requests').find(({ label }) => label === 'Pull requests')
   assert.equal(pullRequests?.icon, `${gitMergeIcon}#icon-large`)

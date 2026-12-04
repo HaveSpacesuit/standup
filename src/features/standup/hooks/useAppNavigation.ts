@@ -3,6 +3,23 @@ import { loadLastPage, loadRememberLastView, saveLastPage } from '../utils/lastV
 
 export type AppView = 'development' | 'qa-activity' | 'triage' | 'backlog' | 'queries' | 'tests' | 'pull-requests'
 
+const APP_TITLE = 'ADO Team Explorer'
+
+// The page names the navigation rail shows; typed per view so a new page can't ship without a window title.
+const APP_VIEW_LABELS: Record<AppView, string> = {
+  development: 'Development',
+  'qa-activity': 'Quality Assurance',
+  triage: 'Triage',
+  queries: 'Queries',
+  'pull-requests': 'Pull requests',
+  backlog: 'Backlog',
+  tests: 'Tests',
+}
+
+export function getAppViewTitle(view: AppView): string {
+  return `${APP_TITLE} | ${APP_VIEW_LABELS[view]}`
+}
+
 type UseAppNavigationArgs = {
   patConfigured: boolean
   memberFilterOptions: string[]
@@ -99,8 +116,8 @@ export function useAppNavigation({
   }, [memberFilterOptions, onMemberFilterChange, patConfigured, selectedMemberFilter])
 
   useEffect(() => {
-    document.title = 'ADO Team Explorer'
-  }, [])
+    document.title = getAppViewTitle(activeView)
+  }, [activeView])
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {

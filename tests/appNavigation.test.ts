@@ -92,10 +92,18 @@ function setup(t: TestContext, {
   }
 }
 
-for (const view of ['development', 'qa-activity', 'triage', 'backlog', 'tests']) {
-  test(`the ${view} view uses the ADO Team Explorer window title`, (t) => {
+for (const [view, label] of [
+  ['development', 'Development'],
+  ['qa-activity', 'Quality Assurance'],
+  ['triage', 'Triage'],
+  ['queries', 'Queries'],
+  ['pull-requests', 'Pull requests'],
+  ['backlog', 'Backlog'],
+  ['tests', 'Tests'],
+]) {
+  test(`the ${view} view puts "${label}" in the window title`, (t) => {
     setup(t, { view })
-    assert.equal(document.title, 'ADO Team Explorer')
+    assert.equal(document.title, `ADO Team Explorer | ${label}`)
   })
 }
 
