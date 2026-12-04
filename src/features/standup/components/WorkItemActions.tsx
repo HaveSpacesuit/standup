@@ -6,6 +6,7 @@ import { Icon } from '@stratakit/mui'
 import svgAdd from '@stratakit/icons/add.svg'
 import svgMoreHorizontal from '@stratakit/icons/more-horizontal.svg'
 import svgRefresh from '@stratakit/icons/refresh.svg'
+import svgVisibilityShow from '@stratakit/icons/visibility-show.svg'
 import { getWorkItemFields } from '../../../ado/workItemPatch'
 import { WORK_ITEM_FIELD_LABELS, type EditableWorkItemField } from '../../../ado/workItemUpdateApi'
 import {
@@ -14,6 +15,7 @@ import {
   getEditableFields,
   getItemLabel,
   hasItemActions,
+  isEditableWorkItem,
   isPullRequestCard,
   LINK_SHORTCUT_KEY,
   RELOAD_SHORTCUT_KEY,
@@ -23,6 +25,7 @@ import { PARENT_LINK } from '../../../ado/workItemLinksApi'
 import { AppTooltip } from './AppTooltip'
 import { TERTIARY_TEXT_COLOR } from './developmentCardDisplay'
 import { haveSameDataProps } from '../utils/sameData'
+import { useWorkItemDetails } from './workItemDetailsContext'
 import { useWorkItemEditing, WORK_ITEM_MENU_ATTRIBUTE, workItemEditKey, type WorkItemEditingApi } from './workItemEditingContext'
 import type { BoardDragProps } from '../hooks/useBoardDrag'
 
@@ -48,12 +51,14 @@ const floatingSx: SxProps<Theme> = {
 }
 
 /**
- * Reload and More for one item. Reload reads the item fresh from Azure DevOps and updates it in place; More opens its
- * menu of fields to edit, or a pull request card's links. Renders nothing outside a WorkItemEditingProvider. Compared by
- * value, since a board draws a pair for every card.
+ * Reload and More for one item, and on a floating pair over a board card, View. Reload reads the item fresh from Azure
+ * DevOps and updates it in place; More opens its menu of fields to edit, or a pull request card's links; View opens the
+ * work item's details in a dialog where a WorkItemDetailsProvider offers one. Renders nothing outside a
+ * WorkItemEditingProvider. Compared by value, since a board draws a pair for every card.
  */
 export const WorkItemActions = memo(function WorkItemActions({ item, floating = false }: { item: EditableWorkItem; floating?: boolean }) {
   const editing = useWorkItemEditing()
+  const details = useWorkItemDetails()
   if (!editing || !hasItemActions(item)) return null
   const { editor } = editing
   const busy = editor.isBusy(item)
@@ -87,6 +92,16 @@ export const WorkItemActions = memo(function WorkItemActions({ item, floating = 
       >
         <Icon href={svgMoreHorizontal} />
       </IconButton>
+      {floating && details && isEditableWorkItem(item) ? (
+        <IconButton
+          size="small"
+          label={`View details for ${label}`}
+          aria-haspopup="dialog"
+          onClick={(event) => details.open(item, event.currentTarget)}
+        >
+          <Icon href={svgVisibilityShow} />
+        </IconButton>
+      ) : null}
     </Box>
   )
 }, haveSameDataProps)

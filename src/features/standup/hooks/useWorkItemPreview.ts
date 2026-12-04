@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import type { TeamProfile } from '../../../appSettings'
 import type { AdoQueryEngine } from '../../../ado/queryEngine'
 import type { WorkItemPreview } from '../../../ado/types'
-import { matchesWorkItemPatch, workItemUrlFor } from '../../../ado/workItemPatch'
+import { matchesWorkItemPatch, workItemUrlFor, type WorkItemPatch } from '../../../ado/workItemPatch'
 import { resolveAdoAttachmentRequest } from '../../../ado/workItemPreviewApi'
 import { toErrorMessage } from './queryErrors'
 
@@ -24,6 +24,12 @@ export type WorkItemPreviewSource = {
    * have changed too.
    */
   subscribe?: (id: number, onChange: () => void) => () => void
+  /**
+   * Calls back with each change to the item's fields as it happens: an edit while it saves, the item as it was when a
+   * save fails, and Azure DevOps' confirmation. Lets a dialog keep its own copy of an item up to date, wherever the
+   * item is listed.
+   */
+  subscribeFields?: (id: number, onPatch: (patch: WorkItemPatch) => void) => () => void
   images: WorkItemPreviewImages
 }
 
@@ -49,6 +55,13 @@ export function createWorkItemPreviewSource(
       const item = { id, workItemUrl: workItemUrlFor(team, id) }
       return engine.subscribeWorkItemPatches((patch) => {
         if (!patch.preview && matchesWorkItemPatch(item, patch)) onChange()
+      })
+    },
+    subscribeFields: (id, onPatch) => {
+      if (typeof engine.subscribeWorkItemPatches !== 'function') return () => undefined
+      const item = { id, workItemUrl: workItemUrlFor(team, id) }
+      return engine.subscribeWorkItemPatches((patch) => {
+        if (matchesWorkItemPatch(item, patch)) onPatch(patch)
       })
     },
     images: {

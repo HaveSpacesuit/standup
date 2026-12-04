@@ -302,7 +302,7 @@ test('preview errors can be retried and empty content does not select or assign 
   assert.equal(host.querySelectorAll('input[type="radio"]').length, 2)
 })
 
-for (const change of ['Switch scope', 'Switch developer', 'Close picker', 'Remove candidate']) {
+for (const change of ['Switch scope', 'Switch developer', 'Close picker']) {
   test(`${change} dismisses the preview and ignores its late response`, async (t) => {
     const pending = Promise.withResolvers<WorkItemPreview>()
     const host = await render(t, { previewSource: makePreviewSource(() => pending.promise) })
@@ -311,16 +311,27 @@ for (const change of ['Switch scope', 'Switch developer', 'Close picker', 'Remov
     assert.ok(previewDialog())
     await click(button(host, change))
     assert.equal(previewDialog(), null)
-    if (change === 'Remove candidate') {
-      assert.equal(document.activeElement, button(host, 'Close'))
-      assert.equal(host.querySelectorAll('input[type="radio"]').length, 1)
-    } else {
-      assert.equal(document.activeElement, trigger(host))
-      await click(trigger(host))
-    }
+    assert.equal(document.activeElement, trigger(host))
+    await click(trigger(host))
     await act(async () => pending.resolve(makePreview(2, { reproSteps: '<p>Stale response</p>' })))
     assert.equal(previewDialog(), null)
     assert.doesNotMatch(document.body.textContent!, /Stale response/)
     assert.equal(host.querySelector('input:checked'), null)
   })
 }
+
+test('a preview stays open when its candidate leaves the queue, since editing it there can do that', async (t) => {
+  const pending = Promise.withResolvers<WorkItemPreview>()
+  const host = await render(t, { previewSource: makePreviewSource(() => pending.promise) })
+  await click(trigger(host))
+  await openPreview(host, 2)
+  await click(button(host, 'Remove candidate'))
+  assert.ok(previewDialog())
+  assert.equal(host.querySelectorAll('input[type="radio"]').length, 1)
+  await act(async () => pending.resolve(makePreview(2, { reproSteps: '<p>Late response</p>' })))
+  assert.match(previewDialog()!.textContent!, /Late response/)
+  await click(button(previewDialog()!, 'Close'))
+  assert.equal(previewDialog(), null)
+  assert.equal(document.activeElement, button(host, 'Close'), 'focus goes to the picker, as the candidate\'s Preview button is gone')
+  assert.equal(host.querySelectorAll('input[type="radio"]').length, 1)
+})

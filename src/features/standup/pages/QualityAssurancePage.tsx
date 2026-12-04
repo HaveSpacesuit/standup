@@ -17,6 +17,7 @@ import type { WorkItemPreviewSource } from '../hooks/useWorkItemPreview'
 import { QaAttentionTagsContext } from '../components/qaAttentionTagsContext'
 import { QaAttentionSummary } from '../components/QaAttentionSummary'
 import { QaAttentionView } from '../components/QaAttentionView'
+import { WorkItemDetailsProvider } from '../components/WorkItemDetailsProvider'
 import { getQaComingItems, type QaPageView } from '../components/qaBoardModel'
 import { DEFAULT_ATTENTION_TAGS } from '../utils/attentionTags'
 
@@ -26,6 +27,7 @@ const EMPTY_STATES: ProjectWorkItemTypeInfo['statesByType'] = {}
 
 type QualityAssurancePageProps = {
   attention?: AttentionItemsState
+  /** Reads the Needs attention view's preview, and the details dialog that the Testers and Flow cards open. */
   attentionPreview?: WorkItemPreviewSource | null
   projectWorkItemStatesByType?: ProjectWorkItemTypeInfo['statesByType']
   boardCoverageUnavailable?: boolean
@@ -201,28 +203,31 @@ export function QualityAssurancePage({
           Azure DevOps team settings/iterations request failed: {teamIterationsError} QA results are withheld because the sprint selection could not be verified. Refresh to retry.
         </Alert>
       ) : (
-        <QualityAssuranceList
-          isLoading={isLoading || teamIterationsLoading}
-          error={newItemsError}
-          historyWarning={historyWarning}
-          buckets={buckets}
-          updatesByItemId={updatesByItemId}
-          boardItems={boardItems}
-          currentIterationName={currentIterationName}
-          testers={testers}
-          testersInferred={testersInferred}
-          onChooseTesters={() => {
-            setOptionsInitialTab('testers')
-            setOptionsOpen(true)
-          }}
-          compactCards={compactCards}
-          lookbackDays={lookbackDays}
-          teamIterations={teamIterations}
-          cardHighlightOptions={cardHighlightOptions}
-          view={view}
-          standupActive={standupActive}
-          onStandupEnd={() => setStandupActive(false)}
-        />
+        // The Testers and Flow cards' View button reads from the same source as the Needs attention preview.
+        <WorkItemDetailsProvider source={attentionPreview} scope={selectedTeamId}>
+          <QualityAssuranceList
+            isLoading={isLoading || teamIterationsLoading}
+            error={newItemsError}
+            historyWarning={historyWarning}
+            buckets={buckets}
+            updatesByItemId={updatesByItemId}
+            boardItems={boardItems}
+            currentIterationName={currentIterationName}
+            testers={testers}
+            testersInferred={testersInferred}
+            onChooseTesters={() => {
+              setOptionsInitialTab('testers')
+              setOptionsOpen(true)
+            }}
+            compactCards={compactCards}
+            lookbackDays={lookbackDays}
+            teamIterations={teamIterations}
+            cardHighlightOptions={cardHighlightOptions}
+            view={view}
+            standupActive={standupActive}
+            onStandupEnd={() => setStandupActive(false)}
+          />
+        </WorkItemDetailsProvider>
       )}
 
       {hasConfiguredTeams ? (

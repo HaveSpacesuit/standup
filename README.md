@@ -907,19 +907,33 @@ Run the Tests data regression tests with `node --experimental-strip-types --test
 
 Work items can be edited and reloaded where they are listed: Development (Developers and Sprint),
 Quality Assurance (Testers and Flow), Triage (Table and Inbox), Backlog (List), Queries (Table and
-Inbox), and the Triage, Backlog, and Queries preview panels. The fields are State, Assigned To, Iteration (the sprint), Effort
+Inbox), the Triage, Backlog, and Queries preview panels, and the details dialog that Development and
+Quality Assurance cards open. The fields are State, Assigned To, Iteration (the sprint), Effort
 (`Microsoft.VSTS.Scheduling.Effort`), Severity, Impact (the Priority field), Tags, and Title.
 Severity is offered for Bugs and items that already have one, and Effort for everything except Tasks
 without one. Pull request cards have no fields to edit, but can be reloaded and have a menu.
 
 - **Cards**: hovering or focusing a card shows **Reload** and **Edit** (⋯) buttons on its top edge,
-  or its bottom edge when the column header covers the top (always shown, on touch screens). **Edit**, a
+  or its bottom edge when the column header covers the top (always shown, on touch screens). Work item
+  cards on Development and Quality Assurance add a **View** (eye) button, described next. **Edit**, a
   right-click, Shift+F10, or the Menu key opens the item's menu, which lists each field with its value,
   then **Add link…**, **Reload from Azure DevOps**, **Copy link**, and **Open in Azure DevOps**. **Copy link** copies
   the item as Azure DevOps does, such as "Bug 123: Title": rich-text editors paste it with "Bug 123"
   linked to the item, and plain-text editors paste the same text without the link. It works without
   edit access. A card that shows pull requests also lists **Copy link to PR 456** for each, which
   copies "Pull request 456: Title" the same way, linked to the pull request.
+- **Details dialog**: **View** on a work item card on Development (Developers and Sprint) or Quality
+  Assurance (Testers and Flow) opens the item in a dialog, the same one a Quick assign row's **Preview**
+  opens. It shows the item's type, ID, title, and fields over its description or repro steps and other
+  populated text fields, attachments, recent comments, and links. As in the preview panels, each field's
+  value is a button that opens its editor, and **Reload** and **More** (⋯) work as on a card. A change
+  shows at once in the dialog and on the board behind it, and the dialog stays open when the change moves
+  the card to another column or lane. The single-letter field keys do not work inside the dialog: click a
+  field, or Tab to it and press Enter. **Escape** closes an open editor first, then the dialog, and focus
+  returns to **View**, or to the item's **More** button when its card moved. The dialog follows edits and
+  reloads of the item, but not a full refresh of the board, so use its **Reload** to pick up changes made
+  in Azure DevOps. Changing team closes it. Pull request cards, the dashed cards in **Removed from
+  sprint**, and the cards on a past day of a sprint replay have no **View**.
 - **Pull request cards** (on Developers, for pull requests linked to no work item): the same
   **Reload** and **More** (⋯) buttons, right-click, Shift+F10, and **R** work, and the menu has
   **Reload from Azure DevOps**, **Copy link** ("Pull request 456: Title"), and **Open in Azure DevOps**.
@@ -1097,12 +1111,16 @@ dates or value scores. Matching team Attention tags appear as badges on already-
 they do not add candidates, change ordering, or relax assignment rules. Assignment changes only Assigned To:
 state and sprint stay unchanged. After a successful assignment the picker closes, focus returns to
 **Quick assign**, and screen readers announce the assignment; reopen it to assign another item.
-For more context, use a row's **Preview** button. A read-only dialog shows the description or
+For more context, use a row's **Preview** button. It opens the details dialog described under
+[Editing work items](#editing-work-items), which shows the item's fields over the description or
 repro steps and other populated text fields, followed by attachments, recent comments, and links.
+Its fields edit in place, like a card's.
 Details load only when you open the preview, not on hover or radio selection. Close the dialog
 with **Close**, **Escape**, or a click outside it to return to the queue without changing the
 selected item or scroll position. Previewing never assigns the item; use **Assign to [developer]**
-after closing the preview. The dialog also links to the full item in Azure DevOps.
+after closing the preview. An edit made in the dialog that takes the item out of the list, such as
+assigning it or moving it out of New, leaves the dialog open while the item leaves the list behind it;
+closing the dialog then puts focus on the list's first button. The dialog also links to the full item in Azure DevOps.
 The board updates in place: the card appears in the developer's New cell and leaves the list, and
 Backlog, Triage, and QA Activity show the new assignee from their already-loaded data. The only
 Azure DevOps requests for assignment itself are the item read and the write; opening a preview

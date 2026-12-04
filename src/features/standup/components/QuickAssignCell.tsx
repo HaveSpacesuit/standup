@@ -10,7 +10,9 @@ import { visuallyHiddenSx } from './developmentCardDisplay'
 import { AttentionTags } from './AttentionTags'
 import { matchingAttentionTags } from '../utils/attentionTags'
 import { AppTooltip } from './AppTooltip'
-import { QuickAssignPreviewDialog } from './QuickAssignPreviewDialog'
+import { getItemKey } from '../utils/workItemEditing'
+import { WorkItemDetailsDialog } from './WorkItemDetailsDialog'
+import type { WorkItemDetailsItem } from './workItemDetailsContext'
 
 const isSameDeveloper = (a: IdentityRef, b: IdentityRef) => a.uniqueName ? a.uniqueName === b.uniqueName : a.displayName === b.displayName
 
@@ -19,28 +21,32 @@ export function QuickAssignCell({ developer, controller }: { developer: Identity
   const trigger = useRef<HTMLButtonElement>(null)
   const picker = useRef<HTMLElement>(null)
   const wasOpen = useRef(false)
+  const hadPreview = useRef(false)
   const [selected, setSelected] = useState<number | null>(null)
-  const [previewId, setPreviewId] = useState<number | null>(null)
+  // A copy of the item as it was when previewed: editing it in the dialog can take it out of the queue, and the dialog stays.
+  const [preview, setPreview] = useState<WorkItemDetailsItem | null>(null)
   const open = controller.developer !== null && isSameDeveloper(developer, controller.developer)
   const name = developer.displayName ?? developer.uniqueName ?? 'developer'
   const selectedItem = controller.groups.flatMap((group) => group.items).find((item) => item.id === selected)
-  const previewItem = open && controller.previewSource
-    ? controller.groups.flatMap((group) => group.items).find((item) => item.id === previewId)
-    : undefined
+  const previewItem = open && controller.previewSource ? preview : null
   const announcement = controller.success && isSameDeveloper(developer, controller.success.developer) ? controller.success.message : ''
 
   useEffect(() => {
     setSelected(null)
-    setPreviewId(null)
+    setPreview(null)
     if (!open && wasOpen.current) trigger.current?.focus()
     wasOpen.current = open
   }, [open])
 
+  // Once the preview closes, the dialog's focus trap has put focus back on the item's Preview button, unless the item has
+  // left the queue; then focus goes to the picker's first button.
   useEffect(() => {
-    if (previewId === null || previewItem) return
-    setPreviewId(null)
-    if (open) picker.current?.querySelector<HTMLButtonElement>('button')?.focus()
-  }, [open, previewId, previewItem])
+    const closed = hadPreview.current && !previewItem
+    hadPreview.current = previewItem !== null
+    if (!closed || !open) return
+    const active = document.activeElement
+    if (!active || active === document.body) picker.current?.querySelector<HTMLButtonElement>('button')?.focus()
+  }, [open, previewItem])
 
   useEffect(() => {
     if (open && !controller.busy) {
@@ -153,7 +159,7 @@ export function QuickAssignCell({ developer, controller }: { developer: Identity
                           aria-label={`Preview ${item.id}`}
                           aria-haspopup="dialog"
                           disabled={controller.busy}
-                          onClick={() => setPreviewId(item.id)}
+                          onClick={() => setPreview({ ...item, workItemUrl: item.workItemUrl ?? controller.getWorkItemUrl(item.id) })}
                         >
                           <Icon href={svgVisibilityShow} />
                         </IconButton>
@@ -177,11 +183,11 @@ export function QuickAssignCell({ developer, controller }: { developer: Identity
         </Box>
       ) : null}
       {previewItem && controller.previewSource ? (
-        <QuickAssignPreviewDialog
+        <WorkItemDetailsDialog
+          key={getItemKey(previewItem)}
           item={previewItem}
           source={controller.previewSource}
-          workItemUrl={previewItem.workItemUrl ?? controller.getWorkItemUrl(previewItem.id)}
-          onClose={() => setPreviewId(null)}
+          onClose={() => setPreview(null)}
         />
       ) : null}
     </Box>

@@ -25,7 +25,7 @@ import { TriageTypeIcon } from './TriageFields'
 import { WorkItemActions } from './WorkItemActions'
 import { useWorkItemEditing } from './workItemEditingContext'
 import { PersonLabel, StateLabel } from './WorkItemFields'
-import { describeEmptyText, formatFileSize, getPreviewTextSections, isImageFileName } from './workItemPreviewDisplay'
+import { describeEmptyText, formatFileSize, getPreviewTextSections, isImageFileName, previewHeadSx } from './workItemPreviewDisplay'
 
 const MUTED_BORDER = '1px solid var(--stratakit-color-border-neutral-muted)'
 const sectionIconStyle = { width: 13, height: 13, color: 'var(--stratakit-color-icon-neutral-secondary)' }
@@ -58,21 +58,6 @@ const resizerSx: SxProps<Theme> = {
   touchAction: 'none',
   '&::after': { content: '""', position: 'absolute', top: 0, bottom: 0, left: 3, width: 2, transition: 'background-color 120ms' },
   '&:hover::after, &[data-dragging]::after': { bgcolor: 'var(--stratakit-color-border-accent-base)' },
-}
-
-const headSx: SxProps<Theme> = {
-  display: 'grid',
-  gap: 0.75,
-  px: 1.75,
-  py: 1.25,
-  borderBottom: 1,
-  borderColor: 'divider',
-  '& .top': { display: 'flex', alignItems: 'center', gap: 0.75, minHeight: 28, fontSize: 12, color: 'text.secondary' },
-  '& .top .id': { fontWeight: 650, color: 'text.primary', fontVariantNumeric: 'tabular-nums' },
-  '& .top .spacer': { flex: 1 },
-  '& .facts': { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px 16px', fontSize: 12 },
-  '& .facts > span': { display: 'inline-flex', alignItems: 'center', gap: 0.75, minWidth: 0 },
-  '& .facts .label': { color: TERTIARY_TEXT_COLOR },
 }
 
 // The body takes focus to scroll by keyboard; its focus ring is drawn inside, clear of the window's edge.
@@ -320,7 +305,7 @@ export function WorkItemPreviewPanel({
       } : undefined}
     >
       <PanelResizer panelRef={panelRef} width={width} onResize={onResize} />
-      <Box sx={headSx}>
+      <Box sx={previewHeadSx}>
         <div className="top">
           {item ? <TriageTypeIcon item={item} /> : null}
           <span className="id">{id}</span>

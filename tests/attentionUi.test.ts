@@ -243,3 +243,43 @@ test('Backlog-style Attention rows open and save each cell editor without openin
   assert.equal(host.querySelector('tbody [data-edit-field]'), null, 'read-only sessions keep the values without editing controls')
   assert.match(host.querySelector('tbody')!.textContent!, /Other/)
 })
+
+test('QA cards offer View, which opens the item’s details to edit in place instead of the Attention preview', async (t) => {
+  const { host, root } = await hostFor(t)
+  const saves: Array<{ id: number; changes: WorkItemFieldChanges }> = []
+  const editor: WorkItemEditor = {
+    options: {
+      statesFor: () => [{ name: 'Ready for Testing', category: 'Resolved' }, { name: 'Active', category: 'InProgress' }],
+      iterations: [], backlogPath: 'Project', members: [], knownTags: [], effortSuggestions: [3, 5], tagRules: [],
+    },
+    lockedReason: null, canEdit: () => true, canReload: () => true, isBusy: () => false,
+    save: async (item, changes) => { saves.push({ id: item.id, changes }); return true },
+    reload: async () => {}, notify: () => {}, toast: null, dismissToast: () => {},
+  }
+  const source: WorkItemPreviewSource = {
+    key: 'qa-details',
+    load: async (id) => ({ id, text: { description: '<p>About the bug</p>' }, attachments: [], comments: [], commentCount: 0, links: [], hyperlinks: [], developmentLinks: 0 }),
+    peek: () => undefined, images: { canLoad: () => false, load: () => null },
+  }
+  const render = (attentionPreview: WorkItemPreviewSource | null) => act(async () => root.render(createElement(Root, null,
+    createElement(WorkItemEditingProvider, { editor }, createElement(QualityAssurancePage, { ...props(), attentionPreview })))))
+
+  await render(null)
+  assert.equal(host.querySelector('[aria-label^="View details for"]') === null, true, 'with no source there are no details to view')
+  await render(source)
+  const view = host.querySelector<HTMLElement>('[data-qa-card="1"] [aria-label="View details for #1"]')!
+  assert.ok(view)
+  await act(async () => view.focus())
+  await click(view)
+  const dialog = document.querySelector('[role="dialog"] [aria-label="Close preview"]')!.closest('[role="dialog"]')!
+  assert.match(dialog.textContent!, /About the bug/)
+  assert.equal(host.querySelector('aside') === null, true, 'the Attention preview stays shut')
+
+  await click(dialog.querySelector('[data-edit-field="state"]')!)
+  await click([...document.querySelectorAll('[role="menuitemradio"]')].find((option) => option.textContent?.includes('Active'))!)
+  assert.deepEqual(saves, [{ id: 1, changes: { state: 'Active' } }])
+
+  await click([...dialog.querySelectorAll('button')].find((element) => element.textContent?.trim() === 'Close')!)
+  assert.equal(document.querySelector('[role="dialog"]') === null, true)
+  assert.equal(document.activeElement === view, true, 'focus returns to the button that opened the dialog')
+})

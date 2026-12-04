@@ -4,6 +4,8 @@ import { after, test } from 'node:test'
 import { createElement, type ComponentProps } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createServer } from 'vite'
+import type { WorkItemEditor } from '../src/features/standup/hooks/useWorkItemEditor.ts'
+import type { WorkItemPreviewSource } from '../src/features/standup/hooks/useWorkItemPreview.ts'
 
 for (const name of ['localStorage', 'sessionStorage']) {
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, name)
@@ -22,6 +24,9 @@ const server = await createServer({
 after(() => server.close())
 const { Root } = await server.ssrLoadModule('@stratakit/mui')
 const { TeamAssignmentsPage } = await server.ssrLoadModule('/src/features/standup/pages/TeamAssignmentsPage.tsx')
+const { WorkItemEditingProvider } = await server.ssrLoadModule('/src/features/standup/components/WorkItemEditing.tsx')
+const { useQuickAssign } = await server.ssrLoadModule('/src/features/standup/hooks/useQuickAssign.ts')
+const { AdoQueryEngine } = await server.ssrLoadModule('/src/ado/queryEngine.ts')
 type PageProps = ComponentProps<typeof import('../src/features/standup/pages/TeamAssignmentsPage.tsx').TeamAssignmentsPage>
 
 const noop = () => {}
@@ -313,4 +318,47 @@ test('iteration metadata failure identifies the operation, withholds board resul
   assert.match(html, /Sprint summary unavailable/)
   assert.doesNotMatch(html, /Do not show degraded-scope results/)
   assert.doesNotMatch(html, /Dates unavailable|Days: unavailable|Effort flow unavailable/)
+})
+
+test('work item cards offer View when the page has a preview source, and pull request cards never do', () => {
+  const editor: WorkItemEditor = {
+    options: { statesFor: () => [], iterations: [], backlogPath: '', members: [], knownTags: [], effortSuggestions: [], tagRules: [] },
+    lockedReason: null, canEdit: () => true, canReload: () => true, isBusy: () => false,
+    save: async () => true, reload: async () => {}, notify: noop, toast: null, dismissToast: noop,
+  }
+  const previewSource: WorkItemPreviewSource = {
+    key: 'development', load: async () => { throw new Error('Rendering never loads a preview.') },
+    peek: () => undefined, images: { canLoad: () => false, load: () => null },
+  }
+  const engine = new AdoQueryEngine('nonfunctional-test-token')
+  const board: Partial<PageProps> = {
+    members: [{ id: 'dev', displayName: 'Dev Member' }],
+    workItems: [
+      {
+        id: 1, title: 'Fix the toast', status: 'Active', state: 'Active', workItemType: 'Product Backlog Item',
+        workItemUrl: 'https://dev.azure.com/example-org/example-project/_workitems/edit/1',
+      },
+      {
+        id: -2, kind: 'pull-request', title: 'Fix the toast', status: 'Review',
+        pullRequest: { id: 2, repositoryId: 'repo', repositoryName: 'Repo', title: 'Fix the toast', url: 'https://dev.azure.com/example-org/example-project/_git/Repo/pullrequest/2', status: 'active' },
+      },
+    ],
+    workItemAssignees: { 1: { label: 'Dev Member', kind: 'team-member' }, [-2]: { label: 'Dev Member', kind: 'team-member' } },
+  }
+  function Page({ source }: { source?: WorkItemPreviewSource }) {
+    const quickAssign = useQuickAssign({
+      previewSource: source, attentionTags: [], engine, team: props.teamOptions[0], items: [], iterations: [], tagRules: [],
+      scopeKey: 'team', onAssigned: noop, onRefresh: noop,
+    })
+    return createElement(WorkItemEditingProvider, { editor }, createElement(TeamAssignmentsPage, { ...props, ...board, quickAssign }))
+  }
+  const renderPage = (source?: WorkItemPreviewSource) => renderToStaticMarkup(createElement(Root, null, createElement(Page, { source })))
+
+  const withSource = renderPage(previewSource)
+  assert.deepEqual(withSource.match(/aria-label="View details for [^"]*"/g), ['aria-label="View details for #1"'])
+  assert.match(withSource, /aria-label="Actions for PR 2"/, 'the pull request card has actions, but no View')
+
+  const withoutSource = renderPage()
+  assert.match(withoutSource, /aria-label="Actions for #1"/)
+  assert.doesNotMatch(withoutSource, /View details for/)
 })

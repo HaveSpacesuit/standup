@@ -1,4 +1,7 @@
+import type { Theme } from '@mui/material/styles'
+import type { SystemStyleObject } from '@mui/system'
 import type { WorkItemPreview, WorkItemPreviewTextField } from '../../../ado/types'
+import { TERTIARY_TEXT_COLOR } from './developmentCardDisplay'
 
 export const PREVIEW_TEXT_LABELS: Record<WorkItemPreviewTextField, string> = {
   reproSteps: 'Repro steps',
@@ -58,6 +61,22 @@ export type PreviewControls = {
   panelId: string
   onSelect: (id: number) => void
   onToggle: (id: number) => void
+}
+
+/** The header over an item's details: a row of type, id and buttons, the title, then its fields. The panel and the details dialog share it. */
+export const previewHeadSx: SystemStyleObject<Theme> = {
+  display: 'grid',
+  gap: 0.75,
+  px: 1.75,
+  py: 1.25,
+  borderBottom: 1,
+  borderColor: 'divider',
+  '& .top': { display: 'flex', alignItems: 'center', gap: 0.75, minHeight: 28, fontSize: 12, color: 'text.secondary' },
+  '& .top .id': { fontWeight: 650, color: 'text.primary', fontVariantNumeric: 'tabular-nums' },
+  '& .top .spacer': { flex: 1 },
+  '& .facts': { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px 16px', fontSize: 12 },
+  '& .facts > span': { display: 'inline-flex', alignItems: 'center', gap: 0.75, minWidth: 0 },
+  '& .facts .label': { color: TERTIARY_TEXT_COLOR },
 }
 
 /**

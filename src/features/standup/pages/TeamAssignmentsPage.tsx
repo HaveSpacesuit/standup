@@ -19,6 +19,7 @@ import { SprintCloseoutBanner, SprintCloseoutDialog, SprintCloseoutNoticeToast }
 import { SprintReplayBar, type SprintReplayStatus } from '../components/SprintReplayBar'
 import { StandupToolbar } from '../components/StandupToolbar'
 import { TeamConfigurationEmptyState } from '../components/TeamConfigurationEmptyState'
+import { WorkItemDetailsProvider } from '../components/WorkItemDetailsProvider'
 import type { CardChangeDetail, ChangeHighlightState } from '../hooks/useAdoHistoryHighlights'
 import { useCardFlip } from '../hooks/useCardFlip'
 import type { EffortFlowPoint } from '../hooks/useEffortFlowHistory'
@@ -367,41 +368,44 @@ export function TeamAssignmentsPage({
           ) : null}
           <Box ref={boardRef} sx={{ flex: 1, minHeight: 0 }}>
             {teamIterationsError ? null : (
-              <KanbanBoard
-                quickAssign={quickAssign}
-                // Each lens keeps its own collapse and expansion state.
-                key={lens}
-                lens={lens}
-                patConfigured={patConfigured}
-                isLoading={isTeamDataLoading}
-                membersError={membersError}
-                workItemsError={workItemsError}
-                assigneesError={assigneesError}
-                members={members}
-                selectedMemberFilter={selectedMemberFilter}
-                hideUsersWithNoActivity={hideUsersWithNoActivity}
-                hideUsersWithOnlyStaleDoneWork={hideUsersWithOnlyStaleDoneWork}
-                workItems={workItems}
-                currentIterationName={currentIterationName}
-                changeHighlightsByItemId={changeHighlightsByItemId}
-                changeDetailsByItemId={changeDetailsByItemId}
-                compactCards={compactCards}
-                rolledOverItemIds={rolledOverItemIds}
-                workItemAssignees={workItemAssignees}
-                standupActive={standupLive}
-                includeQaTestersInStandup={includeQaTestersInStandup}
-                qaBuckets={qaBuckets}
-                qaTesters={qaTesters}
-                onStandupEnd={endStandup}
-                journeysByItemId={journeysByItemId}
-                sprintScope={sprintScope}
-                departuresByItemId={departuresByItemId}
-                iterationWindow={iterationWindow}
-                teamIterations={teamIterations}
-                effortFlowPoints={effortFlowPoints}
-                replayAt={replay.pastDay?.at ?? null}
-                expandRequest={isSprintView ? expandRequest : null}
-              />
+              // The cards' View button reads from the quick-assign preview's source: it is the team's development source.
+              <WorkItemDetailsProvider source={quickAssign?.previewSource ?? null} scope={selectedTeamId}>
+                <KanbanBoard
+                  quickAssign={quickAssign}
+                  // Each lens keeps its own collapse and expansion state.
+                  key={lens}
+                  lens={lens}
+                  patConfigured={patConfigured}
+                  isLoading={isTeamDataLoading}
+                  membersError={membersError}
+                  workItemsError={workItemsError}
+                  assigneesError={assigneesError}
+                  members={members}
+                  selectedMemberFilter={selectedMemberFilter}
+                  hideUsersWithNoActivity={hideUsersWithNoActivity}
+                  hideUsersWithOnlyStaleDoneWork={hideUsersWithOnlyStaleDoneWork}
+                  workItems={workItems}
+                  currentIterationName={currentIterationName}
+                  changeHighlightsByItemId={changeHighlightsByItemId}
+                  changeDetailsByItemId={changeDetailsByItemId}
+                  compactCards={compactCards}
+                  rolledOverItemIds={rolledOverItemIds}
+                  workItemAssignees={workItemAssignees}
+                  standupActive={standupLive}
+                  includeQaTestersInStandup={includeQaTestersInStandup}
+                  qaBuckets={qaBuckets}
+                  qaTesters={qaTesters}
+                  onStandupEnd={endStandup}
+                  journeysByItemId={journeysByItemId}
+                  sprintScope={sprintScope}
+                  departuresByItemId={departuresByItemId}
+                  iterationWindow={iterationWindow}
+                  teamIterations={teamIterations}
+                  effortFlowPoints={effortFlowPoints}
+                  replayAt={replay.pastDay?.at ?? null}
+                  expandRequest={isSprintView ? expandRequest : null}
+                />
+              </WorkItemDetailsProvider>
             )}
           </Box>
 

@@ -20,6 +20,8 @@ import { formatEffortPoints } from './sprintEffortTotals'
 /** Any listed work item a view can edit: board cards, QA cards, backlog bugs and triage items. */
 export type EditableWorkItem = PatchableWorkItem & {
   workItemType?: string
+  /** The type's icon, which the details dialog shows beside the type. */
+  workItemIconUrl?: string
   /** Pull request cards have no work item to edit. */
   kind?: string
   /** A pull request card's pull request. */

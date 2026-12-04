@@ -45,6 +45,8 @@ const { createBacklogSprintResolver } = await server.ssrLoadModule('/src/feature
 const { useSprintScopeChanges } = await server.ssrLoadModule('/src/features/standup/hooks/useSprintScopeChanges.ts')
 const { DUPLICATE_OF_LINK, isSingleTargetLink, PARENT_LINK } = await server.ssrLoadModule('/src/ado/workItemLinksApi.ts')
 const { getQueueParentSuggestions } = await server.ssrLoadModule('/src/features/standup/utils/workItemLinkEditing.ts')
+const { WorkItemDetailsProvider } = await server.ssrLoadModule('/src/features/standup/components/WorkItemDetailsProvider.tsx')
+const { createWorkItemPreviewSource } = await server.ssrLoadModule('/src/features/standup/hooks/useWorkItemPreview.ts')
 
 const team = { orgName: 'org', projectName: 'Project', iterationPath: 'Project' }
 const ana = { displayName: 'Ana', uniqueName: 'ana@example.invalid' }
@@ -183,11 +185,22 @@ function createFakeEngine(items: PatchableWorkItem[]) {
     async getParentCandidates() {
       return null
     },
+    /** The items whose details were read. */
+    previewReads: [] as number[],
+    async getWorkItemPreview(_scope: unknown, id: number) {
+      engine.previewReads.push(id)
+      return { id, text: { description: `<p>About item ${id}</p>` }, attachments: [], comments: [], commentCount: 0, links: [], hyperlinks: [], developmentLinks: 0 }
+    },
   }
   return engine
 }
 
-function Harness({ engine, initialItems, tagRules, lens }: { engine: ReturnType<typeof createFakeEngine>; initialItems: WorkItemSummary[]; tagRules: unknown[]; lens: 'people' | 'sprint' }) {
+function Harness({ engine, initialItems, tagRules, lens, details }: {
+  engine: ReturnType<typeof createFakeEngine>; initialItems: WorkItemSummary[]; tagRules: unknown[]; lens: 'people' | 'sprint'
+  /** Gives the cards a View button, as the Developer page does. */
+  details: boolean
+}) {
+  const previewSource = useMemo(() => createWorkItemPreviewSource(engine, team, 'details'), [engine])
   const [items, setItems] = useState(initialItems)
   useWorkItemPatches(engine, (patch: WorkItemPatch) => setItems((current) => applyWorkItemPatch(current, patch)))
   usePullRequestPatches(engine, (patch: PullRequestPatch) => setItems((current) => applyPullRequestPatch(current, patch)))
@@ -199,22 +212,23 @@ function Harness({ engine, initialItems, tagRules, lens }: { engine: ReturnType<
     engine, team, statesByType: { 'product backlog item': pbiStates }, projectStates: pbiStates, iterations: [],
     members: [ana, bo], knownTags: [], effortSuggestions: [3, 5], tagRules,
   })
+  const board = createElement(KanbanBoard, {
+    lens, sprintScope, iterationWindow, patConfigured: true, isLoading: false, membersError: null, workItemsError: null, assigneesError: null,
+    members: [ana, bo], selectedMemberFilter: '', workItems: items, currentIterationName: 'S1',
+    changeHighlightsByItemId: {}, rolledOverItemIds: {}, teamIterations: [], tagRules,
+    workItemAssignees: Object.fromEntries(items.map((item) => [item.id, { kind: 'team-member', label: item.assignedTo?.displayName ?? '' }])),
+  })
   return createElement(WorkItemEditingProvider, { editor },
-    createElement(KanbanBoard, {
-      lens, sprintScope, iterationWindow, patConfigured: true, isLoading: false, membersError: null, workItemsError: null, assigneesError: null,
-      members: [ana, bo], selectedMemberFilter: '', workItems: items, currentIterationName: 'S1',
-      changeHighlightsByItemId: {}, rolledOverItemIds: {}, teamIterations: [], tagRules,
-      workItemAssignees: Object.fromEntries(items.map((item) => [item.id, { kind: 'team-member', label: item.assignedTo?.displayName ?? '' }])),
-    }))
+    details ? createElement(WorkItemDetailsProvider, { source: previewSource, scope: 'team' }, board) : board)
 }
 
-async function render(t: TestContext, items: WorkItemSummary[], tagRules: unknown[] = [], lens: 'people' | 'sprint' = 'people') {
+async function render(t: TestContext, items: WorkItemSummary[], tagRules: unknown[] = [], lens: 'people' | 'sprint' = 'people', details = false) {
   const engine = createFakeEngine(items)
   const host = document.createElement('div')
   document.body.append(host)
   const root = createRoot(host)
   t.after(async () => { await act(async () => root.unmount()); host.remove() })
-  await act(async () => root.render(createElement(Root, null, createElement(Harness, { engine, initialItems: items, tagRules, lens }))))
+  await act(async () => root.render(createElement(Root, null, createElement(Harness, { engine, initialItems: items, tagRules, lens, details }))))
   return { host, engine }
 }
 
@@ -426,6 +440,115 @@ test('field keys open editors with the team’s effort suggestions; a failed sav
   // The card shows the saved effort again (the reload fails too), and is reloaded in case the save failed partway.
   assert.equal(card(1).textContent, shown)
   assert.equal(engine.reloads, 1)
+})
+
+const viewButton = (id: number) => card(id)?.querySelector<HTMLElement>(`[aria-label="View details for #${id}"]`) ?? null
+/** The details dialog, found by its Close button, since the field editors are dialogs too. */
+const detailsDialog = () => document.querySelector('[aria-label="Close preview"]')?.closest<HTMLElement>('[role="dialog"]') ?? null
+const detailsField = (field: string) => detailsDialog()?.querySelector(`[data-edit-field="${field}"]`)?.getAttribute('aria-label')
+const closeDetails = () => click([...detailsDialog()!.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Close')!)
+
+test('a card’s View button opens its details, where a field edits in place while the board follows and the dialog stays open', async (t) => {
+  const { engine } = await render(t, [makeItem(1, { title: 'Fix the toast' }), makePullRequestCard(9)], [], 'people', true)
+  assert.ok(viewButton(1), 'a work item card offers View')
+  assert.equal(document.querySelector('[aria-label^="View details for PR"]') === null, true, 'a pull request card has no details to view')
+
+  await act(async () => viewButton(1)!.focus())
+  await click(viewButton(1)!)
+  const dialog = detailsDialog()!
+  assert.ok(dialog)
+  assert.equal(document.getElementById(dialog.getAttribute('aria-labelledby')!)?.textContent, 'Product Backlog Item 1: Fix the toast')
+  assert.match(dialog.textContent!, /About item 1/)
+  assert.equal(detailsField('state'), 'State: Approved. Change')
+
+  let release!: () => void
+  engine.gate = new Promise((resolve) => { release = resolve })
+  await click(dialog.querySelector('[data-edit-field="state"]')!)
+  await click(byText('[role="menuitemradio"]', 'Committed'))
+  // Shown in its new column, and in the dialog, while it saves.
+  assert.equal(isIn(1, 'ana', 'Active'), true)
+  assert.equal(detailsField('state'), 'State: Committed. Change')
+  assert.equal(dialog.getAttribute('aria-busy'), 'true')
+  await act(async () => { release(); await engine.gate })
+  await settle()
+
+  assert.deepEqual(engine.updates, [{ id: 1, changes: { state: 'Committed' }, expected: { state: 'Approved' } }])
+  assert.equal(toastText().includes('#1: State → Committed.'), true)
+  assert.equal(dialog.hasAttribute('aria-busy'), false)
+  assert.equal(detailsDialog() === dialog, true, 'the dialog stays open though its card moved')
+  assert.equal(detailsField('state'), 'State: Committed. Change')
+
+  await closeDetails()
+  assert.equal(detailsDialog() === null, true)
+  assert.equal(document.activeElement === card(1).querySelector('[aria-label="Edit #1 (Shift+F10)"]'), true, 'focus follows the card to its new column')
+})
+
+test('the details dialog hands focus back to View, puts a field back when its save fails, and follows changes made elsewhere', async (t) => {
+  const { engine } = await render(t, [makeItem(1)], [], 'people', true)
+  await act(async () => viewButton(1)!.focus())
+  await click(viewButton(1)!)
+  assert.equal(detailsField('effort'), 'Effort: 8 pts. Change')
+
+  let release!: () => void
+  engine.gate = new Promise((resolve) => { release = resolve })
+  engine.failure = new Error('Azure DevOps is down.')
+  await click(detailsDialog()!.querySelector('[data-edit-field="effort"]')!)
+  await click(document.querySelectorAll('[aria-label="Suggested effort"] button')[1])
+  assert.equal(detailsField('effort'), 'Effort: 5 pts. Change')
+  await act(async () => { release(); await engine.gate })
+  await settle()
+  assert.equal(detailsField('effort'), 'Effort: 8 pts. Change', 'the saved effort is shown again')
+  assert.equal(toastText().includes('Azure DevOps is down.'), true)
+
+  // A change made anywhere else, such as on another page's list, reaches the open dialog too.
+  engine.failure = null
+  engine.gate = null
+  await act(async () => { await engine.updateWorkItem(team, 1, { effort: 13 }, { effort: 8 }) })
+  assert.equal(detailsField('effort'), 'Effort: 13 pts. Change')
+
+  await closeDetails()
+  assert.equal(detailsDialog() === null, true)
+  assert.equal(document.activeElement === viewButton(1), true, 'the card stayed put, so focus returns to the button that opened the dialog')
+
+  // Safari does not focus a button when it is clicked, so there is no focus for the dialog to hand back.
+  await act(async () => viewButton(1)!.blur())
+  await click(viewButton(1)!)
+  await closeDetails()
+  assert.equal(document.activeElement === viewButton(1), true, 'focus returns to View even when the click never focused it')
+})
+
+test('the details dialog closes when the team changes or the page loses its source, but not when the source refreshes', async (t) => {
+  const { useWorkItemDetails } = await server.ssrLoadModule('/src/features/standup/components/workItemDetailsContext.ts')
+  const engine = createFakeEngine([makeItem(1)])
+  const sourceFor = (key: string) => createWorkItemPreviewSource(engine, team, key)
+  function OpenButton() {
+    const details = useWorkItemDetails()
+    return createElement('button', { onClick: (event: { currentTarget: HTMLElement }) => details?.open(makeItem(1), event.currentTarget) }, 'Open details')
+  }
+  const page = (scope: string, source: unknown) =>
+    createElement(Root, null, createElement(WorkItemDetailsProvider, { source, scope }, createElement(OpenButton)))
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  t.after(async () => { await act(async () => root.unmount()); host.remove() })
+  const open = () => click(host.querySelector('button')!)
+
+  await act(async () => root.render(page('team', sourceFor('first'))))
+  await open()
+  const dialog = detailsDialog()
+  assert.ok(dialog)
+  assert.equal(dialog.querySelector('[data-edit-field]') === null, true, 'without an editing provider the fields only show')
+  await act(async () => root.render(page('team', sourceFor('refreshed'))))
+  assert.equal(detailsDialog() === dialog, true, 'a refresh does not close the details being read')
+  await act(async () => root.render(page('other team', sourceFor('other'))))
+  assert.equal(detailsDialog() === null, true)
+
+  await open()
+  assert.ok(detailsDialog())
+  await act(async () => root.render(page('other team', null)))
+  assert.equal(detailsDialog() === null, true)
+  await open()
+  assert.equal(detailsDialog() === null, true, 'with no source there is nothing to view')
 })
 
 test('dragging a card to another person’s column assigns it and changes its state in one save', async (t) => {
