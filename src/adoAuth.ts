@@ -7,7 +7,7 @@ export const QUICK_ASSIGN_PAT_SCOPE = 'Work Items (Read & write)'
 export const QUICK_ASSIGN_PAT_REQUIREMENT =
   'Work Items (Read) is enough to view the boards. Quick assign needs Work Items (Read & write) plus permission to edit the work item in Azure DevOps.'
 export const PR_VALIDATION_PAT_REQUIREMENT =
-  'Code (Read) is enough to view pull requests. Publishing a draft or queueing an expired validation needs Code (Read & write), and queueing also needs permission to queue builds in Azure DevOps.'
+  'Code (Read) is enough to view pull requests. Publishing a draft, completing a PR, or queueing an expired validation needs Code (Read & write), and queueing also needs permission to queue builds in Azure DevOps.'
 // Editing a PAT's scopes keeps its token value, so the user can retry without pasting it again.
 export const QUICK_ASSIGN_PAT_FIX =
   'In Azure DevOps, open User settings > Personal access tokens, edit this PAT to set Work Items to Read & write, then try again.'

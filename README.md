@@ -73,6 +73,16 @@ A draft's next step is **Publish draft** (unless a required check is failing), w
 beside any **Queue validation** button. After confirmation it publishes the PR in Azure DevOps, which
 adds required reviewers, evaluates branch policies, and opens voting, then reloads the view.
 Publishing requires Code (Read & write).
+When one of your own PRs is **Ready to complete** (every required check passing and current, the
+review policy satisfied, and Azure DevOps' trial merge of the latest push succeeded without conflicts),
+**Next step** shows a **Complete** button. The confirmation dialog offers the merge types the target
+branch's "Limit merge types" policy allows (defaulting to any merge type saved on the PR, otherwise the
+first allowed), deleting the source branch (on unless the PR saved otherwise), and, when work items are
+linked, completing them (off unless the PR saved otherwise). Completing sends the source commit of that
+trial merge, so a newer push makes Azure DevOps refuse; the dialog stays open with the error. Azure DevOps may finish the
+merge shortly after accepting it, shown as **Completing**. The view then reloads. Completing never
+bypasses branch policies, and other people's ready PRs still say to complete them in Azure DevOps.
+Completing requires Code (Read & write) and permission to contribute to the target branch.
 
 ### Team assignments view
 
@@ -1045,9 +1055,9 @@ re-enter. Without the scope, Azure DevOps rejects the write with a 401 that the 
 read, so the app re-reads the item. If nothing changed, it reports that the change was not saved
 and that the PAT is probably missing the scope.
 
-Code (Read) is enough to view pull requests. Publishing a draft or queueing an expired validation on
-the Pull requests page needs **Code (Read & write)** (`vso.code_write`); queueing also needs permission
-to queue builds.
+Code (Read) is enough to view pull requests. Publishing a draft, completing a PR, or queueing an expired
+validation on the Pull requests page needs **Code (Read & write)** (`vso.code_write`); queueing also needs
+permission to queue builds.
 
 Hover or keyboard-focus a developer's **New** cell to reveal **Quick assign** (the action stays
 visible on touch devices). Select an item from the inline sprint-grouped list, then choose

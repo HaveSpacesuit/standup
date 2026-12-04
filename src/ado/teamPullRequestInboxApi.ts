@@ -50,6 +50,20 @@ export type TeamPullRequestReviewer = {
 
 type LinkedWorkItem = WorkItemLinkTarget & { workItemIconUrl?: string }
 
+/** Azure DevOps' merge types, in the order its Complete dialog lists them. */
+export const PULL_REQUEST_MERGE_STRATEGIES = ['noFastForward', 'squash', 'rebase', 'rebaseMerge'] as const
+
+export type PullRequestMergeStrategy = typeof PULL_REQUEST_MERGE_STRATEGIES[number]
+
+export type PullRequestCompletionOptions = {
+  mergeStrategy: PullRequestMergeStrategy
+  deleteSourceBranch: boolean
+  transitionWorkItems: boolean
+}
+
+/** `queued` when Azure DevOps accepted the completion but is still merging. */
+export type PullRequestCompletion = 'completed' | 'queued'
+
 export type TeamPullRequest = {
   id: number
   title: string
@@ -58,6 +72,8 @@ export type TeamPullRequest = {
   repositoryId?: string
   /** Target branch without the refs/heads/ prefix. */
   targetBranch?: string
+  /** Source branch without the refs/heads/ prefix. */
+  sourceBranch?: string
   createdAt?: string
   author?: { id?: string; displayName?: string; uniqueName?: string; imageUrl?: string }
   isDraft: boolean
@@ -73,6 +89,12 @@ export type TeamPullRequest = {
    * so only My PRs shows it. Drafts usually land here, since publishing is what adds required reviewers.
    */
   outsideReviewQueue?: boolean
+  /** Azure DevOps' trial merge of the latest push into the target; only `succeeded` can complete. */
+  mergeStatus?: string
+  /** The source commit that trial merge used. Completing sends it, so a newer push makes Azure DevOps refuse. */
+  lastMergeSourceCommitId?: string
+  /** Completion options already saved on the PR, such as by setting auto-complete. */
+  completionOptions?: Partial<PullRequestCompletionOptions> & { mergeCommitMessage?: string }
 }
 
 export type TeamPullRequestInboxResult = {
@@ -280,6 +302,22 @@ async function fetchLatestActivity(
   }
 }
 
+function readMergeStrategy(value: unknown): PullRequestMergeStrategy | undefined {
+  return PULL_REQUEST_MERGE_STRATEGIES.find((strategy) => strategy === value)
+}
+
+function readCompletionOptions(options: PullRequestApiResponse['completionOptions']): TeamPullRequest['completionOptions'] {
+  if (!options) return undefined
+  const mergeStrategy = readMergeStrategy(options.mergeStrategy) ?? (options.squashMerge === true ? 'squash' : undefined)
+  const saved = {
+    ...(mergeStrategy ? { mergeStrategy } : {}),
+    ...(typeof options.deleteSourceBranch === 'boolean' ? { deleteSourceBranch: options.deleteSourceBranch } : {}),
+    ...(typeof options.transitionWorkItems === 'boolean' ? { transitionWorkItems: options.transitionWorkItems } : {}),
+    ...(options.mergeCommitMessage?.trim() ? { mergeCommitMessage: options.mergeCommitMessage } : {}),
+  }
+  return Object.keys(saved).length ? saved : undefined
+}
+
 function mapReviewer(
   reviewer: NonNullable<PullRequestApiResponse['reviewers']>[number],
   descriptorById: ReadonlyMap<string, string>,
@@ -427,6 +465,7 @@ export async function fetchTeamPullRequestInbox(
     const url = pullRequestUrl(team.orgName, team.projectName, pullRequest)
     if (!url) return []
     const repositoryName = pullRequest.repository!.name!.trim()
+    const completionOptions = readCompletionOptions(pullRequest.completionOptions)
     const summary: WorkItemPullRequestSummary = {
       id,
       repositoryId: pullRequest.repository!.id,
@@ -445,6 +484,7 @@ export async function fetchTeamPullRequestInbox(
       repositoryName,
       repositoryId: pullRequest.repository?.id,
       targetBranch: pullRequest.targetRefName?.replace(/^refs\/heads\//, '') || undefined,
+      sourceBranch: pullRequest.sourceRefName?.replace(/^refs\/heads\//, '') || undefined,
       createdAt: pullRequest.creationDate,
       author,
       isDraft: pullRequest.isDraft === true,
@@ -455,6 +495,9 @@ export async function fetchTeamPullRequestInbox(
       ...(activity.activity ? { latestActivity: activity.activity } : {}),
       ...(activity.unavailable ? { activityUnavailable: true } : {}),
       ...(reviewQueueIds.has(id) ? {} : { outsideReviewQueue: true }),
+      ...(pullRequest.mergeStatus ? { mergeStatus: pullRequest.mergeStatus } : {}),
+      ...(pullRequest.lastMergeSourceCommit?.commitId ? { lastMergeSourceCommitId: pullRequest.lastMergeSourceCommit.commitId } : {}),
+      ...(completionOptions ? { completionOptions } : {}),
     }]
   })
 
@@ -553,4 +596,109 @@ export async function publishDraftPullRequest(
   if (updated?.isDraft === true) {
     throw new Error('Azure DevOps kept this pull request as a draft. Publish it in Azure DevOps instead.')
   }
+}
+
+/** Azure DevOps' "Limit merge types" branch policy. */
+const MERGE_STRATEGY_POLICY_TYPE_ID = 'fa4e907d-c16b-4a4c-9dfa-4916e5d171ab'
+
+const MERGE_STRATEGY_SETTINGS = {
+  noFastForward: 'allowNoFastForward',
+  squash: 'allowSquash',
+  rebase: 'allowRebase',
+  rebaseMerge: 'allowRebaseMerge',
+} as const satisfies Record<PullRequestMergeStrategy, string>
+
+type MergeStrategyPolicySettings = Partial<Record<typeof MERGE_STRATEGY_SETTINGS[PullRequestMergeStrategy] | 'useSquashMerge', unknown>>
+
+type MergeStrategyPolicyResponse = {
+  value?: Array<{ isEnabled?: boolean; isBlocking?: boolean; isDeleted?: boolean; settings?: MergeStrategyPolicySettings }>
+}
+
+function permittedMergeStrategies(settings: MergeStrategyPolicySettings): readonly PullRequestMergeStrategy[] {
+  if (PULL_REQUEST_MERGE_STRATEGIES.some((strategy) => typeof settings[MERGE_STRATEGY_SETTINGS[strategy]] === 'boolean')) {
+    return PULL_REQUEST_MERGE_STRATEGIES.filter((strategy) => settings[MERGE_STRATEGY_SETTINGS[strategy]] === true)
+  }
+  // The policy's original form only had "require squash merge".
+  return settings.useSquashMerge === true ? ['squash'] : PULL_REQUEST_MERGE_STRATEGIES
+}
+
+/** The merge types the target branch's required "Limit merge types" policies allow, in Azure DevOps' order. */
+export async function fetchAllowedMergeStrategies(
+  client: AdoRequestClient,
+  team: Pick<TeamProfile, 'orgName' | 'projectName'>,
+  pullRequest: Pick<TeamPullRequest, 'repositoryId' | 'targetBranch'>,
+  signal?: AbortSignal,
+): Promise<PullRequestMergeStrategy[]> {
+  if (!pullRequest.repositoryId || !pullRequest.targetBranch) {
+    throw new Error('Azure DevOps did not return this PR\'s target branch. Refresh and try again.')
+  }
+  const response = await client.request<MergeStrategyPolicyResponse>({
+    method: 'GET',
+    orgName: team.orgName,
+    path: `/${encodeURIComponent(team.projectName)}/_apis/git/policy/configurations`,
+    params: {
+      'api-version': API_VERSION,
+      repositoryId: pullRequest.repositoryId,
+      refName: pullRequest.targetBranch.startsWith('refs/') ? pullRequest.targetBranch : `refs/heads/${pullRequest.targetBranch}`,
+      policyType: MERGE_STRATEGY_POLICY_TYPE_ID,
+    },
+    signal,
+  })
+  let allowed: PullRequestMergeStrategy[] = [...PULL_REQUEST_MERGE_STRATEGIES]
+  for (const policy of response.value ?? []) {
+    if (policy.isEnabled === false || policy.isBlocking === false || policy.isDeleted === true) continue
+    const permitted = permittedMergeStrategies(policy.settings ?? {})
+    allowed = allowed.filter((strategy) => permitted.includes(strategy))
+  }
+  if (!allowed.length) throw new Error('The target branch\'s policies allow no merge type. Complete this PR in Azure DevOps.')
+  return allowed
+}
+
+/**
+ * Azure DevOps' Complete: merges the PR with the given options, unless a newer push, a merge conflict, or a policy
+ * blocks it. Azure DevOps may accept the completion and finish merging shortly after.
+ */
+export async function completePullRequest(
+  client: AdoRequestClient,
+  team: Pick<TeamProfile, 'orgName' | 'projectName'>,
+  pullRequest: Pick<TeamPullRequest, 'id' | 'repositoryId' | 'lastMergeSourceCommitId' | 'completionOptions'>,
+  options: PullRequestCompletionOptions,
+  signal?: AbortSignal,
+): Promise<PullRequestCompletion> {
+  if (!pullRequest.repositoryId) throw new Error('Azure DevOps did not return this PR\'s repository. Refresh and try again.')
+  if (!pullRequest.lastMergeSourceCommitId) {
+    throw new Error('Azure DevOps has not finished merging this PR\'s latest push. Refresh and try again.')
+  }
+  const mergeCommitMessage = pullRequest.completionOptions?.mergeCommitMessage
+  let updated: PullRequestApiResponse | undefined
+  try {
+    updated = await client.request<PullRequestApiResponse>({
+      method: 'PATCH',
+      orgName: team.orgName,
+      path: `/${encodeURIComponent(team.projectName)}/_apis/git/repositories/${encodeURIComponent(pullRequest.repositoryId)}/pullrequests/${pullRequest.id}`,
+      params: { 'api-version': API_VERSION },
+      body: {
+        status: 'completed',
+        lastMergeSourceCommit: { commitId: pullRequest.lastMergeSourceCommitId },
+        completionOptions: {
+          mergeStrategy: options.mergeStrategy,
+          deleteSourceBranch: options.deleteSourceBranch,
+          transitionWorkItems: options.transitionWorkItems,
+          ...(mergeCommitMessage ? { mergeCommitMessage } : {}),
+        },
+      },
+      contentType: 'application/json',
+      signal,
+    })
+  } catch (error) {
+    if (error instanceof AdoWriteError) throw error.as('complete')
+    throw error
+  }
+  const status = updated?.status?.toLowerCase()
+  if (status === 'completed') return 'completed'
+  if (status === 'active' && updated?.completionQueueTime) return 'queued'
+  const reason = updated?.mergeFailureMessage?.trim()
+  throw new Error(reason
+    ? `Azure DevOps could not complete PR ${pullRequest.id}: ${reason}`
+    : `Azure DevOps did not complete PR ${pullRequest.id}. Check it in Azure DevOps.`)
 }

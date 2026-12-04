@@ -4,7 +4,7 @@ import { createServer } from 'vite'
 
 const server = await createServer({ configFile: false, server: { middlewareMode: true, ws: false } })
 after(() => server.close())
-const { fetchTeamPullRequestInbox, publishDraftPullRequest, requeueExpiredPullRequestBuild } = await server.ssrLoadModule('/src/ado/teamPullRequestInboxApi.ts')
+const { completePullRequest, fetchAllowedMergeStrategies, fetchTeamPullRequestInbox, publishDraftPullRequest, requeueExpiredPullRequestBuild } = await server.ssrLoadModule('/src/ado/teamPullRequestInboxApi.ts')
 const { AdoWriteError } = await server.ssrLoadModule('/src/ado/httpClient.ts')
 const { isReadyForCurrentUser } = await server.ssrLoadModule('/src/features/standup/utils/teamPullRequestViews.ts')
 const { AdoQueryEngine } = await server.ssrLoadModule('/src/ado/queryEngine.ts')
@@ -38,6 +38,11 @@ test('the inbox queries both reviewer identities, retaining group review and lin
             title: 'Add inbox support',
             status: 'active',
             targetRefName: 'refs/heads/master',
+            sourceRefName: 'refs/heads/users/author/inbox',
+            mergeStatus: 'succeeded',
+            lastMergeSourceCommit: { commitId: 'source-commit' },
+            // The deprecated squash flag still names a merge type; a blank message is not a saved message.
+            completionOptions: { squashMerge: true, deleteSourceBranch: false, mergeCommitMessage: '  ' },
             creationDate: '2025-01-01T00:00:00Z',
             isDraft: false,
             createdBy: { id: 'author-id', displayName: 'Author', uniqueName: 'author@example.com' },
@@ -86,6 +91,10 @@ test('the inbox queries both reviewer identities, retaining group review and lin
   const result = await fetchTeamPullRequestInbox(client, team)
   assert.equal(result.items.length, 1)
   assert.equal(result.items[0].repositoryName, 'SharePortal')
+  assert.equal(result.items[0].sourceBranch, 'users/author/inbox')
+  assert.equal(result.items[0].mergeStatus, 'succeeded')
+  assert.equal(result.items[0].lastMergeSourceCommitId, 'source-commit')
+  assert.deepEqual(result.items[0].completionOptions, { mergeStrategy: 'squash', deleteSourceBranch: false })
   assert.equal(result.items[0].reviewers[0].assignedToCurrentUserGroup, true)
   assert.deepEqual(result.items[0].linkedWorkItems, [
     { id: 7, title: 'Add PR dashboard', workItemType: 'User Story', workItemIconUrl: '/story.svg', state: undefined, parentId: undefined },
@@ -574,7 +583,7 @@ test('requeue permission failures explain the Code read/write PAT requirement', 
   )
 })
 
-function publishClient(outcome: { isDraft?: boolean } | Error) {
+function patchClient(outcome: Record<string, unknown> | Error) {
   const calls: Array<{ method?: string; path: string; params?: Record<string, unknown>; body?: unknown; contentType?: string }> = []
   return {
     calls,
@@ -589,7 +598,7 @@ function publishClient(outcome: { isDraft?: boolean } | Error) {
 }
 
 test('publish PATCHes the draft flag off and checks that Azure DevOps published the PR', async () => {
-  const { client, calls } = publishClient({ isDraft: false })
+  const { client, calls } = patchClient({ isDraft: false })
   await publishDraftPullRequest(client, team, { id: 42, repositoryId: 'repo-id' })
   assert.deepEqual(calls.map(({ method, path, params, body, contentType }) => ({ method, path, params, body, contentType })), [{
     method: 'PATCH',
@@ -599,8 +608,8 @@ test('publish PATCHes the draft flag off and checks that Azure DevOps published 
     contentType: 'application/json',
   }])
 
-  await assert.rejects(publishDraftPullRequest(publishClient({ isDraft: true }).client, team, { id: 42, repositoryId: 'repo-id' }), /kept this pull request as a draft/)
-  const missingRepository = publishClient({ isDraft: false })
+  await assert.rejects(publishDraftPullRequest(patchClient({ isDraft: true }).client, team, { id: 42, repositoryId: 'repo-id' }), /kept this pull request as a draft/)
+  const missingRepository = patchClient({ isDraft: false })
   await assert.rejects(publishDraftPullRequest(missingRepository.client, team, { id: 42, repositoryId: '' }), /repository/)
   assert.equal(missingRepository.calls.length, 0)
 })
@@ -608,11 +617,117 @@ test('publish PATCHes the draft flag off and checks that Azure DevOps published 
 test('publish permission failures explain the Code read/write PAT requirement', async () => {
   for (const status of [401, 403]) {
     await assert.rejects(
-      publishDraftPullRequest(publishClient(new AdoWriteError(status)).client, team, { id: 42, repositoryId: 'repo-id' }),
+      publishDraftPullRequest(patchClient(new AdoWriteError(status)).client, team, { id: 42, repositoryId: 'repo-id' }),
       (error: unknown) => error instanceof AdoWriteError
         && error.action === 'publish'
         && /Code \(Read & write\)/.test(error.message)
         && /The draft was not published\./.test(error.message),
     )
   }
+})
+
+const readyToComplete = { id: 42, repositoryId: 'repo-id', lastMergeSourceCommitId: 'source-commit' }
+const completeOptions = { mergeStrategy: 'squash', deleteSourceBranch: true, transitionWorkItems: false }
+
+test('complete PATCHes the trial-merged commit with the chosen options and reports whether Azure DevOps merged it', async () => {
+  const { client, calls } = patchClient({ status: 'completed' })
+  const savedOptions = { mergeStrategy: 'rebase', deleteSourceBranch: false, mergeCommitMessage: 'Merged PR 42: Add inbox support' }
+  assert.equal(await completePullRequest(client, team, { ...readyToComplete, completionOptions: savedOptions }, completeOptions), 'completed')
+  assert.deepEqual(calls.map(({ method, path, params, body, contentType }) => ({ method, path, params, body, contentType })), [{
+    method: 'PATCH',
+    path: '/project/_apis/git/repositories/repo-id/pullrequests/42',
+    params: { 'api-version': '7.1' },
+    body: {
+      status: 'completed',
+      lastMergeSourceCommit: { commitId: 'source-commit' },
+      // The dialog's choices win over saved options; only a saved merge commit message carries over.
+      completionOptions: { ...completeOptions, mergeCommitMessage: 'Merged PR 42: Add inbox support' },
+    },
+    contentType: 'application/json',
+  }])
+
+  const queued = patchClient({ status: 'active', completionQueueTime: '2025-01-05T00:00:00Z' })
+  assert.equal(await completePullRequest(queued.client, team, readyToComplete, completeOptions), 'queued')
+  assert.equal('mergeCommitMessage' in (queued.calls[0].body as { completionOptions: object }).completionOptions, false)
+  await assert.rejects(completePullRequest(patchClient({ status: 'active' }).client, team, readyToComplete, completeOptions), /did not complete PR 42/)
+  await assert.rejects(
+    completePullRequest(patchClient({ status: 'active', mergeFailureMessage: 'Merge conflicts in src/app.ts' }).client, team, readyToComplete, completeOptions),
+    /could not complete PR 42: Merge conflicts in src\/app\.ts/,
+  )
+  for (const pullRequest of [{ ...readyToComplete, repositoryId: '' }, { ...readyToComplete, lastMergeSourceCommitId: undefined }]) {
+    const unsent = patchClient({ status: 'completed' })
+    await assert.rejects(completePullRequest(unsent.client, team, pullRequest, completeOptions), /Refresh and try again/)
+    assert.equal(unsent.calls.length, 0)
+  }
+})
+
+test('complete failures explain the Code read/write PAT requirement or a stale or blocked PR', async () => {
+  for (const status of [401, 403]) {
+    await assert.rejects(
+      completePullRequest(patchClient(new AdoWriteError(status)).client, team, readyToComplete, completeOptions),
+      (error: unknown) => error instanceof AdoWriteError
+        && error.action === 'complete'
+        && /Code \(Read & write\)/.test(error.message)
+        && /The PR was not completed\./.test(error.message),
+    )
+  }
+  await assert.rejects(
+    completePullRequest(patchClient(new AdoWriteError(409)).client, team, readyToComplete, completeOptions),
+    (error: unknown) => error instanceof AdoWriteError
+      && /newer push, a merge conflict, or a branch policy/.test(error.message)
+      && /The PR was not completed\./.test(error.message),
+  )
+})
+
+function policyClient(policies: unknown[]) {
+  const calls: Array<{ method?: string; path: string; params?: Record<string, unknown> }> = []
+  return {
+    calls,
+    client: {
+      async request<T>(options: typeof calls[number]): Promise<T> {
+        calls.push(options)
+        return { value: policies } as T
+      },
+    },
+  }
+}
+
+test('allowed merge types intersect the target branch\'s enforced merge type policies', async () => {
+  const pullRequest = { repositoryId: 'repo-id', targetBranch: 'release/2025' }
+  const open = policyClient([])
+  assert.deepEqual(await fetchAllowedMergeStrategies(open.client, team, pullRequest), ['noFastForward', 'squash', 'rebase', 'rebaseMerge'])
+  assert.deepEqual(open.calls.map(({ method, path, params }) => ({ method, path, params })), [{
+    method: 'GET',
+    path: '/project/_apis/git/policy/configurations',
+    params: {
+      'api-version': '7.1',
+      repositoryId: 'repo-id',
+      refName: 'refs/heads/release/2025',
+      policyType: 'fa4e907d-c16b-4a4c-9dfa-4916e5d171ab',
+    },
+  }])
+
+  const limited = policyClient([
+    { isEnabled: true, isBlocking: true, settings: { allowSquash: true, allowRebase: true, allowNoFastForward: false, allowRebaseMerge: false } },
+    { isEnabled: true, isBlocking: true, settings: { allowSquash: true, allowNoFastForward: true } },
+    { isEnabled: false, isBlocking: true, settings: { allowRebase: true } },
+    { isEnabled: true, isBlocking: false, settings: { allowRebase: true } },
+    { isEnabled: true, isBlocking: true, isDeleted: true, settings: { allowRebase: true } },
+  ])
+  assert.deepEqual(await fetchAllowedMergeStrategies(limited.client, team, pullRequest), ['squash'])
+  assert.deepEqual(await fetchAllowedMergeStrategies(policyClient([{ isEnabled: true, isBlocking: true, settings: { useSquashMerge: true } }]).client, team, pullRequest), ['squash'])
+  assert.deepEqual(
+    await fetchAllowedMergeStrategies(policyClient([{ isEnabled: true, isBlocking: true, settings: { useSquashMerge: false } }]).client, team, pullRequest),
+    ['noFastForward', 'squash', 'rebase', 'rebaseMerge'],
+  )
+  await assert.rejects(
+    fetchAllowedMergeStrategies(policyClient([
+      { isEnabled: true, isBlocking: true, settings: { allowSquash: true } },
+      { isEnabled: true, isBlocking: true, settings: { allowRebase: true } },
+    ]).client, team, pullRequest),
+    /allow no merge type/,
+  )
+  const missingBranch = policyClient([])
+  await assert.rejects(fetchAllowedMergeStrategies(missingBranch.client, team, { repositoryId: 'repo-id' }), /target branch/)
+  assert.equal(missingBranch.calls.length, 0)
 })

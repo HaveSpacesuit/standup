@@ -31,6 +31,8 @@ export type PullRequestTableStep = Pick<NextStep, 'tone' | 'iconHref' | 'text' |
   detail?: string
   /** Expired required build validations that can be queued again from the dashboard. */
   queueChecks: QueueableCheck[]
+  /** The current user's own PR meets every requirement and merges cleanly, so it can be completed from the dashboard. */
+  canComplete?: boolean
 }
 
 export type PullRequestActivityLine = {
@@ -222,6 +224,10 @@ export function getPullRequestTableStep(pr: TeamPullRequest, currentUserId?: str
       return { tone: 'attention', iconHref: svgUserAdd, text: 'Add reviewers', detail: owner, queueChecks }
     }
     return fromBase(isReadyForCurrentUser(pr, currentUserId) ? 'You · review requested' : 'Reviewers')
+  }
+  // Completing someone else's PR is left to its author; Azure DevOps' trial merge must have succeeded on the latest push.
+  if (owner === 'You' && pr.mergeStatus === 'succeeded' && pr.lastMergeSourceCommitId) {
+    return { ...fromBase(owner), canComplete: true }
   }
   return fromBase(`${owner} · complete in Azure DevOps`)
 }

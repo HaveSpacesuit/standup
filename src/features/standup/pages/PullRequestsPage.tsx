@@ -31,11 +31,12 @@ import svgSend from '@stratakit/icons/send.svg'
 import svgUser from '@stratakit/icons/user.svg'
 import svgUsers from '@stratakit/icons/users.svg'
 import type { TeamProfile } from '../../../appSettings'
-import type { AdoQueryEngine, TeamPullRequest } from '../../../ado/queryEngine'
+import type { AdoQueryEngine, PullRequestCompletion, TeamPullRequest } from '../../../ado/queryEngine'
 import { workItemUrlFor } from '../../../ado/workItemPatch'
 import type { AutoRefreshOptions } from '../utils/autoRefresh'
 import { AppTooltip } from '../components/AppTooltip'
 import { AttentionBar } from '../components/AttentionBar'
+import { CompletePullRequestDialog, type CompletePr, type LoadMergeStrategies } from '../components/CompletePullRequestDialog'
 import { TeamToolbarControls } from '../components/TeamToolbarControls'
 import { PageToolbar } from '../components/PageToolbar'
 import { SyncStatus } from '../components/SyncStatus'
@@ -260,12 +261,14 @@ function GatesCell({ pr }: { pr: TeamPullRequest }) {
   )
 }
 
-/** What has to happen next and who does it, with buttons to publish a draft or queue expired required validations. */
-function NextStepCell({ pr, currentUserId, onQueue, onPublish }: {
+/** What has to happen next and who does it, with buttons to publish a draft, queue expired required validations, or complete. */
+function NextStepCell({ pr, currentUserId, onQueue, onPublish, onLoadMergeStrategies, onComplete }: {
   pr: TeamPullRequest
   currentUserId?: string
   onQueue: QueueValidation
   onPublish: PublishDraft
+  onLoadMergeStrategies: LoadMergeStrategies
+  onComplete: CompletePr
 }) {
   const step = getPullRequestTableStep(pr, currentUserId)
   const [queuedIds, setQueuedIds] = useState<readonly string[]>([])
@@ -277,11 +280,15 @@ function NextStepCell({ pr, currentUserId, onQueue, onPublish }: {
   const [publishError, setPublishError] = useState<string | null>(null)
   // The row keeps showing the draft until the reload after publishing lands.
   const [published, setPublished] = useState(false)
+  const [completeDialogOpen, setCompleteDialogOpen] = useState(false)
+  // A completed PR leaves the list on reload, but a queued completion stays active while Azure DevOps merges it.
+  const [completion, setCompletion] = useState<PullRequestCompletion | null>(null)
   // A queued check can still read as expired until Azure DevOps re-evaluates it; don't offer it twice.
   const queueable = step.queueChecks.filter((check) => !queuedIds.includes(check.evaluationId))
   const queued = step.queueChecks.length > queueable.length
   const canPublish = pr.isDraft && !published
   const showPublished = pr.isDraft && published
+  const canComplete = Boolean(step.canComplete) && !completion
   const emphasized = step.tone !== 'neutral'
   const stepTextSx = { minWidth: 0, overflowWrap: 'anywhere' } as const
   const queueLabel = queueable.length === 1 ? 'Queue validation' : `Queue ${queueable.length} validations`
@@ -350,7 +357,7 @@ function NextStepCell({ pr, currentUserId, onQueue, onPublish }: {
           </AppTooltip>
         ) : <Box component="span" sx={stepTextSx}>{step.text}</Box>}
       </Box>
-      {step.detail || queueable.length || queued || pr.isDraft ? (
+      {step.detail || queueable.length || queued || pr.isDraft || canComplete || completion ? (
         <Typography
           component="div"
           variant="body-sm"
@@ -397,6 +404,23 @@ function NextStepCell({ pr, currentUserId, onQueue, onPublish }: {
               {step.detail || queueable.length || queued ? '· ' : null}Published
             </Box>
           ) : null}
+          {canComplete ? (
+            <Button
+              size="small"
+              variant="text"
+              startIcon={<Icon href={svgGitMerge} />}
+              aria-label={`Complete PR ${pr.id}`}
+              onClick={() => setCompleteDialogOpen(true)}
+              sx={{ ...(step.detail ? {} : leadingButtonSx), whiteSpace: 'nowrap' }}
+            >
+              Complete
+            </Button>
+          ) : null}
+          {completion ? (
+            <Box component="span" role="status" sx={{ color: 'success.main' }}>
+              {step.detail ? '· ' : null}{completion === 'completed' ? 'Completed' : 'Completing'}
+            </Box>
+          ) : null}
         </Typography>
       ) : null}
       {dialogChecks ? (
@@ -434,6 +458,19 @@ function NextStepCell({ pr, currentUserId, onQueue, onPublish }: {
           </DialogActions>
         </Dialog>
       ) : null}
+      {/* A refresh that finds a newer push, a new vote, or a failing check closes the dialog along with the button. */}
+      {completeDialogOpen && canComplete ? (
+        <CompletePullRequestDialog
+          pr={pr}
+          onLoadMergeStrategies={onLoadMergeStrategies}
+          onComplete={onComplete}
+          onClose={() => setCompleteDialogOpen(false)}
+          onCompleted={(result) => {
+            setCompletion(result)
+            setCompleteDialogOpen(false)
+          }}
+        />
+      ) : null}
     </TableCell>
   )
 }
@@ -446,6 +483,8 @@ const PullRequestRow = memo(function PullRequestRow({
   attentionFacet,
   onQueue,
   onPublish,
+  onLoadMergeStrategies,
+  onComplete,
 }: {
   pr: TeamPullRequest
   orgName: string
@@ -454,6 +493,8 @@ const PullRequestRow = memo(function PullRequestRow({
   attentionFacet: PullRequestAttentionFacet | null
   onQueue: QueueValidation
   onPublish: PublishDraft
+  onLoadMergeStrategies: LoadMergeStrategies
+  onComplete: CompletePr
 }) {
   const matches = attentionFacet ? hasAttentionFacet(pr, attentionFacet) : true
 
@@ -466,7 +507,14 @@ const PullRequestRow = memo(function PullRequestRow({
       <TableCell><PersonLabel person={pr.author} emptyLabel={UNKNOWN_AUTHOR_LABEL} /></TableCell>
       <AgeCell pr={pr} />
       <GatesCell pr={pr} />
-      <NextStepCell pr={pr} currentUserId={currentUserId} onQueue={onQueue} onPublish={onPublish} />
+      <NextStepCell
+        pr={pr}
+        currentUserId={currentUserId}
+        onQueue={onQueue}
+        onPublish={onPublish}
+        onLoadMergeStrategies={onLoadMergeStrategies}
+        onComplete={onComplete}
+      />
     </TableRow>
   )
 })
@@ -577,6 +625,18 @@ export function PullRequestsPage({
     if (!queryEngine || !team) throw new Error('Select a team before publishing a draft.')
     await queryEngine.publishDraftPullRequest(team, pr)
     refresh()
+  }, [queryEngine, refresh, team])
+
+  const loadMergeStrategies = useCallback<LoadMergeStrategies>(async (pr, signal) => {
+    if (!queryEngine || !team) throw new Error('Select a team before completing a PR.')
+    return queryEngine.getAllowedMergeStrategies(team, pr, signal)
+  }, [queryEngine, team])
+
+  const completePr = useCallback<CompletePr>(async (pr, options) => {
+    if (!queryEngine || !team) throw new Error('Select a team before completing a PR.')
+    const completion = await queryEngine.completePullRequest(team, pr, options)
+    refresh()
+    return completion
   }, [queryEngine, refresh, team])
 
   return (
@@ -726,6 +786,8 @@ export function PullRequestsPage({
                     attentionFacet={attentionFacet}
                     onQueue={queueValidation}
                     onPublish={publishDraft}
+                    onLoadMergeStrategies={loadMergeStrategies}
+                    onComplete={completePr}
                   />
                 ))}
               </TableBody>

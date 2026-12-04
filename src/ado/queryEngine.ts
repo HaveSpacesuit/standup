@@ -12,9 +12,14 @@ import { fetchTeamMembers } from './teamMembersApi'
 import { fetchPullRequestCard, fetchUnlinkedActivePullRequestItems } from './teamPullRequestsApi'
 import { fetchTeamSubjectDescriptor } from './teamSettingsApi'
 import {
+  completePullRequest,
+  fetchAllowedMergeStrategies,
   fetchTeamPullRequestInbox,
   publishDraftPullRequest,
   requeueExpiredPullRequestBuild,
+  type PullRequestCompletion,
+  type PullRequestCompletionOptions,
+  type PullRequestMergeStrategy,
   type TeamPullRequest,
   type TeamPullRequestInboxResult,
 } from './teamPullRequestInboxApi'
@@ -61,7 +66,13 @@ import { fetchSavedQuery, fetchSavedQueryLinks, fetchSavedQueryNames, fetchSaved
 import type { SavedQueryNames, SavedQueryResults, SavedQuerySearchResult, SavedQuerySummary, SavedQueryWorkItemLink } from './savedQueriesApi'
 
 export type { BacklogBug, ClosedBug, CurrentIterationInfo, IterationWindowInfo, TeamIterationOption, TeamMember, WorkItemSummary, WorkItemPullRequestSummary, ResolvedWorkItemAssignee, WorkItemUpdate } from './types'
-export type { TeamPullRequest, TeamPullRequestInboxResult } from './teamPullRequestInboxApi'
+export type {
+  PullRequestCompletion,
+  PullRequestCompletionOptions,
+  PullRequestMergeStrategy,
+  TeamPullRequest,
+  TeamPullRequestInboxResult,
+} from './teamPullRequestInboxApi'
 export type { ProjectWorkItemState } from './workItemTypesApi'
 export type { SprintCloseoutCandidate, SprintCloseoutCandidates, SprintScopeChanges } from './workItemsApi'
 export type AttentionItemsResult = { items: WorkItemSummary[]; syncedAt: number }
@@ -943,6 +954,25 @@ export class AdoQueryEngine {
   ): Promise<void> {
     await publishDraftPullRequest(this.client, team, pullRequest, signal)
     this.clearTeamPullRequestInbox(team.id)
+  }
+
+  async getAllowedMergeStrategies(
+    team: Pick<TeamProfile, 'orgName' | 'projectName'>,
+    pullRequest: Pick<TeamPullRequest, 'repositoryId' | 'targetBranch'>,
+    signal?: AbortSignal,
+  ): Promise<PullRequestMergeStrategy[]> {
+    return fetchAllowedMergeStrategies(this.client, team, pullRequest, signal)
+  }
+
+  async completePullRequest(
+    team: Pick<TeamProfile, 'id' | 'orgName' | 'projectName'>,
+    pullRequest: Pick<TeamPullRequest, 'id' | 'repositoryId' | 'lastMergeSourceCommitId' | 'completionOptions'>,
+    options: PullRequestCompletionOptions,
+    signal?: AbortSignal,
+  ): Promise<PullRequestCompletion> {
+    const completion = await completePullRequest(this.client, team, pullRequest, options, signal)
+    this.clearTeamPullRequestInbox(team.id)
+    return completion
   }
 
   private clearTeamPullRequestInbox(teamId: string): void {

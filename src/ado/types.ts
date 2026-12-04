@@ -69,9 +69,23 @@ export type PullRequestApiResponse = {
   title?: string
   status?: string
   targetRefName?: string
+  sourceRefName?: string
   isDraft?: boolean
   creationDate?: string
   closedDate?: string
+  /** Azure DevOps' trial merge of the latest push: `succeeded`, `conflicts`, `queued`, `rejectedByPolicy`, or `failure`. */
+  mergeStatus?: string
+  lastMergeSourceCommit?: { commitId?: string }
+  completionOptions?: {
+    mergeStrategy?: string
+    /** Deprecated in favor of mergeStrategy, which overrides it. */
+    squashMerge?: boolean
+    deleteSourceBranch?: boolean
+    transitionWorkItems?: boolean
+    mergeCommitMessage?: string
+  }
+  completionQueueTime?: string
+  mergeFailureMessage?: string
   createdBy?: unknown
   reviewers?: Array<{
     id?: string

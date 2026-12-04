@@ -258,3 +258,103 @@ test('my drafts show only in My PRs, marked Draft, and Publish confirms before r
   assert.equal(draftRow().querySelector('[data-pr-draft]'), null)
   assert.equal(publishButton(), null)
 })
+
+test('only my ready PR that merges cleanly offers Complete, which confirms a merge type before completing and reloading', async (t) => {
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  t.after(async () => { await act(async () => root.unmount()); host.remove() })
+  const readyChecks = {
+    state: 'passing', total: 1, passing: 1, pending: 0, failing: 0, failingNames: [],
+    checks: [{ name: 'CI', state: 'passing', optional: false, source: 'build' }],
+  }
+  const ready = (id: number, author: string, extra: Record<string, unknown> = {}) => {
+    const title = `${author} ready ${id}`
+    const url = `https://example.test/pr/${id}`
+    return {
+      id, title, url, author: { id: author }, repositoryName: 'repo', repositoryId: 'repo-id', isDraft: false,
+      sourceBranch: `users/${author}/ready-${id}`, targetBranch: 'main', mergeStatus: 'succeeded', lastMergeSourceCommitId: `commit-${id}`,
+      linkedWorkItems: [], workItemsUnavailable: false, reviewers: [{ id: 'reviewer', isContainer: false, vote: 10 }],
+      summary: { id, title, url, reviewPolicy: { requiredApprovals: 1, state: 'passing' }, approvalCount: 1, checks: readyChecks },
+      ...extra,
+    }
+  }
+  let loads = 0
+  const strategyLoads: Array<{ pr: { repositoryId?: string; targetBranch?: string }; signal: unknown }> = []
+  const strategies = Promise.withResolvers<string[]>()
+  const completeCalls: Array<[string, number, unknown]> = []
+  await act(async () => root.render(createElement(Root, null, createElement(PullRequestsPage, {
+    queryEngine: {
+      getTeamPullRequestInbox: async () => {
+        loads++
+        return {
+          currentUserId: 'me', currentUserUnavailable: false, groupMembershipUnavailable: false, syncedAt: Date.now(),
+          items: [
+            ready(4, 'me', {
+              linkedWorkItems: [{ id: 42, title: 'Associated story', workItemType: 'Bug' }],
+              completionOptions: { mergeStrategy: 'rebase' },
+            }),
+            ready(5, 'colleague'),
+            ready(6, 'me', { mergeStatus: 'conflicts' }),
+          ],
+        }
+      },
+      getAllowedMergeStrategies: (_team: unknown, pr: { repositoryId?: string; targetBranch?: string }, signal: unknown) => {
+        strategyLoads.push({ pr, signal })
+        return strategies.promise
+      },
+      completePullRequest: async (team: { id: string }, pr: { id: number }, options: unknown) => {
+        completeCalls.push([team.id, pr.id, options])
+        if (completeCalls.length === 1) throw new Error('Azure DevOps refused the completion (HTTP 409).')
+        return 'queued'
+      },
+    },
+    autoRefresh: { enabled: false, minutes: 15 }, rememberLastView: false, patConfigured: true,
+    teamOptions: [{ id: 't', displayName: 'Team', teamName: 'team', repoName: 'repo', projectName: 'project', orgName: 'org' }],
+    selectedTeamId: 't', onTeamChange: () => {}, teamManagementUrl: '', quickFilterInputRef: { current: null },
+  }))))
+  const shown = () => host.querySelector('section:not([hidden])')!
+  const row = (id: number) => [...shown().querySelectorAll('tbody tr')].find((tr) => tr.querySelector('[data-pr-metadata]')?.textContent?.startsWith(`PR ${id} `))!
+  const nextStep = (id: number) => [...row(id).querySelectorAll('td')].at(-1)!
+  const completeButton = () => row(4).querySelector<HTMLButtonElement>('button[aria-label="Complete PR 4"]')
+  const dialog = () => document.querySelector('[role="dialog"]')
+  const dialogButton = (text: string) => [...dialog()!.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === text)!
+  const checkbox = (label: string) => [...dialog()!.querySelectorAll('label')].find((option) => option.textContent === label)!.querySelector('input')!
+
+  assert.match(nextStep(4).textContent!, /^Ready to complete/)
+  assert.equal(completeButton()?.textContent, 'Complete')
+  assert.ok(completeButton()!.classList.contains('MuiButton-text'))
+  assert.ok(completeButton()!.querySelector('.MuiButton-startIcon svg'))
+  assert.match(nextStep(5).textContent!, /Author · complete in Azure DevOps$/, 'someone else\'s ready PR is left to its author')
+  assert.equal(nextStep(5).querySelector('button'), null)
+  assert.match(nextStep(6).textContent!, /You · complete in Azure DevOps$/, 'a PR with merge conflicts cannot be completed here')
+  assert.equal(nextStep(6).querySelector('button'), null)
+
+  await act(async () => completeButton()!.click())
+  assert.match(dialog()!.textContent!, /Complete PR\?Complete PR 4\? Azure DevOps merges users\/me\/ready-4 into main and closes the PR\./)
+  assert.equal(dialog()!.querySelector('[role="status"]')?.textContent, 'Loading merge types…')
+  assert.equal(dialogButton('Complete').disabled, true)
+  assert.equal(document.activeElement, dialogButton('Cancel'), 'merging cannot be undone, so Cancel takes focus')
+  assert.deepEqual(strategyLoads.map(({ pr }) => [pr.repositoryId, pr.targetBranch]), [['repo-id', 'main']])
+  assert.ok(strategyLoads[0].signal instanceof AbortSignal)
+
+  await act(async () => strategies.resolve(['squash', 'rebase']))
+  assert.equal(dialog()!.querySelector('[role="combobox"]')?.textContent, 'Rebase and fast-forward', 'the merge type saved on the PR is preselected')
+  assert.match(dialog()!.textContent!, /The target branch's policy limits the merge types\./)
+  assert.equal(checkbox('Delete users/me/ready-4 after merging').checked, true)
+  assert.equal(checkbox('Complete linked work items after merging').checked, false)
+  await act(async () => checkbox('Complete linked work items after merging').click())
+
+  await act(async () => dialogButton('Complete').click())
+  assert.match(dialog()!.querySelector('[role="alert"]')!.textContent!, /refused the completion/)
+  assert.equal(loads, 1, 'a refused completion keeps the dialog open without reloading')
+
+  await act(async () => dialogButton('Complete').click())
+  await act(async () => {})
+  const options = { mergeStrategy: 'rebase', deleteSourceBranch: true, transitionWorkItems: true }
+  assert.deepEqual(completeCalls, [['t', 4, options], ['t', 4, options]])
+  assert.equal(dialog(), null)
+  assert.equal(loads, 2)
+  assert.equal(nextStep(4).querySelector('[role="status"]')?.textContent, '· Completing', 'a queued completion stays active until Azure DevOps merges it')
+  assert.equal(completeButton(), null)
+})
