@@ -505,3 +505,68 @@ test('each view offers only the chips that can match there, starts To review on 
   await showView(1)
   assert.equal(pressed(), null, 'a saved chip the view does not offer is ignored')
 })
+
+test('Wait for more updates dims an answered PR in To review until a newer answer arrives, and Undo restores it', async (t) => {
+  localStorage.clear()
+  const host = document.createElement('div')
+  document.body.append(host)
+  let root = createRoot(host)
+  t.after(async () => { await act(async () => root.unmount()); host.remove(); localStorage.clear() })
+  let answeredAt = '2025-03-03T00:00:00.000Z'
+  const page = createElement(Root, null, createElement(PullRequestsPage, {
+    queryEngine: {
+      getTeamPullRequestInbox: async () => ({
+        currentUserId: 'me', currentUserUnavailable: false, groupMembershipUnavailable: false, syncedAt: Date.now(),
+        items: [ready(21, 'colleague', {
+          reviewers: [{ id: 'me', isContainer: false, vote: 0 }],
+          currentUserFeedback: { openThreadCount: 1, state: 'updated', answeredAt },
+        })],
+      }),
+    },
+    autoRefresh: { enabled: false, minutes: 15 }, rememberLastView: false, patConfigured: true,
+    teamOptions: [{ id: 't', displayName: 'Team', teamName: 'team', repoName: 'repo', projectName: 'project', orgName: 'org' }],
+    selectedTeamId: 't', onTeamChange: () => {}, teamManagementUrl: '', quickFilterInputRef: { current: null },
+  }))
+  const showToReview = () =>
+    act(async () => host.querySelectorAll<HTMLButtonElement>('[aria-label="Pull request view"] button')[2].click())
+  const row = () => host.querySelector('section:not([hidden]) tbody tr')!
+  const button = (label: string) => row().querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)
+  const waitButton = () => button('Wait for more updates on PR 21')
+  const undoButton = () => button('Undo waiting for more updates on PR 21')
+  const savedWaits = () => JSON.parse(localStorage.getItem('standup:pr-review-waits') ?? 'null')
+
+  await act(async () => root.render(page))
+  await showToReview()
+  assert.equal(row().getAttribute('data-emphasis'), 'match')
+  assert.match(row().textContent!, /Updated since your review/)
+  assert.equal(waitButton()!.textContent, 'Wait for more updates')
+  assert.ok(waitButton()!.classList.contains('MuiButton-text'))
+
+  await act(async () => waitButton()!.click())
+  assert.equal(row().getAttribute('data-emphasis'), 'dim', 'no longer ready for your review')
+  assert.match(row().textContent!, /Waiting on author/)
+  assert.match(row().textContent!, /You're waiting for more updates/)
+  assert.equal(waitButton(), null)
+  assert.equal(document.activeElement, undoButton(), 'focus moves to the button that replaced the one pressed')
+  assert.deepEqual(Object.entries(savedWaits()).map(([key, wait]) => [key, (wait as { answeredAt: string }).answeredAt]),
+    [['repo-id:21', '2025-03-03T00:00:00.000Z']])
+
+  await act(async () => undoButton()!.click())
+  assert.equal(row().getAttribute('data-emphasis'), 'match')
+  assert.equal(document.activeElement, waitButton())
+  assert.deepEqual(savedWaits(), {})
+
+  await act(async () => waitButton()!.click())
+  await act(async () => root.unmount())
+  root = createRoot(host)
+  await act(async () => root.render(page))
+  await showToReview()
+  assert.equal(row().getAttribute('data-emphasis'), 'dim', 'the wait is remembered in this browser')
+  assert.ok(undoButton())
+
+  answeredAt = '2025-03-04T00:00:00.000Z'
+  await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Refresh"]')!.click())
+  assert.equal(row().getAttribute('data-emphasis'), 'match', 'a newer push, author comment, or reply ends the wait')
+  assert.match(row().textContent!, /Updated since your review/)
+  assert.deepEqual(savedWaits(), {}, 'an ended wait is forgotten')
+})

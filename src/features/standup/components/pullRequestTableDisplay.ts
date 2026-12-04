@@ -35,6 +35,11 @@ export type PullRequestTableStep = Pick<NextStep, 'tone' | 'iconHref' | 'text' |
   queueChecks: QueueableCheck[]
   /** The current user's own PR meets every requirement and merges cleanly, so it can be completed from the dashboard. */
   canComplete?: boolean
+  /**
+   * `offer`: the user's feedback has been answered and they can choose to wait for more updates.
+   * `waiting`: they chose to, and can undo it.
+   */
+  reviewWait?: 'offer' | 'waiting'
 }
 
 export type PullRequestActivityLine = {
@@ -195,10 +200,23 @@ function getCurrentUserReviewStep(
       tooltip: 'Since your latest comment or vote, someone pushed, the author commented, or someone replied in your threads.',
       detail: 'You · review again',
       queueChecks,
+      ...(feedback.answeredAt ? { reviewWait: 'offer' as const } : {}),
     } : undefined
   }
   if (groups.unavailable || groups.pending.length || groups.failing.some((check) => check.policyType !== COMMENT_REQUIREMENTS_POLICY_TYPE)) {
     return undefined
+  }
+  if (feedback.waitingForMoreUpdates) {
+    return {
+      tone: 'neutral',
+      iconHref: svgHourglass,
+      text: 'Waiting on author',
+      tooltip: 'You chose to wait for more updates. Ready for your review again after another push, a comment from the author, '
+        + 'or a reply in your threads.',
+      detail: 'You\'re waiting for more updates',
+      queueChecks,
+      reviewWait: 'waiting',
+    }
   }
   const user = currentUserId.toLowerCase()
   const vote = pr.reviewers.find((reviewer) => !reviewer.isContainer && reviewer.id.toLowerCase() === user)?.vote ?? 0

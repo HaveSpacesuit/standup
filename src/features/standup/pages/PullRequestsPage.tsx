@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useState, type RefObject } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import {
   Alert,
   Badge,
@@ -25,9 +25,11 @@ import {
 import { Icon } from '@stratakit/mui'
 import svgCloudSync from '@stratakit/icons/cloud-sync.svg'
 import svgGitMerge from '@stratakit/icons/git-merge.svg'
+import svgHourglass from '@stratakit/icons/hourglass.svg'
 import svgInspection from '@stratakit/icons/inspection.svg'
 import svgPlay from '@stratakit/icons/play.svg'
 import svgSend from '@stratakit/icons/send.svg'
+import svgUndo from '@stratakit/icons/undo.svg'
 import svgUser from '@stratakit/icons/user.svg'
 import svgUsers from '@stratakit/icons/users.svg'
 import type { TeamProfile } from '../../../appSettings'
@@ -54,6 +56,7 @@ import {
   getPullRequestChecksLine,
   getPullRequestGateProgress,
   getPullRequestTableStep,
+  type PullRequestTableStep,
   type QueueableCheck,
 } from '../components/pullRequestTableDisplay'
 import {
@@ -65,6 +68,14 @@ import {
   type PullRequestView,
 } from '../utils/teamPullRequestViews'
 import { loadPullRequestAttentionFacet, savePullRequestAttentionFacet } from '../utils/pullRequestAttentionPreferences'
+import {
+  addPullRequestReviewWait,
+  applyPullRequestReviewWaits,
+  loadPullRequestReviewWaits,
+  prunePullRequestReviewWaits,
+  removePullRequestReviewWait,
+  savePullRequestReviewWaits,
+} from '../utils/pullRequestReviewWaits'
 import { filterPullRequests, formatPullRequestCount, UNKNOWN_AUTHOR_LABEL } from '../utils/pullRequestFilter'
 import { useActiveAppView } from '../hooks/useAppNavigation'
 import { useAutoRefresh } from '../hooks/useAutoRefresh'
@@ -104,7 +115,8 @@ const FACETS = [
     label: 'Ready for your review',
     tone: 'info',
     description: 'You\'re a reviewer who hasn\'t approved, required checks pass (an expired pass counts; open comments don\'t block), '
-      + 'and your open threads or Wait for author/Reject vote have had a push, an author comment, or a reply since.',
+      + 'and your open threads or Wait for author/Reject vote have had a push, an author comment, or a reply since you last '
+      + 'commented, voted, or chose Wait for more updates.',
   },
 ] as const
 
@@ -121,6 +133,7 @@ type QueueOutcome = {
 
 type QueueValidation = (pr: TeamPullRequest, checks: readonly QueueableCheck[]) => Promise<QueueOutcome>
 type PublishDraft = (pr: TeamPullRequest) => Promise<void>
+type ChangeReviewWait = (pr: TeamPullRequest, waiting: boolean) => void
 
 const subLineSx = { display: 'block', mt: 0.25, color: 'text.secondary', fontVariantNumeric: 'tabular-nums' } as const
 
@@ -270,14 +283,18 @@ function GatesCell({ pr }: { pr: TeamPullRequest }) {
   )
 }
 
-/** What has to happen next and who does it, with buttons to publish a draft, queue expired required validations, or complete. */
-function NextStepCell({ pr, currentUserId, onQueue, onPublish, onLoadMergeStrategies, onComplete }: {
+/**
+ * What has to happen next and who does it, with buttons to publish a draft, queue expired required validations, complete,
+ * or wait for more updates after reviewing the author's answers.
+ */
+function NextStepCell({ pr, currentUserId, onQueue, onPublish, onLoadMergeStrategies, onComplete, onReviewWait }: {
   pr: TeamPullRequest
   currentUserId?: string
   onQueue: QueueValidation
   onPublish: PublishDraft
   onLoadMergeStrategies: LoadMergeStrategies
   onComplete: CompletePr
+  onReviewWait: ChangeReviewWait
 }) {
   const step = getPullRequestTableStep(pr, currentUserId)
   const [queuedIds, setQueuedIds] = useState<readonly string[]>([])
@@ -303,6 +320,20 @@ function NextStepCell({ pr, currentUserId, onQueue, onPublish, onLoadMergeStrate
   const queueLabel = queueable.length === 1 ? 'Queue validation' : `Queue ${queueable.length} validations`
   // Line a button's icon up with the step text when the button starts the line.
   const leadingButtonSx = { ml: -1.5 } as const
+  const waitButtonRef = useRef<HTMLButtonElement>(null)
+  const undoWaitButtonRef = useRef<HTMLButtonElement>(null)
+  // Waiting and undoing swap one button for the other, so keep focus on the one that replaced the button pressed.
+  const reviewWaitFocus = useRef<PullRequestTableStep['reviewWait'] | null>(null)
+  useEffect(() => {
+    if (!reviewWaitFocus.current || reviewWaitFocus.current !== step.reviewWait) return
+    reviewWaitFocus.current = null
+    ;(step.reviewWait === 'waiting' ? undoWaitButtonRef : waitButtonRef).current?.focus()
+  }, [step.reviewWait])
+
+  const changeReviewWait = (waiting: boolean) => {
+    reviewWaitFocus.current = waiting ? 'waiting' : 'offer'
+    onReviewWait(pr, waiting)
+  }
 
   const closeDialog = () => {
     setDialogChecks(null)
@@ -366,13 +397,39 @@ function NextStepCell({ pr, currentUserId, onQueue, onPublish, onLoadMergeStrate
           </AppTooltip>
         ) : <Box component="span" sx={stepTextSx}>{step.text}</Box>}
       </Box>
-      {step.detail || queueable.length || queued || pr.isDraft || canComplete || completion ? (
+      {step.detail || queueable.length || queued || pr.isDraft || canComplete || completion || step.reviewWait ? (
         <Typography
           component="div"
           variant="body-sm"
           sx={{ ...subLineSx, display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 1, pl: 5 }}
         >
           {step.detail ? <span>{step.detail}</span> : null}
+          {step.reviewWait === 'offer' ? (
+            <Button
+              ref={waitButtonRef}
+              size="small"
+              variant="text"
+              startIcon={<Icon href={svgHourglass} />}
+              aria-label={`Wait for more updates on PR ${pr.id}`}
+              onClick={() => changeReviewWait(true)}
+              sx={{ whiteSpace: 'nowrap' }}
+            >
+              Wait for more updates
+            </Button>
+          ) : null}
+          {step.reviewWait === 'waiting' ? (
+            <Button
+              ref={undoWaitButtonRef}
+              size="small"
+              variant="text"
+              startIcon={<Icon href={svgUndo} />}
+              aria-label={`Undo waiting for more updates on PR ${pr.id}`}
+              onClick={() => changeReviewWait(false)}
+              sx={{ whiteSpace: 'nowrap' }}
+            >
+              Undo
+            </Button>
+          ) : null}
           {canPublish ? (
             <Button
               size="small"
@@ -494,6 +551,7 @@ const PullRequestRow = memo(function PullRequestRow({
   onPublish,
   onLoadMergeStrategies,
   onComplete,
+  onReviewWait,
 }: {
   pr: TeamPullRequest
   orgName: string
@@ -504,6 +562,7 @@ const PullRequestRow = memo(function PullRequestRow({
   onPublish: PublishDraft
   onLoadMergeStrategies: LoadMergeStrategies
   onComplete: CompletePr
+  onReviewWait: ChangeReviewWait
 }) {
   const matches = attentionFacet ? hasAttentionFacet(pr, attentionFacet, { currentUserId }) : true
 
@@ -523,6 +582,7 @@ const PullRequestRow = memo(function PullRequestRow({
         onPublish={onPublish}
         onLoadMergeStrategies={onLoadMergeStrategies}
         onComplete={onComplete}
+        onReviewWait={onReviewWait}
       />
     </TableRow>
   )
@@ -600,9 +660,23 @@ export function PullRequestsPage({
     isLoading: loading,
     onRefresh: refresh,
   })
+  // "Wait for more updates" holds a PR at Waiting on author in this browser until something newer answers the user.
+  const [reviewWaits, setReviewWaits] = useState(loadPullRequestReviewWaits)
+  const savedReviewWaits = useRef(reviewWaits)
+  useEffect(() => {
+    if (savedReviewWaits.current === reviewWaits) return
+    savedReviewWaits.current = reviewWaits
+    savePullRequestReviewWaits(reviewWaits)
+  }, [reviewWaits])
+  useEffect(() => {
+    // Without the user's identity no PR has their feedback, so the load can't tell which waits have ended.
+    if (currentData?.currentUserId) setReviewWaits((current) => prunePullRequestReviewWaits(current, currentData.items))
+  }, [currentData])
+  const changeReviewWait = useCallback<ChangeReviewWait>((pr, waiting) => setReviewWaits((current) =>
+    waiting ? addPullRequestReviewWait(current, pr) : removePullRequestReviewWait(current, pr)), [])
   const allItems = useMemo(
-    () => currentData?.items ?? [],
-    [currentData],
+    () => applyPullRequestReviewWaits(currentData?.items ?? [], reviewWaits),
+    [currentData, reviewWaits],
   )
   const viewItems = useMemo(() => getPullRequestsForView(allItems, view, currentData?.currentUserId), [allItems, currentData?.currentUserId, view])
   // Like the Backlog, the quick filter narrows the rows and the chips count among them; the snapshot keeps the whole view.
@@ -810,6 +884,7 @@ export function PullRequestsPage({
                     onPublish={publishDraft}
                     onLoadMergeStrategies={loadMergeStrategies}
                     onComplete={completePr}
+                    onReviewWait={changeReviewWait}
                   />
                 ))}
               </TableBody>

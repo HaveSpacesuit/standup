@@ -115,7 +115,8 @@ test('the inbox queries both reviewer identities, retaining group review and lin
   assert.equal(calls.filter((call) => call.path === '/_apis/wit/workitemicons').length, 1)
   assert.deepEqual(result.items[0].latestActivity, { kind: 'pushed', at: '2025-01-03T00:00:00Z', actorName: 'Author' })
   assert.equal(result.items[0].activityUnavailable, undefined)
-  assert.deepEqual(result.items[0].currentUserFeedback, { openThreadCount: 1, state: 'updated' }, 'the author pushed after my comment')
+  assert.deepEqual(result.items[0].currentUserFeedback, { openThreadCount: 1, state: 'updated', answeredAt: '2025-01-03T00:00:00.000Z' },
+    'the author pushed after my comment')
   assert.equal(isReadyForCurrentUser(result.items[0], 'current-user'), true)
   assert.equal(result.currentUserUnavailable, false)
   assert.equal(result.groupMembershipUnavailable, false)
@@ -416,7 +417,9 @@ test('reviewer feedback waits on the author until someone else pushes, the autho
   const mine = thread('active', text('me', 2))
 
   assert.deepEqual(feedback([push('author-id', 1), mine]), { openThreadCount: 1, state: 'awaiting-author' })
-  assert.deepEqual(feedback([mine, push('author-id', 3)]), { openThreadCount: 1, state: 'updated' })
+  assert.deepEqual(feedback([mine, push('author-id', 3)]), { openThreadCount: 1, state: 'updated', answeredAt: '2025-03-03T00:00:00.000Z' })
+  assert.equal(feedback([push('author-id', 4), mine, thread('active', text('author-id', 3)), push('me', 5)]).answeredAt,
+    '2025-03-04T00:00:00.000Z', 'the newest answer, not the first or my own push')
   assert.equal(feedback([mine, push('me', 3)]).state, 'awaiting-author', 'my own push is not an answer')
   assert.equal(feedback([mine, thread('active', text('author-id', 3))]).state, 'updated', 'an author comment anywhere')
   assert.equal(feedback([mine, thread('active', text('other', 3))]).state, 'awaiting-author', 'another reviewer\'s own thread')

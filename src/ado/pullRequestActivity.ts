@@ -88,6 +88,13 @@ export type ReviewerFeedback = {
    * Absent when the reviewer has no open threads or blocking vote, or when their latest feedback has no readable time.
    */
   state?: 'awaiting-author' | 'updated'
+  /** When `updated`, the time of the newest of those answers, as the server recorded it. */
+  answeredAt?: string
+  /**
+   * Set by the Pull requests page when the user chose "Wait for more updates" after `answeredAt`: the state reads
+   * `awaiting-author` until something newer answers them.
+   */
+  waitingForMoreUpdates?: boolean
 }
 
 const OPEN_THREAD_STATUSES = new Set(['active', 'pending'])
@@ -129,20 +136,21 @@ export function resolveReviewerFeedback(
   }
   if ((!openThreadCount && reviewer.vote >= 0) || !Number.isFinite(reviewedAt)) return { openThreadCount }
 
-  const updated = live.some((thread) => {
-    if (readProperty(thread, 'CodeReviewThreadType') === 'RefUpdate'
-      && !isReviewer(readProperty(thread, 'CodeReviewRefUpdatedByTfId'))
-      && timeOf(thread.publishedDate) > reviewedAt) {
-      return true
+  let answeredAt = Number.NEGATIVE_INFINITY
+  for (const thread of live) {
+    if (readProperty(thread, 'CodeReviewThreadType') === 'RefUpdate' && !isReviewer(readProperty(thread, 'CodeReviewRefUpdatedByTfId'))) {
+      answeredAt = Math.max(answeredAt, timeOf(thread.publishedDate))
     }
     const comments = textComments(thread)
     const reviewerThread = comments.some((comment) => isReviewer(comment.author?.id))
-    return comments.some((comment) => {
+    for (const comment of comments) {
       const commenter = comment.author?.id?.toLowerCase()
-      return commenter !== reviewerId
-        && (reviewerThread || (author !== undefined && commenter === author))
-        && timeOf(comment.publishedDate) > reviewedAt
-    })
-  })
-  return { openThreadCount, state: updated ? 'updated' : 'awaiting-author' }
+      if (commenter !== reviewerId && (reviewerThread || (author !== undefined && commenter === author))) {
+        answeredAt = Math.max(answeredAt, timeOf(comment.publishedDate))
+      }
+    }
+  }
+  return answeredAt > reviewedAt
+    ? { openThreadCount, state: 'updated', answeredAt: new Date(answeredAt).toISOString() }
+    : { openThreadCount, state: 'awaiting-author' }
 }
