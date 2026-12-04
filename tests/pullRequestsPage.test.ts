@@ -13,6 +13,11 @@ Object.assign(globalThis, {
   Node: dom.window.Node, ShadowRoot: dom.window.ShadowRoot, MutationObserver: dom.window.MutationObserver,
   IS_REACT_ACT_ENVIRONMENT: true,
 })
+const localStorageDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: dom.window.localStorage })
+after(() => localStorageDescriptor
+  ? Object.defineProperty(globalThis, 'localStorage', localStorageDescriptor)
+  : Reflect.deleteProperty(globalThis, 'localStorage'))
 const { createRoot } = await import('react-dom/client')
 const server = await createServer({
   configFile: false, server: { middlewareMode: true, ws: false }, ssr: { noExternal: [/^@stratakit\//] },
@@ -259,26 +264,30 @@ test('my drafts show only in My PRs, marked Draft, and Publish confirms before r
   assert.equal(publishButton(), null)
 })
 
+const readyChecks = {
+  state: 'passing', total: 1, passing: 1, pending: 0, failing: 0, failingNames: [],
+  checks: [{ name: 'CI', state: 'passing', optional: false, source: 'build' }],
+}
+const ready = (id: number, author: string, extra: Record<string, unknown> = {}) => {
+  const title = `${author} ready ${id}`
+  const url = `https://example.test/pr/${id}`
+  return {
+    id, title, url, author: { id: author }, repositoryName: 'repo', repositoryId: 'repo-id', isDraft: false,
+    sourceBranch: `users/${author}/ready-${id}`, targetBranch: 'main', mergeStatus: 'succeeded', lastMergeSourceCommitId: `commit-${id}`,
+    linkedWorkItems: [], workItemsUnavailable: false, reviewers: [{ id: 'reviewer', isContainer: false, vote: 10 }],
+    summary: { id, title, url, reviewPolicy: { requiredApprovals: 1, state: 'passing' }, approvalCount: 1, checks: readyChecks },
+    ...extra,
+  }
+}
+const COMPLETION_OPTIONS_KEY = 'standup:pr-completion-options'
+const rememberedCompletionOptions = () => JSON.parse(localStorage.getItem(COMPLETION_OPTIONS_KEY) ?? 'null')
+
 test('only my ready PR that merges cleanly offers Complete, which confirms a merge type before completing and reloading', async (t) => {
+  localStorage.clear()
   const host = document.createElement('div')
   document.body.append(host)
   const root = createRoot(host)
   t.after(async () => { await act(async () => root.unmount()); host.remove() })
-  const readyChecks = {
-    state: 'passing', total: 1, passing: 1, pending: 0, failing: 0, failingNames: [],
-    checks: [{ name: 'CI', state: 'passing', optional: false, source: 'build' }],
-  }
-  const ready = (id: number, author: string, extra: Record<string, unknown> = {}) => {
-    const title = `${author} ready ${id}`
-    const url = `https://example.test/pr/${id}`
-    return {
-      id, title, url, author: { id: author }, repositoryName: 'repo', repositoryId: 'repo-id', isDraft: false,
-      sourceBranch: `users/${author}/ready-${id}`, targetBranch: 'main', mergeStatus: 'succeeded', lastMergeSourceCommitId: `commit-${id}`,
-      linkedWorkItems: [], workItemsUnavailable: false, reviewers: [{ id: 'reviewer', isContainer: false, vote: 10 }],
-      summary: { id, title, url, reviewPolicy: { requiredApprovals: 1, state: 'passing' }, approvalCount: 1, checks: readyChecks },
-      ...extra,
-    }
-  }
   let loads = 0
   const strategyLoads: Array<{ pr: { repositoryId?: string; targetBranch?: string }; signal: unknown }> = []
   const strategies = Promise.withResolvers<string[]>()
@@ -348,13 +357,72 @@ test('only my ready PR that merges cleanly offers Complete, which confirms a mer
   await act(async () => dialogButton('Complete').click())
   assert.match(dialog()!.querySelector('[role="alert"]')!.textContent!, /refused the completion/)
   assert.equal(loads, 1, 'a refused completion keeps the dialog open without reloading')
+  assert.equal(rememberedCompletionOptions(), null, 'only a completion Azure DevOps accepts is remembered')
 
   await act(async () => dialogButton('Complete').click())
   await act(async () => {})
   const options = { mergeStrategy: 'rebase', deleteSourceBranch: true, transitionWorkItems: true }
   assert.deepEqual(completeCalls, [['t', 4, options], ['t', 4, options]])
+  assert.deepEqual(rememberedCompletionOptions(), { mergeStrategy: 'rebase', deleteSourceBranch: true }, 'linked work items are not remembered')
   assert.equal(dialog(), null)
   assert.equal(loads, 2)
   assert.equal(nextStep(4).querySelector('[role="status"]')?.textContent, '· Completing', 'a queued completion stays active until Azure DevOps merges it')
   assert.equal(completeButton(), null)
+})
+
+test('Complete starts from the PR\'s saved options, then the merge type and branch deletion last used in this browser', async (t) => {
+  localStorage.clear()
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  t.after(async () => { await act(async () => root.unmount()); host.remove(); localStorage.clear() })
+  let allowed = ['noFastForward', 'squash', 'rebase', 'rebaseMerge']
+  const completeCalls: Array<[number, unknown]> = []
+  await act(async () => root.render(createElement(Root, null, createElement(PullRequestsPage, {
+    queryEngine: {
+      getTeamPullRequestInbox: async () => ({
+        currentUserId: 'me', currentUserUnavailable: false, groupMembershipUnavailable: false, syncedAt: Date.now(),
+        items: [ready(7, 'me'), ready(8, 'me', { completionOptions: { mergeStrategy: 'squash', deleteSourceBranch: true } })],
+      }),
+      getAllowedMergeStrategies: async () => allowed,
+      completePullRequest: async (_team: unknown, pr: { id: number }, options: unknown) => {
+        completeCalls.push([pr.id, options])
+        return 'completed'
+      },
+    },
+    autoRefresh: { enabled: false, minutes: 15 }, rememberLastView: false, patConfigured: true,
+    teamOptions: [{ id: 't', displayName: 'Team', teamName: 'team', repoName: 'repo', projectName: 'project', orgName: 'org' }],
+    selectedTeamId: 't', onTeamChange: () => {}, teamManagementUrl: '', quickFilterInputRef: { current: null },
+  }))))
+  const dialog = () => document.querySelector('[role="dialog"]')
+  const dialogButton = (text: string) => [...dialog()!.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === text)!
+  const deleteOption = () => [...dialog()!.querySelectorAll('label')].find((option) => option.textContent?.startsWith('Delete '))!.querySelector('input')!
+  const choices = () => ({ mergeType: dialog()!.querySelector('[role="combobox"]')?.textContent, deleteChecked: deleteOption().checked })
+  const open = (id: number) => act(async () => host.querySelector<HTMLButtonElement>(`section:not([hidden]) button[aria-label="Complete PR ${id}"]`)!.click())
+  const cancel = () => act(async () => dialogButton('Cancel').click())
+
+  localStorage.setItem(COMPLETION_OPTIONS_KEY, JSON.stringify({ mergeStrategy: 'fastForward', deleteSourceBranch: 'no' }))
+  await open(7)
+  assert.deepEqual(choices(), { mergeType: 'Merge (no fast forward)', deleteChecked: true }, 'malformed choices fall back to the defaults')
+  await cancel()
+
+  localStorage.setItem(COMPLETION_OPTIONS_KEY, JSON.stringify({ mergeStrategy: 'rebaseMerge', deleteSourceBranch: false }))
+  await open(7)
+  assert.deepEqual(choices(), { mergeType: 'Semi-linear merge', deleteChecked: false })
+  await cancel()
+  await open(8)
+  assert.deepEqual(choices(), { mergeType: 'Squash commit', deleteChecked: true }, 'options saved on the PR win over the remembered ones')
+  await cancel()
+
+  allowed = ['squash']
+  await open(7)
+  assert.deepEqual(choices(), { mergeType: 'Squash commit', deleteChecked: false }, 'a remembered type the policy rules out falls back')
+  await act(async () => deleteOption().click())
+  await act(async () => dialogButton('Complete').click())
+  assert.deepEqual(completeCalls, [[7, { mergeStrategy: 'squash', deleteSourceBranch: true, transitionWorkItems: false }]])
+  assert.deepEqual(
+    rememberedCompletionOptions(),
+    { mergeStrategy: 'rebaseMerge', deleteSourceBranch: true },
+    'a merge type the policy forced does not replace the one last picked',
+  )
 })

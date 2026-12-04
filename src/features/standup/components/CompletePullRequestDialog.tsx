@@ -24,6 +24,7 @@ import type {
   TeamPullRequest,
 } from '../../../ado/queryEngine'
 import { PULL_REQUEST_MERGE_STRATEGIES } from '../../../ado/teamPullRequestInboxApi'
+import { loadRememberedCompletionOptions, rememberCompletionOptions } from '../utils/pullRequestCompletionPreferences'
 
 export type LoadMergeStrategies = (
   pr: Pick<TeamPullRequest, 'repositoryId' | 'targetBranch'>,
@@ -42,7 +43,10 @@ const MERGE_STRATEGY_LABELS: Record<PullRequestMergeStrategy, string> = {
 
 const wrapSx = { overflowWrap: 'anywhere' } as const
 
-/** Confirms completing a PR, with the merge type and options Azure DevOps' own Complete dialog offers. */
+/**
+ * Confirms completing a PR, with the merge type and options Azure DevOps' own Complete dialog offers. Each choice starts
+ * from the one saved on the PR, then the one last used to complete a PR in this browser, then Azure DevOps' default.
+ */
 export function CompletePullRequestDialog({ pr, onLoadMergeStrategies, onComplete, onClose, onCompleted }: {
   pr: TeamPullRequest
   onLoadMergeStrategies: LoadMergeStrategies
@@ -51,16 +55,20 @@ export function CompletePullRequestDialog({ pr, onLoadMergeStrategies, onComplet
   onCompleted: (completion: PullRequestCompletion) => void
 }) {
   const mergeTypeLabelId = useId()
+  const [remembered] = useState(loadRememberedCompletionOptions)
   const [strategies, setStrategies] = useState<PullRequestMergeStrategy[] | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [mergeStrategy, setMergeStrategy] = useState<PullRequestMergeStrategy | ''>('')
-  const [deleteSourceBranch, setDeleteSourceBranch] = useState(pr.completionOptions?.deleteSourceBranch ?? true)
+  const [deleteSourceBranch, setDeleteSourceBranch] = useState(
+    pr.completionOptions?.deleteSourceBranch ?? remembered.deleteSourceBranch ?? true,
+  )
   // Moving work items is a side effect people expect to opt into, unless the PR already saved that choice.
   const [transitionWorkItems, setTransitionWorkItems] = useState(pr.completionOptions?.transitionWorkItems ?? false)
   const [completing, setCompleting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const { repositoryId, targetBranch } = pr
   const savedStrategy = pr.completionOptions?.mergeStrategy
+  const rememberedStrategy = remembered.mergeStrategy
 
   useEffect(() => {
     const controller = new AbortController()
@@ -68,7 +76,9 @@ export function CompletePullRequestDialog({ pr, onLoadMergeStrategies, onComplet
       (allowed) => {
         if (controller.signal.aborted) return
         setStrategies(allowed)
-        setMergeStrategy(savedStrategy && allowed.includes(savedStrategy) ? savedStrategy : allowed[0] ?? '')
+        // A type this branch's policy rules out is skipped, but stays remembered for branches that allow it.
+        const preferred = [savedStrategy, rememberedStrategy].find((strategy) => strategy && allowed.includes(strategy))
+        setMergeStrategy(preferred ?? allowed[0] ?? '')
       },
       (reason: unknown) => {
         if (controller.signal.aborted) return
@@ -76,14 +86,17 @@ export function CompletePullRequestDialog({ pr, onLoadMergeStrategies, onComplet
       },
     )
     return () => controller.abort()
-  }, [onLoadMergeStrategies, repositoryId, targetBranch, savedStrategy])
+  }, [onLoadMergeStrategies, repositoryId, targetBranch, savedStrategy, rememberedStrategy])
 
   const confirm = async () => {
     if (!mergeStrategy) return
     setCompleting(true)
     setError(null)
     try {
-      onCompleted(await onComplete(pr, { mergeStrategy, deleteSourceBranch, transitionWorkItems }))
+      const completion = await onComplete(pr, { mergeStrategy, deleteSourceBranch, transitionWorkItems })
+      // A merge type the policy forced wasn't chosen, so it doesn't replace the one last picked.
+      rememberCompletionOptions({ deleteSourceBranch, ...(strategies && strategies.length > 1 ? { mergeStrategy } : {}) })
+      onCompleted(completion)
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Unable to complete the PR.')
     } finally {

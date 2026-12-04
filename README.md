@@ -76,9 +76,11 @@ Publishing requires Code (Read & write).
 When one of your own PRs is **Ready to complete** (every required check passing and current, the
 review policy satisfied, and Azure DevOps' trial merge of the latest push succeeded without conflicts),
 **Next step** shows a **Complete** button. The confirmation dialog offers the merge types the target
-branch's "Limit merge types" policy allows (defaulting to any merge type saved on the PR, otherwise the
-first allowed), deleting the source branch (on unless the PR saved otherwise), and, when work items are
-linked, completing them (off unless the PR saved otherwise). Completing sends the source commit of that
+branch's "Limit merge types" policy allows, deleting the source branch, and, when work items are
+linked, completing them (off unless the PR saved otherwise). The merge type and branch deletion start
+from any choice saved on the PR, then the ones you last completed a PR with in this browser (kept in
+localStorage; a remembered merge type the branch doesn't allow is skipped, and a merge type the policy
+forced isn't remembered), otherwise the first allowed merge type with the branch deleted. Completing sends the source commit of that
 trial merge, so a newer push makes Azure DevOps refuse; the dialog stays open with the error. Azure DevOps may finish the
 merge shortly after accepting it, shown as **Completing**. The view then reloads. Completing never
 bypasses branch policies, and other people's ready PRs still say to complete them in Azure DevOps.
