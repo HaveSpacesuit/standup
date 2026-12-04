@@ -1021,6 +1021,7 @@ vite.config.ts            # Vite configuration
 
 - Node.js 22+
 - npm 10+
+- A browser with the [Sanitizer API](https://developer.mozilla.org/docs/Web/API/Sanitizer): Chrome or Edge 146+, or Firefox 148+ (Safari is not supported). The production build embeds its icons as data URLs and StrataKit sanitizes them with this API, so without it the page stays blank
 - An Azure DevOps account and PAT with read access to work items, pull requests, project/team metadata, and related APIs (plus Work Items (Read & write) to edit work items or use Quick assign)
 
 ## Azure DevOps PAT requirements
