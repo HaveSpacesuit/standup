@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type RefObject } from 'react'
 import { loadLastPage, loadRememberLastView, saveLastPage } from '../utils/lastViews'
 
-export type AppView = 'development' | 'qa-activity' | 'triage' | 'backlog' | 'queries' | 'tests' | 'pull-requests'
+export type AppView = 'development' | 'qa-activity' | 'triage' | 'backlog' | 'queries' | 'tests' | 'pipelines' | 'pull-requests'
 
 const APP_TITLE = 'ADO Team Explorer'
 
@@ -14,6 +14,7 @@ const APP_VIEW_LABELS: Record<AppView, string> = {
   'pull-requests': 'Pull requests',
   backlog: 'Backlog',
   tests: 'Tests',
+  pipelines: 'Pipelines',
 }
 
 export function getAppViewTitle(view: AppView): string {
@@ -40,6 +41,9 @@ function getViewFromHash(hash: string): AppView {
 
   if (hash === '#tests') {
     return 'tests'
+  }
+  if (hash === '#pipelines') {
+    return 'pipelines'
   }
 
   if (hash === '#pull-requests') {

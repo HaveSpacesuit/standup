@@ -26,15 +26,19 @@ export function shouldRecordTeamSync({
 
 /** Relative sync label such as "Synced just now" or "Synced 5m ago". */
 export function formatSyncedLabel(syncedAt: number, now = Date.now()): string {
-  const minutes = Math.floor(Math.max(now - syncedAt, 0) / 60_000)
+  return `Synced ${formatTimeAgo(syncedAt, now)}`
+}
+
+export function formatTimeAgo(time: number, now = Date.now()): string {
+  const minutes = Math.floor(Math.max(now - time, 0) / 60_000)
   if (minutes === 0) {
-    return 'Synced just now'
+    return 'just now'
   }
 
   if (minutes < 60) {
-    return `Synced ${minutes}m ago`
+    return `${minutes}m ago`
   }
 
   const hours = Math.floor(minutes / 60)
-  return hours < 24 ? `Synced ${hours}h ago` : `Synced ${Math.floor(hours / 24)}d ago`
+  return hours < 24 ? `${hours}h ago` : `${Math.floor(hours / 24)}d ago`
 }

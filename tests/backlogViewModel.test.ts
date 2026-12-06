@@ -174,7 +174,7 @@ test('Refresh on the Backlog view queries the bugs and the work item metadata ag
   assert.equal(result().backlogBugsError, null)
 })
 
-for (const view of ['development', 'qa-activity', 'tests']) {
+for (const view of ['development', 'qa-activity', 'tests', 'pipelines']) {
   test(`the ${view} view never queries the backlog`, async (t) => {
     const api = mockAzureDevOps(t, { bugs: [dataLoss] })
     const result = await renderBoard(t, view)

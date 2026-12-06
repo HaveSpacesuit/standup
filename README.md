@@ -121,7 +121,7 @@ The default view is a standup-style Kanban board that:
 
 All settings/options dialogs use **Save** to apply pending changes and close. **Cancel**, Escape,
 or clicking outside the dialog discards the entire draft; reopening starts from the applied settings.
-This includes global Settings and Development, QA, Triage, Queries, Backlog, and Test options. Editing options
+This includes global Settings and Development, QA, Triage, Queries, Backlog, Test, and Pipeline options. Editing options
 does not change the current view or persist settings until Save.
 
 In Development options, a tag rule's typed match updates the draft once typing pauses, on Enter,
@@ -252,7 +252,7 @@ another page. The setting, last page, and each page's last view are saved in thi
 
 Settings > Display > **Auto-refresh current page** is off by default. When enabled, its interval defaults to
 15 minutes and accepts positive whole minutes. Both choices are saved in local storage (`standup:auto-refresh`),
-not in team exports. Development, Quality Assurance, Triage, Queries, Pull requests, Backlog, and Tests each use their own last-refresh time
+not in team exports. Development, Quality Assurance, Triage, Queries, Pull requests, Backlog, Tests, and Pipelines each use their own last-refresh time
 (per team where applicable). Only the current page refreshes when its data reaches that age; navigating to a
 page with older data refreshes it on entry. Manual refresh resets that page's clock, and an in-progress load
 is never overlapped. Failed automatic refreshes retain the normal error display and wait an interval before
@@ -903,6 +903,14 @@ on its health tile and in chart tooltips; leave it blank to use the default.
 
 Run the Tests data regression tests with `node --experimental-strip-types --test tests/*.test.ts`.
 
+### Pipelines view
+
+**Pipelines** (`#pipelines`), directly below **Tests** (`#tests`), tracks build and deployment outcomes across projects. Open **Pipeline options**, enter the organization and project, then select a build/YAML definition or a classic release definition and deployment stage. Choose **Add run watch**, then **Save**. Each watch can have a custom name; the arrows set its position. New watches go at the end. Run watches and test stages remain independent, including those saved before the pages were separated.
+
+The table shows the last ten completed, non-canceled results from oldest to latest. An empty square means passed, a dot means passed with warnings, and a cross means failed. Only a current failure tints the row; it never changes the order. The last column shows when the run finished and, when relevant, a failure streak or recovery. No completed result and a failed lookup are distinct from a pass.
+
+Select the pipeline name for the definition's run history in Azure DevOps, or a square for that particular run. Use **Failure details** beside the latest status to inspect any failed run in the strip without leaving the app. It reads the build timeline or the selected classic deployment attempt's phase/task issues on demand. When Azure DevOps provides no error message, the dialog says so and offers the run link; it does not download full logs. Build watches need **Build (Read)**, and classic release watches need **Release (Read)**. Neither requires Test Management access.
+
 ### Editing work items
 
 Work items can be edited and reloaded where they are listed: Development (Developers and Sprint),
@@ -1056,7 +1064,7 @@ Each team profile includes the Azure DevOps organization, project, area path, it
 src/
   App.tsx                  # top-level app shell and persistence
   ado/                     # Azure DevOps API helpers and query logic
-  features/standup/        # board, QA, Triage, Queries, Backlog, Tests, and team-management UI
+  features/standup/        # board, QA, Triage, Queries, Backlog, Tests, Pipelines, and team-management UI
   adoAuth.ts               # PAT storage and validation
   appSettings.ts           # persisted app settings and team profiles
   teamDataTransfer.ts      # team export/import helpers
@@ -1200,7 +1208,7 @@ Unreadable saved team profiles or QA options produce a recovery warning. Only re
 - board toggles for work-item types and sprint scope
 - keyboard shortcut: / or Ctrl/Cmd + F focuses the quick filter on Development, Quality Assurance, Triage, Queries, Pull requests, and Backlog
 - keyboard shortcut: Ctrl + Up/Down cycles the Development member filter, or moves between speakers during a standup
-- navigation between Development, Quality Assurance, Triage, Queries, Pull requests, Backlog, and Tests pages
+- navigation between Development, Quality Assurance, Triage, Queries, Pull requests, Backlog, Tests, and Pipelines pages
 - the browser window title follows the current page, for example `ADO Team Explorer | Pull requests`
 
 ### Pull request behavior

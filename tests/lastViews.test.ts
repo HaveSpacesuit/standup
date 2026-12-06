@@ -97,7 +97,7 @@ test('unavailable storage never breaks loading or saving', () => {
 
 test('last page validates saved routes and round-trips independently of each page view', () => {
   assert.equal(loadLastPage(), null)
-  for (const page of ['development', 'qa-activity', 'triage', 'queries', 'backlog', 'tests', 'pull-requests']) {
+  for (const page of ['development', 'qa-activity', 'triage', 'queries', 'backlog', 'tests', 'pipelines', 'pull-requests']) {
     saveLastPage(page)
     assert.equal(loadLastPage(), page)
   }
@@ -123,7 +123,7 @@ async function renderPages(t: { after: (fn: () => unknown) => void }) {
   }
 }
 
-for (const page of ['development', 'qa-activity', 'triage', 'queries', 'backlog', 'tests']) {
+for (const page of ['development', 'qa-activity', 'triage', 'queries', 'backlog', 'tests', 'pipelines']) {
   test(`opening without a route restores ${page} for both navigation readers when enabled`, async (t) => {
     saveRememberLastView(true)
     saveLastPage(page)
@@ -196,6 +196,8 @@ test('the window title names the active page, including a restored one, and foll
   assert.equal(document.title, 'ADO Team Explorer | Tests')
 
   for (const [hash, title] of [
+    ['#pipelines', 'ADO Team Explorer | Pipelines'],
+    ['#tests', 'ADO Team Explorer | Tests'],
     ['#pull-requests', 'ADO Team Explorer | Pull requests'],
     ['#qa-activity', 'ADO Team Explorer | Quality Assurance'],
     ['#unknown', 'ADO Team Explorer | Development'],

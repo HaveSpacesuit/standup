@@ -48,6 +48,90 @@ after(async () => {
 const { Root } = await server.ssrLoadModule('@stratakit/mui')
 const { StandupContent } = await server.ssrLoadModule('/src/features/standup/components/StandupContent.tsx')
 
+test('Pipelines isolates saved watches from Tests, preserves display edits without refetching, and inspects failures on demand', async (t) => {
+  const build = { id: 'ci', orgName: 'example', projectName: 'Web', definitionId: 7, name: 'Web CI', kind: 'build', stageName: '__all__' }
+  const release = { ...build, id: 'release', projectName: 'Ops', name: 'Deploy', kind: 'release', stageName: 'QA', stageDefinitionId: 8 }
+  const testStages = JSON.stringify([{ ...build, id: 'tests', stageName: 'E2E' }])
+  const watchKey = 'standup:pipeline-run-watches'
+  storage.set(watchKey, JSON.stringify([build, release]))
+  storage.set('standup:test-pipelines', testStages)
+  const historyRequests: string[] = []
+  let detailRequests = 0
+  let inaccessible = false
+  const original = globalThis.fetch
+  t.mock.method(globalThis, 'fetch', async (input: URL, init?: RequestInit) => {
+    const url = new URL(input)
+    if (url.protocol !== 'https:') return original(input, init)
+    if (url.pathname.endsWith('/definitions')) return Response.json({ value: [] })
+    if (url.pathname.endsWith('/builds/4/timeline')) {
+      detailRequests++
+      return Response.json({ records: [{ id: 'stage', name: 'Package', result: 'failed', issues: [{ type: 'error', message: 'Missing manifest' }] }] })
+    }
+    historyRequests.push(url.pathname)
+    if (url.pathname.endsWith('/deployments')) return Response.json({ value: ['succeeded', 'failed'].map((deploymentStatus, i) => ({
+      id: i + 1, deploymentStatus, release: { id: 6 }, releaseEnvironment: { id: 3 }, lastModifiedOn: `2026-01-0${i + 1}T11:00:00Z`,
+    })) })
+    assert.equal(url.pathname, '/example/Web/_apis/build/builds')
+    assert.equal(url.searchParams.has('minTime'), false, 'Pipelines never reads the saved test-stage history')
+    if (inaccessible) return new Response(null, { status: 403 })
+    return Response.json({ value: ['failed', 'canceled', 'partiallySucceeded'].map((result, i) => ({
+      id: 4 + i, status: 'completed', result, finishTime: `2026-01-0${i + 1}T09:00:00Z`,
+    })) })
+  })
+  const doc = dom.window.document
+  const host = doc.createElement('div')
+  doc.body.append(host)
+  const root = createRoot(host)
+  t.after(async () => { await act(async () => root.unmount()); host.remove(); storage.clear() })
+  const props = { pat: 'test-only', defaultOrg: 'example', defaultProject: 'Web' }
+  await act(async () => root.render(createElement(Root, null, createElement(StandupContent, {
+    activeView: 'pipelines', teamAssignmentsPageProps: { selectedTeamId: '' }, testsPageProps: props, pipelinesPageProps: props,
+  }))))
+  const rows = () => [...host.querySelectorAll('tbody tr')]
+  const names = () => rows().map((row) => row.querySelector('th a')?.textContent)
+  const click = (node: Element | null | undefined) => act(async () => { assert.ok(node); (node as HTMLElement).click() })
+  const options = () => click(host.querySelector('[aria-label="Pipeline options"]'))
+  const dialog = () => doc.querySelector('[role="dialog"]')!
+  const action = (label: string) => click([...dialog().querySelectorAll('button')].find((b) => b.textContent === label))
+  assert.deepEqual(names(), ['Web CI', 'Deploy'], 'the failing watch stays where it was added')
+  assert.deepEqual([...host.querySelectorAll('thead th')].map((th) => th.textContent), ['Pipeline / source', 'Last 10 results →', 'Latest result'])
+  assert.match(rows()[0].textContent!, /Recovered · With warnings/)
+  assert.match(rows()[1].textContent!, /First after 1 pass/)
+  assert.equal(rows()[1].hasAttribute('data-failing'), true)
+  assert.equal(rows()[0].querySelectorAll('td a').length, 2, 'no square for the cancellation')
+  assert.equal(host.querySelector('aside, button[value="calendar"]'), null)
+  assert.equal(detailRequests, 0)
+  await click(host.querySelector('[aria-label="Failure details for Web CI"]'))
+  assert.match(dialog().textContent!, /PackageMissing manifest/)
+  assert.match(dialog().querySelector('a')!.href, /buildId=4/)
+  await action('Close')
+  assert.equal(detailRequests, 1)
+
+  const move = () => click(dialog().querySelector('[aria-label="Move Deploy · QA up"]'))
+  await options()
+  await move()
+  await action('Cancel')
+  assert.deepEqual(names(), ['Web CI', 'Deploy'])
+  await options()
+  await move()
+  assert.equal(doc.activeElement?.getAttribute('aria-label'), 'Move Deploy · QA down')
+  const customName = 'Delivery to the QA environment'
+  const input = dialog().querySelector<HTMLInputElement>('[aria-label="Custom name for Deploy · QA"]')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value')!.set!.call(input, customName)
+    input.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+  })
+  await action('Save')
+  assert.deepEqual(names(), [customName, 'Web CI'])
+  assert.equal(historyRequests.length, 2, 'name and order do not invalidate histories')
+  assert.deepEqual(JSON.parse(storage.get(watchKey)!).map((w: typeof build & { shortName?: string }) => [w.id, w.shortName]), [['release', customName], ['ci', undefined]])
+  assert.equal(storage.get('standup:test-pipelines'), testStages)
+  inaccessible = true
+  await click(host.querySelector('button[aria-label="Refresh"]'))
+  assert.match(rows()[1].textContent!, /Could not check:.*Last known: Passed/)
+  assert.doesNotMatch(rows()[0].textContent!, /Last known|Could not check/)
+})
+
 test('Tests retains data across team changes, honors active-page auto-refresh, and supports Refresh and PAT changes', async (t) => {
   let now = Date.now()
   t.mock.method(Date, 'now', () => now)

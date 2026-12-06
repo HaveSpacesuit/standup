@@ -100,6 +100,7 @@ for (const [view, label] of [
   ['pull-requests', 'Pull requests'],
   ['backlog', 'Backlog'],
   ['tests', 'Tests'],
+  ['pipelines', 'Pipelines'],
 ]) {
   test(`the ${view} view puts "${label}" in the window title`, (t) => {
     setup(t, { view })
@@ -212,6 +213,7 @@ for (const [hash, expectedView] of [
   ['backlog', 'backlog'],
   ['queries', 'queries'],
   ['tests', 'tests'],
+  ['pipelines', 'pipelines'],
   ['pull-requests', 'pull-requests'],
   ['unknown-page', 'development'],
 ]) {

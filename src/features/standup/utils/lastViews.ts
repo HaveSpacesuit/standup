@@ -45,6 +45,7 @@ const RESTORABLE_PAGES: Record<AppView, true> = {
   'pull-requests': true,
   backlog: true,
   tests: true,
+  pipelines: true,
 }
 
 function isRestorablePage(value: string | null): value is AppView {

@@ -26,8 +26,10 @@ export function testPipelineSource(pipeline: TestPipeline): TestPipeline {
 }
 
 export const TEST_SHORT_NAME_MAX_LENGTH = 24
+export const RUN_WATCH_NAME_MAX_LENGTH = 128
 
 const STORAGE_KEY = 'standup:test-pipelines'
+const RUN_WATCHES_KEY = 'standup:pipeline-run-watches'
 const LOOKBACK_STORAGE_KEY = 'standup:test-lookback-days'
 const PASS_RATE_FILTER_STORAGE_KEY = 'standup:test-pass-rate-filter'
 const HEALTH_STORAGE_KEY = 'standup:test-health-options'
@@ -126,19 +128,35 @@ export function saveTestLookbackDays(days: number): void {
 }
 
 export function loadTestPipelines(): TestPipeline[] {
-  const stored = localStorage.getItem(STORAGE_KEY)
-  if (!stored) {
+  return readPipelineList(STORAGE_KEY, 'Tests pipelines')
+}
+
+export function loadRunWatches(): TestPipeline[] {
+  const watches = readPipelineList(RUN_WATCHES_KEY, 'pipeline run watches', RUN_WATCH_NAME_MAX_LENGTH)
+  if (watches.some((watch) => watch.kind === 'release' ? !watch.stageDefinitionId : watch.stageName !== ALL_TEST_STAGES)) {
+    throw new Error('Saved pipeline run watches are invalid. Select a whole build or a release stage.')
+  }
+  return watches
+}
+
+export function saveRunWatches(watches: TestPipeline[]): void {
+  localStorage.setItem(RUN_WATCHES_KEY, JSON.stringify(watches))
+}
+
+function readPipelineList(key: string, label: string, maxNameLength = TEST_SHORT_NAME_MAX_LENGTH): TestPipeline[] {
+  const stored = localStorage.getItem(key)
+  if (stored === null) {
     return []
   }
 
   const parsed: unknown = JSON.parse(stored)
   if (!Array.isArray(parsed)) {
-    throw new Error('Saved Tests pipelines are invalid. Correct or remove them from browser storage.')
+    throw new Error(`Saved ${label} are invalid. Correct or remove them from browser storage.`)
   }
 
   return parsed.map((value: unknown) => {
     if (!value || typeof value !== 'object') {
-      throw new Error('Saved Tests pipelines are invalid.')
+      throw new Error(`Saved ${label} are invalid.`)
     }
     const entry = value as Record<string, unknown>
     if (
@@ -150,9 +168,9 @@ export function loadTestPipelines(): TestPipeline[] {
       || typeof entry.name !== 'string' || !entry.name
       || typeof entry.stageName !== 'string' || !entry.stageName
       || (entry.stageDefinitionId !== undefined && (!Number.isSafeInteger(entry.stageDefinitionId) || (entry.stageDefinitionId as number) <= 0))
-      || (entry.shortName !== undefined && (typeof entry.shortName !== 'string' || entry.shortName.length > TEST_SHORT_NAME_MAX_LENGTH))
+      || (entry.shortName !== undefined && (typeof entry.shortName !== 'string' || entry.shortName.length > maxNameLength))
     ) {
-      throw new Error('Saved Tests pipelines are invalid.')
+      throw new Error(`Saved ${label} are invalid.`)
     }
     return entry as TestPipeline
   })

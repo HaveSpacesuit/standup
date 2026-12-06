@@ -32,6 +32,7 @@ import svgCategory from '@stratakit/icons/category.svg'
 import svgIssueReport from '@stratakit/icons/issue-report.svg'
 import svgFind from '@stratakit/icons/find.svg'
 import svgChartLine from '@stratakit/icons/chart-line.svg'
+import svgScriptStatus from '@stratakit/icons/script-status.svg'
 import svgBinder from '@stratakit/icons/binder.svg'
 import svgConfiguration from '@stratakit/icons/configuration.svg'
 import svgArrowDown from '@stratakit/icons/arrow-down.svg'
@@ -533,6 +534,15 @@ export function AppNavigationRail({
               style={{inlineSize: 'unset'}}
             />
           </NavigationRail.ListItem>
+          <NavigationRail.ListItem>
+            <NavigationRail.Anchor
+              href="#pipelines"
+              label="Pipelines"
+              icon={`${svgScriptStatus}#icon-large`}
+              active={activeView === 'pipelines'}
+              style={{inlineSize: 'unset'}}
+            />
+          </NavigationRail.ListItem>
         </NavigationRail.List>
         <NavigationRail.Footer>
           <NavigationRail.ListItem>
@@ -562,7 +572,7 @@ export function AppNavigationRail({
               App structure
             </Typography>
             <Typography variant="body-sm" color="text.secondary">
-              The app is organized around four main pages: Development, Quality Assurance, Backlog, and Tests.
+              Use the navigation rail to switch between pages.
             </Typography>
           </Box>
 
@@ -581,6 +591,9 @@ export function AppNavigationRail({
             </Typography>
             <Typography component="li" variant="body-sm">
               <strong>Tests</strong> charts e2e test pass rates across configured build and release pipeline stages.
+            </Typography>
+            <Typography component="li" variant="body-sm">
+              <strong>Pipelines</strong> shows the last ten build or deployment results for each pipeline you watch.
             </Typography>
             <Typography component="li" variant="body-sm">
               <strong>Settings</strong> stores Azure DevOps credentials, team configuration, and display preferences in browser storage.

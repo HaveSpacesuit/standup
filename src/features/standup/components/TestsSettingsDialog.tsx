@@ -1,20 +1,13 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import {
-  Alert, Autocomplete, Box, Button, Checkbox, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
-  FormControl, FormControlLabel, IconButton, InputLabel, MenuItem, Select, Stack, Tab, Tabs, TextField, Typography,
-  useMediaQuery,
+  Alert, Box, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle,
+  FormControlLabel, Stack, Tab, Tabs, TextField, Typography, useMediaQuery,
 } from '@mui/material'
-import { Icon } from '@stratakit/mui'
-import svgArrowDown from '@stratakit/icons/arrow-down.svg'
-import svgArrowUp from '@stratakit/icons/arrow-up.svg'
-import { AdoHttpClient } from '../../../ado/httpClient'
-import { listTestPipelineDefinitions, listTestStages, type Definition, type StageOption } from '../../../ado/testPipelinesApi'
 import {
-  TEST_SHORT_NAME_MAX_LENGTH, testLookbackStart, testStageLabel, validateTestHealthOptions, validateTestPassRateFilter,
-  type TestHealthOptions, type TestPassRateFilter, type TestPipeline, type TestPipelineKind, type TestSettings,
+  testLookbackStart, validateTestHealthOptions, validateTestPassRateFilter,
+  type TestHealthOptions, type TestPassRateFilter, type TestPipeline, type TestSettings,
 } from '../utils/testPipelines'
-import { defaultTestPipelineShortName } from '../utils/testHealth'
-import { testPipelineErrorMessage } from '../utils/testPipelineErrors'
+import { PipelineRegistrationEditor } from './PipelineRegistrationEditor'
 
 type Props = {
   open: boolean
@@ -33,9 +26,6 @@ const blurOnEnter = (event: KeyboardEvent<HTMLInputElement>) => {
   if (event.key === 'Enter') event.currentTarget.blur()
 }
 
-type MoveDirection = 'up' | 'down'
-const moveButtonId = (pipelineId: string, direction: MoveDirection) => `test-pipeline-move-${direction}-${pipelineId}`
-
 export function TestsSettingsDialog({
   open, onClose, pat, defaultOrg, defaultProject, pipelines: savedPipelines, onSave, lookbackDays, passRateFilter, healthOptions,
 }: Props) {
@@ -46,30 +36,9 @@ export function TestsSettingsDialog({
     if (validationAttempt > 0) contentRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus()
   }, [validationAttempt])
   const [pipelines, setPipelines] = useState(savedPipelines)
-  const [moved, setMoved] = useState<{ id: string; direction: MoveDirection } | null>(null)
-  // Moving a pipeline can detach its focused button or disable it at either end, so keep focus on that pipeline's move buttons.
-  useEffect(() => {
-    if (!moved) return
-    const opposite: MoveDirection = moved.direction === 'up' ? 'down' : 'up'
-    const target = [moved.direction, opposite]
-      .map((direction) => document.getElementById(moveButtonId(moved.id, direction)) as HTMLButtonElement | null)
-      .find((button) => button && !button.disabled)
-    target?.focus()
-  }, [moved])
   const [filterEnabled, setFilterEnabled] = useState(passRateFilter.enabled)
   const [saveError, setSaveError] = useState<string | null>(null)
   const [activeTab, setActiveTab] = useState(0)
-  const [orgName, setOrgName] = useState(defaultOrg)
-  const [projectName, setProjectName] = useState(defaultProject)
-  const [kind, setKind] = useState<TestPipelineKind>('build')
-  const [selectedDefinition, setSelectedDefinition] = useState<Definition | null>(null)
-  const [selectedStage, setSelectedStage] = useState<StageOption | null>(null)
-  const [definitionSearch, setDefinitionSearch] = useState('')
-  const [definitions, setDefinitions] = useState<Definition[]>([])
-  const [stages, setStages] = useState<StageOption[]>([])
-  const [loadingDefinitions, setLoadingDefinitions] = useState(false)
-  const [loadingStages, setLoadingStages] = useState(false)
-  const [error, setError] = useState<string | null>(null)
   const [lookbackInput, setLookbackInput] = useState(String(lookbackDays))
   const [lookbackError, setLookbackError] = useState<string | null>(null)
   const [thresholdInput, setThresholdInput] = useState(String(passRateFilter.threshold))
@@ -78,7 +47,6 @@ export function TestsSettingsDialog({
   const [staleError, setStaleError] = useState<string | null>(null)
   const [fewerInput, setFewerInput] = useState(String(healthOptions.fewerPercent))
   const [fewerError, setFewerError] = useState<string | null>(null)
-  const client = useMemo(() => pat ? new AdoHttpClient(pat) : null, [pat])
 
   useEffect(() => {
     if (open) {
@@ -87,11 +55,6 @@ export function TestsSettingsDialog({
       setFilterEnabled(passRateFilter.enabled)
       setSaveError(null)
       setValidationAttempt(0)
-      setOrgName(defaultOrg)
-      setProjectName(defaultProject)
-      setSelectedDefinition(null)
-      setSelectedStage(null)
-      setDefinitionSearch('')
       setStaleInput(String(healthOptions.staleDays))
       setFewerInput(String(healthOptions.fewerPercent))
       setStaleError(null)
@@ -115,11 +78,6 @@ export function TestsSettingsDialog({
       setFieldError(cause instanceof Error ? cause.message : String(cause))
       return false
     }
-  }
-
-  const updateShortName = (pipeline: TestPipeline, input: string) => {
-    const shortName = input || undefined
-    updatePipelinesDraft(pipelines.map((entry) => entry.id === pipeline.id ? { ...entry, shortName } : entry))
   }
 
   const checkPassRateFilter = () => {
@@ -149,21 +107,6 @@ export function TestsSettingsDialog({
     }
   }
 
-  const updatePipelinesDraft = (next: TestPipeline[]) => {
-    setPipelines(next)
-    setError(null)
-  }
-
-  const movePipeline = (id: string, direction: MoveDirection) => {
-    const index = pipelines.findIndex((entry) => entry.id === id)
-    const destination = index + (direction === 'up' ? -1 : 1)
-    if (index < 0 || destination < 0 || destination >= pipelines.length) return
-    const next = [...pipelines]
-    ;[next[index], next[destination]] = [next[destination], next[index]]
-    updatePipelinesDraft(next)
-    setMoved({ id, direction })
-  }
-
   const handleSave = () => {
     const validLookback = checkLookback()
     const validFilter = checkPassRateFilter()
@@ -185,79 +128,6 @@ export function TestsSettingsDialog({
       return
     }
     onClose()
-  }
-
-  useEffect(() => {
-    setDefinitions([])
-    setSelectedDefinition(null)
-    setSelectedStage(null)
-    setStages([])
-    if (!open || !client || !orgName.trim() || !projectName.trim()) {
-      setLoadingDefinitions(false)
-      return
-    }
-    const controller = new AbortController()
-    setLoadingDefinitions(true)
-    setError(null)
-    const timer = setTimeout(() => {
-      listTestPipelineDefinitions(client, orgName.trim(), projectName.trim(), kind, controller.signal, definitionSearch)
-        .then(setDefinitions)
-        .catch((cause: unknown) => {
-          if (!controller.signal.aborted) setError(testPipelineErrorMessage(cause))
-        })
-        .finally(() => {
-          if (!controller.signal.aborted) setLoadingDefinitions(false)
-        })
-    }, 300)
-    return () => {
-      clearTimeout(timer)
-      controller.abort()
-    }
-  }, [open, client, orgName, projectName, kind, definitionSearch])
-
-  useEffect(() => {
-    if (!open || !client || !selectedDefinition) {
-      return
-    }
-    const controller = new AbortController()
-    setStages([])
-    setSelectedStage(null)
-    setLoadingStages(true)
-    setError(null)
-    listTestStages(client, { orgName: orgName.trim(), projectName: projectName.trim(), kind, definitionId: selectedDefinition.id }, controller.signal)
-      .then(setStages)
-      .catch((cause: unknown) => {
-        if (!controller.signal.aborted) setError(testPipelineErrorMessage(cause))
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoadingStages(false)
-      })
-    return () => controller.abort()
-  }, [open, client, orgName, projectName, kind, selectedDefinition])
-
-  const addPipeline = () => {
-    if (!selectedDefinition || !selectedStage) {
-      return
-    }
-    const pipeline: TestPipeline = {
-      id: crypto.randomUUID(), orgName: orgName.trim(), projectName: projectName.trim(),
-      kind, definitionId: selectedDefinition.id, name: selectedDefinition.name, stageName: selectedStage.name,
-      stageDefinitionId: selectedStage.definitionId,
-    }
-    if (pipelines.some((entry) => entry.orgName === pipeline.orgName
-      && entry.projectName === pipeline.projectName && entry.kind === kind
-      && entry.definitionId === selectedDefinition.id
-      && (selectedStage.definitionId
-        ? entry.stageDefinitionId === selectedStage.definitionId
-        : entry.stageName === selectedStage.name))) {
-      setError('This pipeline and stage are already configured.')
-      return
-    }
-    updatePipelinesDraft([...pipelines, pipeline])
-    setSelectedDefinition(null)
-    setSelectedStage(null)
-    setStages([])
-    setDefinitionSearch('')
   }
 
   return (
@@ -303,9 +173,7 @@ export function TestsSettingsDialog({
               setLookbackError(null)
             }}
             onBlur={checkLookback}
-            onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => {
-              if (event.key === 'Enter') event.currentTarget.blur()
-            }}
+            onKeyDown={blurOnEnter}
             error={Boolean(lookbackError)}
             helperText={lookbackError ?? 'Query test results from this many days ago through today.'}
             slotProps={{ htmlInput: { min: 1, step: 1 } }}
@@ -327,9 +195,7 @@ export function TestsSettingsDialog({
               setThresholdError(null)
             }}
             onBlur={checkPassRateFilter}
-            onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => {
-              if (event.key === 'Enter') event.currentTarget.blur()
-            }}
+            onKeyDown={blurOnEnter}
             error={Boolean(thresholdError)}
             helperText={thresholdError ?? 'Exclude chart points with a pass rate less than or equal to this percentage (0–100).'}
             slotProps={{ htmlInput: { min: 0, max: 100, step: 'any' } }}
@@ -365,120 +231,10 @@ export function TestsSettingsDialog({
           />
         </Stack>
         )}
-        {activeTab === 1 && (
-        <Stack role="tabpanel" id="tests-pipelines-panel" aria-labelledby="tests-pipelines-tab" spacing={2} sx={{ pt: 1 }}>
-          <Typography variant="body-sm" color="text.secondary">
-            The Tests page shows pipelines in this order. To add one, choose a pipeline and the stage that publishes its e2e test results.
-          </Typography>
-          {error && <Alert severity="error">{error}</Alert>}
-          {!pat && <Alert severity="warning">Add a PAT with Test Management (Read), Build (Read), and Release (Read) access in app Settings.</Alert>}
-          {pipelines.map((entry, index) => {
-            const shortNameId = `test-pipeline-short-name-${entry.id}`
-            const label = `${entry.name} · ${testStageLabel(entry.stageName)}`
-            return (
-              <Box key={entry.id} sx={{ display: 'flex', flexDirection: 'column', gap: 1, borderBottom: 1, borderColor: 'divider', pb: 1 }}>
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                  <Typography variant="body-sm" sx={{ flex: 1, minWidth: 0 }}>
-                    {label} ({entry.kind}, {entry.orgName}/{entry.projectName})
-                  </Typography>
-                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flexShrink: 0 }}>
-                    <IconButton
-                      id={moveButtonId(entry.id, 'up')}
-                      size="small"
-                      label={`Move ${label} up`}
-                      disabled={index === 0}
-                      onClick={() => movePipeline(entry.id, 'up')}
-                    >
-                      <Icon href={svgArrowUp} />
-                    </IconButton>
-                    <IconButton
-                      id={moveButtonId(entry.id, 'down')}
-                      size="small"
-                      label={`Move ${label} down`}
-                      disabled={index === pipelines.length - 1}
-                      onClick={() => movePipeline(entry.id, 'down')}
-                    >
-                      <Icon href={svgArrowDown} />
-                    </IconButton>
-                    <Button color="error" size="small" onClick={() => updatePipelinesDraft(pipelines.filter((item) => item.id !== entry.id))}>Remove</Button>
-                  </Box>
-                </Box>
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-                  <Typography variant="body-sm" color="text.secondary" render={<label htmlFor={shortNameId} />}>Short name</Typography>
-                  <TextField
-                    id={shortNameId}
-                    size="small"
-                    value={entry.shortName ?? ''}
-                    placeholder={defaultTestPipelineShortName(entry.name)}
-                    onChange={(event) => updateShortName(entry, event.target.value)}
-                    onKeyDown={blurOnEnter}
-                    slotProps={{ htmlInput: { maxLength: TEST_SHORT_NAME_MAX_LENGTH, 'aria-label': `Short name for ${label}` } }}
-                    sx={{ width: 150, flexShrink: 0 }}
-                  />
-                </Box>
-              </Box>
-            )
-          })}
-          <TextField label="Organization" value={orgName} onChange={(event) => setOrgName(event.target.value)} />
-          <TextField label="Project" value={projectName} onChange={(event) => setProjectName(event.target.value)} />
-          <FormControl fullWidth>
-            <InputLabel id="test-kind-label">Pipeline type</InputLabel>
-            <Select labelId="test-kind-label" label="Pipeline type" value={kind} onChange={(event) => {
-              setKind(event.target.value as TestPipelineKind)
-              setDefinitionSearch('')
-            }}>
-              <MenuItem value="build">Build / YAML pipeline</MenuItem>
-              <MenuItem value="release">Classic release pipeline</MenuItem>
-            </Select>
-          </FormControl>
-          <Autocomplete
-            options={definitions}
-            value={selectedDefinition}
-            onChange={(_event, value) => {
-              setSelectedDefinition(value)
-              setSelectedStage(null)
-              setStages([])
-            }}
-            onInputChange={(_event, value, reason) => {
-              if (reason === 'input' || reason === 'clear') {
-                setDefinitionSearch(value)
-                setSelectedDefinition(null)
-                setSelectedStage(null)
-                setStages([])
-              }
-            }}
-            getOptionLabel={(option) => option.name}
-            isOptionEqualToValue={(option, value) => option.id === value.id}
-            filterOptions={(options) => options}
-            loading={loadingDefinitions}
-            disabled={!client || !orgName.trim() || !projectName.trim()}
-            renderInput={(params) => <TextField {...params} label="Pipeline" placeholder="Type to search pipelines" />}
-          />
-          {loadingDefinitions && <Typography variant="body-sm">Loading pipelines… <CircularProgress size={16} /></Typography>}
-          {!loadingDefinitions && definitions.length === 100 && (
-            <Typography variant="body-sm" color="text.secondary">Showing the first 100 matches. Type a name to search more pipelines.</Typography>
-          )}
-          {!loadingDefinitions && client && definitions.length === 0 && orgName.trim() && projectName.trim() && !error
-            && <Typography variant="body-sm" color="text.secondary">No pipelines found in this project.</Typography>}
-          <Autocomplete
-            options={stages}
-            value={selectedStage}
-            onChange={(_event, value) => setSelectedStage(value)}
-            getOptionLabel={(stage) =>
-              `${testStageLabel(stage.name)}${stage.resultCount !== null ? ` · ${stage.resultCount} tests in latest run` : ''}`}
-            isOptionEqualToValue={(option, value) =>
-              option.definitionId !== undefined && value.definitionId !== undefined
-                ? option.definitionId === value.definitionId
-                : option.name === value.name}
-            disabled={!selectedDefinition || loadingStages || stages.length === 0}
-            renderInput={(params) => <TextField {...params} label="Test stage" placeholder="Type to filter stages" />}
-          />
-          {loadingStages && <Typography variant="body-sm">Loading stages… <CircularProgress size={16} /></Typography>}
-          {!loadingStages && selectedDefinition && stages.length === 0 && !error
-            && <Alert severity="info">No stages found. Run this pipeline and publish test results to Azure DevOps first.</Alert>}
-          <Button variant="outlined" disabled={!selectedDefinition || !selectedStage || !pat} onClick={addPipeline}>Add pipeline</Button>
-        </Stack>
-        )}
+          <Box role="tabpanel" id="tests-pipelines-panel" aria-labelledby="tests-pipelines-tab" hidden={activeTab !== 1}>
+            {open && <PipelineRegistrationEditor mode="tests" pat={pat} defaultOrg={defaultOrg} defaultProject={defaultProject}
+              pipelines={pipelines} onChange={setPipelines} />}
+          </Box>
         </Box>
       </DialogContent>
       {saveError ? <Alert severity="error" role="alert">{saveError}</Alert> : null}

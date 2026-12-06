@@ -1,5 +1,6 @@
 import type { AdoRequestClient, AdoRequestOptions } from './httpClient'
 import { mapWithConcurrency } from './concurrency'
+import { historyPages } from './historyPages'
 import { ALL_TEST_STAGES, type TestPipeline, type TestPipelineKind } from '../features/standup/utils/testPipelines'
 import { testLookbackStart } from '../features/standup/utils/testPipelines'
 
@@ -97,20 +98,7 @@ export async function listTestPipelineDefinitions(
 
 async function listHistoryPages<T>(client: AdoRequestClient, options: AdoRequestOptions, label: string): Promise<T[]> {
   const items: T[] = []
-  let continuationToken: string | null = null
-  const visited = new Set<string>()
-  do {
-    const page: { data: List<T>; continuationToken: string | null } = await client.requestPage<List<T>>({
-      ...options,
-      params: { ...options.params, continuationToken: continuationToken ?? undefined },
-    })
-    items.push(...page.data.value)
-    continuationToken = page.continuationToken
-    if (continuationToken && visited.has(continuationToken)) {
-      throw new Error(`Azure DevOps repeated the ${label} history continuation token.`)
-    }
-    if (continuationToken) visited.add(continuationToken)
-  } while (continuationToken)
+  for await (const page of historyPages<T>(client, options, label)) items.push(...page)
   return items
 }
 

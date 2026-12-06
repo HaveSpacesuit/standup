@@ -1,10 +1,11 @@
 import { Alert, Box } from '@mui/material'
-import { useEffect, useState, type ComponentProps } from 'react'
+import { useEffect, useState, type ComponentProps, type ReactNode } from 'react'
 import type { AppView } from '../hooks/useAppNavigation'
 import { BacklogPage } from '../pages/BacklogPage'
 import { QualityAssurancePage } from '../pages/QualityAssurancePage'
 import { TeamAssignmentsPage } from '../pages/TeamAssignmentsPage'
 import { TestsPage } from '../pages/TestsPage'
+import { PipelinesPage } from '../pages/PipelinesPage'
 import { TriagePage } from '../pages/TriagePage'
 import { QueriesPage } from '../pages/QueriesPage'
 import { PullRequestsPage } from '../pages/PullRequestsPage'
@@ -22,8 +23,20 @@ type StandupContentProps = {
   backlogPageProps: ComponentProps<typeof BacklogPage>
   triagePageProps: ComponentProps<typeof TriagePage>
   testsPageProps: ComponentProps<typeof TestsPage>
+  pipelinesPageProps: ComponentProps<typeof PipelinesPage>
   queriesPageProps: QueriesPageProps
   pullRequestsPageProps: ComponentProps<typeof PullRequestsPage>
+}
+
+function RetainedPage({ active, resetKey, children }: { active: boolean; resetKey: AppView; children: ReactNode }) {
+  const [visited, setVisited] = useState(active)
+  useEffect(() => { if (active) setVisited(true) }, [active])
+  if (!visited && !active) return null
+  return (
+    <Box hidden={!active} sx={{ flex: 1, minHeight: 0, display: active ? 'flex' : 'none', flexDirection: 'column' }}>
+      <ContentErrorBoundary resetKey={resetKey}>{children}</ContentErrorBoundary>
+    </Box>
+  )
 }
 
 export function StandupContent({
@@ -34,14 +47,10 @@ export function StandupContent({
   backlogPageProps,
   triagePageProps,
   testsPageProps,
+  pipelinesPageProps,
   queriesPageProps,
   pullRequestsPageProps,
 }: StandupContentProps) {
-  const [testsVisited, setTestsVisited] = useState(activeView === 'tests')
-  useEffect(() => {
-    if (activeView === 'tests') setTestsVisited(true)
-  }, [activeView])
-
   return (
     <Box sx={{ flex: 1, minWidth: 0, minHeight: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
       {teamProfilesUnreadable ? (
@@ -66,16 +75,12 @@ export function StandupContent({
           <PullRequestsPage key={pullRequestsPageProps.selectedTeamId} {...pullRequestsPageProps} />
         ) : null}
       </ContentErrorBoundary>
-      {(testsVisited || activeView === 'tests') && (
-        <Box
-          hidden={activeView !== 'tests'}
-          sx={{ flex: 1, minHeight: 0, display: activeView === 'tests' ? 'flex' : 'none', flexDirection: 'column' }}
-        >
-          <ContentErrorBoundary resetKey={activeView}>
-            <TestsPage {...testsPageProps} isActive={activeView === 'tests'} />
-          </ContentErrorBoundary>
-        </Box>
-      )}
+      <RetainedPage active={activeView === 'tests'} resetKey={activeView}>
+        <TestsPage {...testsPageProps} isActive={activeView === 'tests'} />
+      </RetainedPage>
+      <RetainedPage active={activeView === 'pipelines'} resetKey={activeView}>
+        <PipelinesPage {...pipelinesPageProps} isActive={activeView === 'pipelines'} />
+      </RetainedPage>
     </Box>
   )
 }

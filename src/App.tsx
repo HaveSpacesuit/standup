@@ -147,6 +147,13 @@ function App({ colorScheme, onToggleColorScheme }: AppProps) {
   const assignmentOptions = assignmentOptionsByTeam[selectedTeamId] ?? createDefaultAssignmentOptions()
   const backlogOptions = backlogOptionsByTeam[selectedTeamId] ?? createDefaultBacklogOptions()
   const patCreationUrl = buildPatCreationUrl(resolvePatOrganization(teamProfiles))
+  const selectedProfile = teamProfiles.find((team) => team.id === selectedTeamId)
+  const pipelinesPageProps = {
+    pat: storedPatState?.pat ?? null,
+    autoRefresh,
+    defaultOrg: selectedProfile?.orgName ?? '',
+    defaultProject: selectedProfile?.projectName ?? '',
+  }
 
   const handleQaOptionsChange = (next: QaOptions) => {
     setQaOptionsForTeam(selectedTeamId, next)
@@ -241,14 +248,8 @@ function App({ colorScheme, onToggleColorScheme }: AppProps) {
       <StandupContent
         activeView={activeView}
         teamProfilesUnreadable={teamProfilesUnreadable}
-        testsPageProps={{
-          pat: storedPatState?.pat ?? null,
-          autoRefresh,
-          defaultOrg: teamProfiles.find((team) => team.id === selectedTeamId)?.orgName ?? '',
-          defaultProject: teamProfiles.find((team) => team.id === selectedTeamId)?.projectName ?? '',
-          teamIterations,
-          rememberLastView,
-        }}
+        pipelinesPageProps={pipelinesPageProps}
+        testsPageProps={{ ...pipelinesPageProps, teamIterations, rememberLastView }}
         teamAssignmentsPageProps={{
           patConfigured,
           colorScheme,

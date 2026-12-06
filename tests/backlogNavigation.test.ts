@@ -26,6 +26,7 @@ const { Root } = await server.ssrLoadModule('@stratakit/mui')
 const { default: issueReportIcon } = await server.ssrLoadModule('@stratakit/icons/issue-report.svg')
 const { default: gitMergeIcon } = await server.ssrLoadModule('@stratakit/icons/git-merge.svg')
 const { default: chartLineIcon } = await server.ssrLoadModule('@stratakit/icons/chart-line.svg')
+const { default: scriptStatusIcon } = await server.ssrLoadModule('@stratakit/icons/script-status.svg')
 const { default: binderIcon } = await server.ssrLoadModule('@stratakit/icons/binder.svg')
 const { AppNavigationRail } = await server.ssrLoadModule('/src/features/standup/components/AppNavigationRail.tsx')
 
@@ -109,6 +110,7 @@ test('the navigation rail places team pull requests between Queries and Backlog'
       ['Pull requests', '#pull-requests'],
       ['Backlog', '#backlog'],
       ['Tests', '#tests'],
+      ['Pipelines', '#pipelines'],
     ],
   )
 })
@@ -134,6 +136,12 @@ test('the Backlog link uses the issue-report (bug) icon', () => {
 test('the Tests link uses the chart-line icon', () => {
   const tests = renderNavigationAnchors('tests').find(({ label }) => label === 'Tests')
   assert.equal(tests?.icon, `${chartLineIcon}#icon-large`)
+})
+
+test('the Pipelines link uses the script-status icon', () => {
+  const pipelines = renderNavigationAnchors('pipelines').find(({ label }) => label === 'Pipelines')
+  assert.equal(pipelines?.icon, `${scriptStatusIcon}#icon-large`)
+  assert.equal(pipelines?.active, true)
 })
 
 test('the Backlog link is the only active link while the backlog view is shown', () => {
