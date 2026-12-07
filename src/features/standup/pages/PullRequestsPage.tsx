@@ -22,6 +22,7 @@ import {
   ToggleButtonGroup,
   Typography,
 } from '@mui/material'
+import { keyframes } from '@mui/material/styles'
 import { Icon } from '@stratakit/mui'
 import svgCloudSync from '@stratakit/icons/cloud-sync.svg'
 import svgGitMerge from '@stratakit/icons/git-merge.svg'
@@ -32,7 +33,8 @@ import svgSend from '@stratakit/icons/send.svg'
 import svgUser from '@stratakit/icons/user.svg'
 import svgUsers from '@stratakit/icons/users.svg'
 import type { TeamProfile } from '../../../appSettings'
-import type { AdoQueryEngine, PullRequestCompletion, TeamPullRequest } from '../../../ado/queryEngine'
+import type { AdoQueryEngine, PullRequestCompletion, TeamPullRequest, TeamPullRequestInboxResult } from '../../../ado/queryEngine'
+import { replaceTeamPullRequest } from '../../../ado/teamPullRequestInboxApi'
 import { workItemUrlFor } from '../../../ado/workItemPatch'
 import type { AutoRefreshOptions } from '../utils/autoRefresh'
 import { AppTooltip } from '../components/AppTooltip'
@@ -135,6 +137,24 @@ type PublishDraft = (pr: TeamPullRequest) => Promise<void>
 type ChangeReviewWait = (pr: TeamPullRequest, waiting: boolean) => void
 
 const subLineSx = { display: 'block', mt: 0.25, color: 'text.secondary', fontVariantNumeric: 'tabular-nums' } as const
+
+const rowSpinnerTurn = keyframes`
+  to { transform: rotate(360deg); }
+`
+
+// The theme stops spinners outright under reduced motion; this one is the row's only sign it is updating, so keep a
+// slow turn. MUI still holds the arc's length still.
+const rowSpinnerSx = {
+  flex: 'none',
+  '@media (prefers-reduced-motion: reduce)': {
+    animation: `${rowSpinnerTurn} 6s linear infinite`,
+  },
+} as const
+
+/** Identifies a row: PR IDs can repeat across repositories. */
+function rowKey(pr: Pick<TeamPullRequest, 'id' | 'repositoryId'>): string {
+  return `${pr.repositoryId}:${pr.id}`
+}
 
 // Pressed, it keeps StrataKit's active ghost-button look: accent icon on an accent glow.
 const reviewWaitToggleSx = {
@@ -305,9 +325,10 @@ function GatesCell({ pr }: { pr: TeamPullRequest }) {
  * What has to happen next and who does it, with buttons to publish a draft, queue expired required validations, complete,
  * or wait for more updates on a PR the user is reviewing.
  */
-function NextStepCell({ pr, currentUserId, onQueue, onPublish, onLoadMergeStrategies, onComplete, onReviewWait }: {
+function NextStepCell({ pr, currentUserId, reloading, onQueue, onPublish, onLoadMergeStrategies, onComplete, onReviewWait }: {
   pr: TeamPullRequest
   currentUserId?: string
+  reloading: boolean
   onQueue: QueueValidation
   onPublish: PublishDraft
   onLoadMergeStrategies: LoadMergeStrategies
@@ -322,10 +343,10 @@ function NextStepCell({ pr, currentUserId, onQueue, onPublish, onLoadMergeStrate
   const [publishDialogOpen, setPublishDialogOpen] = useState(false)
   const [publishing, setPublishing] = useState(false)
   const [publishError, setPublishError] = useState<string | null>(null)
-  // The row keeps showing the draft until the reload after publishing lands.
+  // The row keeps showing the draft until its reload after publishing lands.
   const [published, setPublished] = useState(false)
   const [completeDialogOpen, setCompleteDialogOpen] = useState(false)
-  // A completed PR leaves the list on reload, but a queued completion stays active while Azure DevOps merges it.
+  // A completed PR leaves the list when its row reloads, but a queued completion stays active while Azure DevOps merges it.
   const [completion, setCompletion] = useState<PullRequestCompletion | null>(null)
   // A queued check can still read as expired until Azure DevOps re-evaluates it; don't offer it twice.
   const queueable = step.queueChecks.filter((check) => !queuedIds.includes(check.evaluationId))
@@ -394,7 +415,11 @@ function NextStepCell({ pr, currentUserId, onQueue, onPublish, onLoadMergeStrate
           fontWeight: emphasized ? 600 : 400,
         }}
       >
-        <Box component="span" sx={{ display: 'inline-flex', flex: '0 0 auto', mt: '2px' }}><Icon href={step.iconHref} /></Box>
+        <Box component="span" sx={{ display: 'inline-flex', flex: '0 0 auto', mt: '2px' }}>
+          {reloading
+            ? <CircularProgress size={16} aria-label={`Updating PR ${pr.id}`} sx={rowSpinnerSx} />
+            : <Icon href={step.iconHref} />}
+        </Box>
         {step.tooltip && step.tooltip !== step.text ? (
           <AppTooltip title={step.tooltip} describeChild>
             <Box component="span" tabIndex={0} sx={stepTextSx}>{step.text}</Box>
@@ -524,7 +549,7 @@ function NextStepCell({ pr, currentUserId, onQueue, onPublish, onLoadMergeStrate
           </DialogActions>
         </Dialog>
       ) : null}
-      {/* A refresh that finds a newer push, a new vote, or a failing check closes the dialog along with the button. */}
+      {/* A reload that finds a newer push, a new vote, or a failing check closes the dialog along with the button. */}
       {completeDialogOpen && canComplete ? (
         <CompletePullRequestDialog
           pr={pr}
@@ -547,6 +572,7 @@ const PullRequestRow = memo(function PullRequestRow({
   projectName,
   currentUserId,
   attentionFacet,
+  reloading,
   onQueue,
   onPublish,
   onLoadMergeStrategies,
@@ -558,6 +584,8 @@ const PullRequestRow = memo(function PullRequestRow({
   projectName: string
   currentUserId?: string
   attentionFacet: PullRequestAttentionFacet | null
+  /** Being read again after an action on it. */
+  reloading: boolean
   onQueue: QueueValidation
   onPublish: PublishDraft
   onLoadMergeStrategies: LoadMergeStrategies
@@ -569,6 +597,7 @@ const PullRequestRow = memo(function PullRequestRow({
   return (
     <TableRow
       data-emphasis={attentionFacet ? (matches ? 'match' : 'dim') : undefined}
+      aria-busy={reloading || undefined}
       sx={{ '&:hover': { bgcolor: 'action.hover' }, '& > th, & > td': { verticalAlign: 'top' } }}
     >
       <PullRequestCell pr={pr} orgName={orgName} projectName={projectName} />
@@ -578,6 +607,7 @@ const PullRequestRow = memo(function PullRequestRow({
       <NextStepCell
         pr={pr}
         currentUserId={currentUserId}
+        reloading={reloading}
         onQueue={onQueue}
         onPublish={onPublish}
         onLoadMergeStrategies={onLoadMergeStrategies}
@@ -612,15 +642,14 @@ export function PullRequestsPage({
   }, [view])
   const [filter, setFilter] = useState('')
   const [refreshVersion, setRefreshVersion] = useState(0)
-  const [data, setData] = useState<Awaited<ReturnType<AdoQueryEngine['getTeamPullRequestInbox']>> | null>(null)
-  const [dataScope, setDataScope] = useState<string | null>(null)
+  const [loaded, setLoaded] = useState<{ scope: string; result: TeamPullRequestInboxResult } | null>(null)
   const [pending, setPending] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const team = teamOptions.find((option) => option.id === selectedTeamId)
   const scope = JSON.stringify([team?.id, team?.orgName, team?.projectName, team?.repoName, team?.teamName])
   const canLoad = patConfigured && Boolean(queryEngine && team)
   const loading = active && canLoad && pending
-  const currentData = dataScope === scope ? data : null
+  const currentData = loaded?.scope === scope ? loaded.result : null
   const syncedAt = currentData?.syncedAt ?? null
 
   useEffect(() => {
@@ -631,9 +660,7 @@ export function PullRequestsPage({
     setError(null)
     queryEngine.getTeamPullRequestInbox(team, controller.signal, { forceRefresh: refreshVersion > 0 })
       .then((result) => {
-        if (cancelled) return
-        setData(result)
-        setDataScope(scope)
+        if (!cancelled) setLoaded({ scope, result })
       })
       .catch((reason: unknown) => {
         if (cancelled || controller.signal.aborted) return
@@ -702,6 +729,36 @@ export function PullRequestsPage({
     return leftOpened === rightOpened ? 0 : leftOpened < rightOpened ? -1 : 1
   }), [filteredItems])
 
+  // Rows being read again after an action on them, with how many reads each has in flight.
+  const [reloadingRows, setReloadingRows] = useState<ReadonlyMap<string, number>>(() => new Map())
+  const inboxTeamId = currentData?.teamId
+  /** Reads the PR again and swaps its row in, or takes it off once the inbox no longer lists it; the page reloads if that fails. */
+  const reloadRow = useCallback(async (pr: TeamPullRequest) => {
+    if (!queryEngine || !team || !inboxTeamId) {
+      refresh()
+      return
+    }
+    const key = rowKey(pr)
+    const requestScope = scope
+    setReloadingRows((current) => new Map(current).set(key, (current.get(key) ?? 0) + 1))
+    try {
+      const row = await queryEngine.reloadTeamPullRequest(team, pr, { teamId: inboxTeamId, currentUserId })
+      setLoaded((current) => current?.scope === requestScope
+        ? { ...current, result: replaceTeamPullRequest(current.result, pr, row) }
+        : current)
+    } catch {
+      refresh()
+    } finally {
+      setReloadingRows((current) => {
+        const next = new Map(current)
+        const remaining = (current.get(key) ?? 1) - 1
+        if (remaining > 0) next.set(key, remaining)
+        else next.delete(key)
+        return next
+      })
+    }
+  }, [currentUserId, inboxTeamId, queryEngine, refresh, scope, team])
+
   const queueValidation = useCallback<QueueValidation>(async (pr, checks) => {
     if (!queryEngine || !team) throw new Error('Select a team before queueing validation.')
     const outcome: QueueOutcome = { queued: [], failed: [] }
@@ -713,15 +770,15 @@ export function PullRequestsPage({
         outcome.failed.push({ check, message: reason instanceof Error ? reason.message : 'Unable to queue this validation.' })
       }
     }
-    if (outcome.queued.length) refresh()
+    if (outcome.queued.length) void reloadRow(pr)
     return outcome
-  }, [queryEngine, refresh, team])
+  }, [queryEngine, reloadRow, team])
 
   const publishDraft = useCallback<PublishDraft>(async (pr) => {
     if (!queryEngine || !team) throw new Error('Select a team before publishing a draft.')
     await queryEngine.publishDraftPullRequest(team, pr)
-    refresh()
-  }, [queryEngine, refresh, team])
+    void reloadRow(pr)
+  }, [queryEngine, reloadRow, team])
 
   const loadMergeStrategies = useCallback<LoadMergeStrategies>(async (pr, signal) => {
     if (!queryEngine || !team) throw new Error('Select a team before completing a PR.')
@@ -731,9 +788,9 @@ export function PullRequestsPage({
   const completePr = useCallback<CompletePr>(async (pr, options) => {
     if (!queryEngine || !team) throw new Error('Select a team before completing a PR.')
     const completion = await queryEngine.completePullRequest(team, pr, options)
-    refresh()
+    void reloadRow(pr)
     return completion
-  }, [queryEngine, refresh, team])
+  }, [queryEngine, reloadRow, team])
 
   return (
     <Box sx={{ flex: 1, minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
@@ -875,12 +932,13 @@ export function PullRequestsPage({
               <TableBody component={StableTableBody}>
                 {sortedItems.map((pr) => (
                   <PullRequestRow
-                    key={`${pr.repositoryId}:${pr.id}`}
+                    key={rowKey(pr)}
                     pr={pr}
                     orgName={team?.orgName ?? ''}
                     projectName={team?.projectName ?? ''}
                     currentUserId={currentData?.currentUserId}
                     attentionFacet={attentionFacet}
+                    reloading={reloadingRows.has(rowKey(pr))}
                     onQueue={queueValidation}
                     onPublish={publishDraft}
                     onLoadMergeStrategies={loadMergeStrategies}

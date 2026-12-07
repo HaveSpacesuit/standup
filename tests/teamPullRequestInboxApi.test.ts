@@ -4,7 +4,7 @@ import { createServer } from 'vite'
 
 const server = await createServer({ configFile: false, server: { middlewareMode: true, ws: false } })
 after(() => server.close())
-const { completePullRequest, fetchAllowedMergeStrategies, fetchTeamPullRequestInbox, publishDraftPullRequest, requeueExpiredPullRequestBuild } = await server.ssrLoadModule('/src/ado/teamPullRequestInboxApi.ts')
+const { completePullRequest, fetchAllowedMergeStrategies, fetchTeamPullRequest, fetchTeamPullRequestInbox, publishDraftPullRequest, replaceTeamPullRequest, requeueExpiredPullRequestBuild } = await server.ssrLoadModule('/src/ado/teamPullRequestInboxApi.ts')
 const { AdoWriteError } = await server.ssrLoadModule('/src/ado/httpClient.ts')
 const { isReadyForCurrentUser } = await server.ssrLoadModule('/src/features/standup/utils/teamPullRequestViews.ts')
 const { AdoQueryEngine } = await server.ssrLoadModule('/src/ado/queryEngine.ts')
@@ -525,6 +525,126 @@ test('my own active PRs outside the review queue, including drafts, are added on
   assert.equal(calls.filter((call) => call.path.endsWith('/policy/evaluations')).length, 3)
   assert.equal(calls.some((call) => call.path.includes('/graph/')), false)
   assert.equal(result.groupMembershipUnavailable, false)
+})
+
+test('a reloaded PR is read fresh, keeps its listed group assignments, and leaves the inbox once it would not be listed', async () => {
+  const calls: Array<{ method?: string; path: string }> = []
+  let current: Record<string, unknown> = {}
+  const client = {
+    async request<T>(options: { method?: string; path: string }): Promise<T> {
+      calls.push(options)
+      if (options.path.toLowerCase() === '/project/_apis/git/repositories/repo-id/pullrequests/3') return current as T
+      if (options.path.endsWith('/pullRequests/3/workitems')) return { value: [{ id: '7' }] } as T
+      if (options.path === '/_apis/wit/workitemsbatch') return { value: [{ id: 7, fields: { 'System.Title': 'Story', 'System.WorkItemType': 'User Story' } }] } as T
+      if (options.path === '/_apis/wit/workitemicons') return { value: [] } as T
+      if (/\/(policy\/evaluations|threads)$/.test(options.path)) return { value: [] } as T
+      throw new Error(`Unexpected request: ${options.path}`)
+    },
+  }
+  const inbox = { teamId, currentUserId: 'Me' }
+  const listed = {
+    id: 3, repositoryId: 'REPO-ID', isDraft: true, outsideReviewQueue: true,
+    reviewers: [{ id: 'reviewer-group', isContainer: true, vote: 0, descriptor: 'review-group-descriptor', assignedToCurrentUserGroup: true }],
+  }
+  const fresh = (extra: Record<string, unknown> = {}) => ({
+    pullRequestId: 3, title: 'Published', status: 'active', isDraft: false,
+    repository: { id: 'repo-id', name: 'SharePortal', project: { id: 'project-id' } },
+    createdBy: { id: 'me', displayName: 'Me' },
+    reviewers: [
+      { id: teamId.toUpperCase(), isContainer: true, vote: 0 },
+      { id: 'Reviewer-Group', isContainer: true, vote: 0 },
+    ],
+    _links: { web: { href: 'https://dev.azure.com/org/project/_git/repo/pullrequest/3' } },
+    ...extra,
+  })
+
+  current = fresh()
+  const row = await fetchTeamPullRequest(client, team, listed, inbox)
+  assert.equal(row.title, 'Published')
+  assert.equal(row.isDraft, false)
+  assert.equal(row.outsideReviewQueue, undefined, 'publishing put the configured team on it')
+  assert.deepEqual(row.reviewers.map((reviewer: { assignedToConfiguredTeam?: boolean; assignedToCurrentUserGroup?: boolean; descriptor?: string }) =>
+    [reviewer.assignedToConfiguredTeam, reviewer.assignedToCurrentUserGroup, reviewer.descriptor]), [
+    [true, undefined, undefined],
+    [undefined, true, 'review-group-descriptor'],
+  ])
+  assert.deepEqual(row.linkedWorkItems.map((item: { id: number; title?: string }) => [item.id, item.title]), [[7, 'Story']])
+  assert.equal(calls.some((call) => /\/graph\/|\/pullrequests$|\/_apis\/projects\//.test(call.path)), false, 'nothing but this PR is read again')
+
+  current = fresh({ reviewers: [] })
+  assert.equal((await fetchTeamPullRequest(client, team, listed, inbox)).outsideReviewQueue, true, 'my own PR stays listed outside the queue')
+  for (const gone of [
+    fresh({ status: 'completed' }),
+    fresh({ reviewers: [], createdBy: { id: 'colleague' } }),
+    fresh({ repository: { id: 'other-repo', name: 'Other' } }),
+  ]) {
+    current = gone
+    calls.length = 0
+    assert.equal(await fetchTeamPullRequest(client, team, listed, inbox), null)
+    assert.equal(calls.length, 1, 'a PR that would not be listed is not enriched')
+  }
+  await assert.rejects(fetchTeamPullRequest(client, team, { ...listed, repositoryId: undefined }, inbox), /repository/)
+})
+
+test('replacing a PR swaps or removes only that row, telling apart equal IDs in other repositories', () => {
+  const inbox = {
+    teamId, currentUserId: 'me', syncedAt: 1, currentUserUnavailable: false, groupMembershipUnavailable: false,
+    items: [{ id: 1, repositoryId: 'repo-id', title: 'one' }, { id: 2, repositoryId: 'repo-id', title: 'two' }, { id: 1, repositoryId: 'other', title: 'elsewhere' }],
+  }
+  const titles = (result: { items: Array<{ title: string }> }) => result.items.map((item) => item.title)
+  const replaced = replaceTeamPullRequest(inbox, { id: 1, repositoryId: 'REPO-ID' }, { id: 1, repositoryId: 'repo-id', title: 'one again' })
+  assert.deepEqual(titles(replaced), ['one again', 'two', 'elsewhere'])
+  assert.equal(replaced.syncedAt, 1)
+  assert.deepEqual(titles(inbox), ['one', 'two', 'elsewhere'])
+  assert.deepEqual(titles(replaceTeamPullRequest(inbox, { id: 2, repositoryId: 'repo-id' }, null)), ['one', 'elsewhere'])
+  assert.equal(replaceTeamPullRequest(inbox, { id: 9, repositoryId: 'repo-id' }, null), inbox)
+})
+
+test('reloading a PR patches only its row into the cached inbox, and a failed reload drops the cached inbox', async (t) => {
+  let lists = 0
+  let title = 'Before'
+  let readable = true
+  const pr = (id: number, prTitle: string) => ({
+    pullRequestId: id, title: prTitle, status: 'active', createdBy: { id: 'colleague' },
+    repository: { id: 'repo-id', name: 'SharePortal', project: { id: 'project-id' } },
+    reviewers: [{ id: teamId, isContainer: true, vote: 0 }],
+    _links: { web: { href: `https://dev.azure.com/org/project/_git/repo/pullrequest/${id}` } },
+  })
+  t.mock.method(globalThis, 'fetch', async (input: string | URL | Request) => {
+    const url = new URL(String(input))
+    if (url.pathname.endsWith('/repositories/SharePortal')) return Response.json(repository)
+    if (url.pathname.endsWith('/teams/team')) return Response.json({ id: teamId })
+    if (url.pathname.endsWith('/connectionData')) return Response.json({ authenticatedUser: { id: 'me' } })
+    if (url.pathname.endsWith('/repositories/repo-id/pullrequests')) {
+      const byTeam = listedBy(Object.fromEntries(url.searchParams)) === teamId
+      if (byTeam) lists++
+      return Response.json({ value: byTeam ? [pr(1, 'One'), pr(2, title)] : [] })
+    }
+    if (url.pathname.endsWith('/repositories/repo-id/pullrequests/2')) {
+      return readable ? Response.json(pr(2, title)) : new Response('Not found', { status: 404 })
+    }
+    if (/\/(policy\/evaluations|workitems|threads)$/.test(url.pathname)) return Response.json({ value: [] })
+    throw new Error(`Unexpected request: ${url.pathname}`)
+  })
+  const engine = new AdoQueryEngine('mock-token')
+  const engineTeam = { ...team, id: 'team-id', orgName: 'pr-row-reload-test' }
+  const titles = (result: { items: Array<{ title: string }> }) => result.items.map((item) => item.title)
+  const loaded = await engine.getTeamPullRequestInbox(engineTeam)
+  assert.equal(loaded.teamId, teamId)
+  assert.equal(lists, 1)
+
+  title = 'After'
+  const row = await engine.reloadTeamPullRequest(engineTeam, loaded.items[1], loaded)
+  assert.equal(row.title, 'After')
+  const cached = await engine.getTeamPullRequestInbox(engineTeam)
+  assert.deepEqual(titles(cached), ['One', 'After'])
+  assert.equal(cached.syncedAt, loaded.syncedAt)
+  assert.equal(lists, 1, 'the cached inbox is patched rather than listed again')
+
+  readable = false
+  await assert.rejects(engine.reloadTeamPullRequest(engineTeam, loaded.items[1], loaded))
+  assert.deepEqual(titles(await engine.getTeamPullRequestInbox(engineTeam)), ['One', 'After'])
+  assert.equal(lists, 2, 'a failed reload drops the cached inbox')
 })
 
 test('a shared inbox load survives consumer abort and caches by repository and configured team', async (t) => {

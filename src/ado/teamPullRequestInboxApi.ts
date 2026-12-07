@@ -107,6 +107,8 @@ export type TeamPullRequest = {
 export type TeamPullRequestInboxResult = {
   items: TeamPullRequest[]
   syncedAt: number
+  /** The configured team's identity, which marks the team's own reviewer entries. */
+  teamId: string
   currentUserId?: string
   groupMembershipUnavailable: boolean
   currentUserUnavailable: boolean
@@ -325,19 +327,154 @@ function readCompletionOptions(options: PullRequestApiResponse['completionOption
   return Object.keys(saved).length ? saved : undefined
 }
 
+/** What makes a reviewer entry the user's: the configured team itself, or a group the user belongs to. */
+type ReviewerContext = {
+  /** Lower-cased. */
+  configuredTeamId: string
+  /** Group reviewers' graph descriptors, by lower-cased identity. */
+  descriptorById: ReadonlyMap<string, string>
+  /** The user's groups' graph descriptors, lower-cased. */
+  userGroups: ReadonlySet<string>
+}
+
 function mapReviewer(
   reviewer: NonNullable<PullRequestApiResponse['reviewers']>[number],
-  descriptorById: ReadonlyMap<string, string>,
+  { configuredTeamId, descriptorById, userGroups }: ReviewerContext,
 ): TeamPullRequestReviewer | undefined {
   const id = reviewer.id?.trim()
   if (!id) return undefined
+  const descriptor = descriptorById.get(id.toLowerCase())
   return {
     id,
     displayName: reviewer.displayName,
     uniqueName: reviewer.uniqueName,
     isContainer: reviewer.isContainer === true,
     vote: typeof reviewer.vote === 'number' ? reviewer.vote : 0,
-    ...(descriptorById.has(id.toLowerCase()) ? { descriptor: descriptorById.get(id.toLowerCase()) } : {}),
+    ...(descriptor ? { descriptor } : {}),
+    ...(id.toLowerCase() === configuredTeamId ? { assignedToConfiguredTeam: true } : {}),
+    ...(descriptor && userGroups.has(descriptor.toLowerCase()) ? { assignedToCurrentUserGroup: true } : {}),
+  }
+}
+
+/** A PR's checks, linked work item IDs, latest activity, the user's feedback, author, and reviewers. */
+async function loadPullRequestDetails(
+  client: AdoRequestClient,
+  team: Team,
+  pullRequest: PullRequestApiResponse,
+  projectId: string | null,
+  currentUserId: string | undefined,
+  reviewerContext: ReviewerContext,
+  signal?: AbortSignal,
+) {
+  const pullRequestId = pullRequest.pullRequestId!
+  const [policies, links, threads] = await Promise.all([
+    fetchPullRequestPolicies(client, team, pullRequestId, projectId, signal),
+    fetchLinkedWorkItemIds(client, team, pullRequest, signal),
+    fetchThreads(client, team, pullRequest, signal),
+  ])
+  const authorRef = pullRequest.createdBy
+  const author = parseAssignedTo(authorRef)
+  const authorId = readId(authorRef)
+  const user = currentUserId?.toLowerCase()
+  const currentUserVote = pullRequest.reviewers?.find((reviewer) =>
+    reviewer.isContainer !== true && reviewer.id?.trim().toLowerCase() === user,
+  )?.vote
+  const feedback = threads && currentUserId && authorId?.toLowerCase() !== user
+    ? resolveReviewerFeedback(
+      threads,
+      { id: currentUserId, vote: typeof currentUserVote === 'number' ? currentUserVote : 0 },
+      authorId,
+      pullRequest.creationDate,
+    )
+    : undefined
+  return {
+    pullRequest,
+    policies,
+    linkedWorkItemIds: links.ids,
+    workItemsUnavailable: links.unavailable,
+    activity: threads ? resolveLatestPullRequestActivity(threads) : undefined,
+    activityUnavailable: !threads,
+    feedback: feedback && (feedback.openThreadCount || feedback.state || feedback.updatedAt) ? feedback : undefined,
+    author: author ? { ...author, ...(authorId ? { id: authorId } : {}) } : undefined,
+    reviewers: (pullRequest.reviewers ?? []).flatMap((reviewer) => {
+      const mapped = mapReviewer(reviewer, reviewerContext)
+      return mapped ? [mapped] : []
+    }),
+  }
+}
+
+type PullRequestDetails = Awaited<ReturnType<typeof loadPullRequestDetails>>
+
+type LinkedWorkItems = { targets: ReadonlyMap<number, LinkedWorkItem>; unavailable: boolean }
+
+/** Linked work items' titles, types, and icons; unavailable when their batch could not load. */
+async function fetchLinkedWorkItems(
+  client: AdoRequestClient,
+  orgName: string,
+  ids: readonly number[],
+  signal?: AbortSignal,
+): Promise<LinkedWorkItems> {
+  const targets = new Map<number, LinkedWorkItem>()
+  if (!ids.length) return { targets, unavailable: false }
+  const [found, icons] = await Promise.allSettled([
+    fetchWorkItemLinkTargets(client, orgName, [...ids], signal),
+    fetchWorkItemIconMap(client, orgName, signal),
+  ])
+  signal?.throwIfAborted()
+  if (found.status === 'fulfilled') {
+    for (const target of found.value) {
+      // If icon metadata is unavailable, the link shows the type name instead.
+      const workItemIconUrl = icons.status === 'fulfilled' ? icons.value[getIconIdForWorkItemType(target.workItemType)] : undefined
+      targets.set(target.id, { ...target, workItemIconUrl })
+    }
+  }
+  return { targets, unavailable: found.status === 'rejected' }
+}
+
+function toTeamPullRequest(
+  team: Team,
+  { pullRequest, policies, linkedWorkItemIds, workItemsUnavailable, activity, activityUnavailable, feedback, author, reviewers }: PullRequestDetails,
+  workItems: LinkedWorkItems,
+  inReviewQueue: boolean,
+): TeamPullRequest | undefined {
+  const id = pullRequest.pullRequestId!
+  const url = pullRequestUrl(team.orgName, team.projectName, pullRequest)
+  if (!url) return undefined
+  const repositoryName = pullRequest.repository!.name!.trim()
+  const completionOptions = readCompletionOptions(pullRequest.completionOptions)
+  const summary: WorkItemPullRequestSummary = {
+    id,
+    repositoryId: pullRequest.repository!.id,
+    repositoryName,
+    title: pullRequest.title?.trim() || `Pull Request ${id}`,
+    url,
+    approvalCount: resolvePullRequestApprovalCount(pullRequest.reviewers),
+    reviewState: resolvePullRequestReviewState(pullRequest.reviewers),
+    status: 'active',
+    ...policies,
+  }
+  return {
+    id,
+    title: summary.title,
+    url,
+    repositoryName,
+    repositoryId: pullRequest.repository?.id,
+    targetBranch: pullRequest.targetRefName?.replace(/^refs\/heads\//, '') || undefined,
+    sourceBranch: pullRequest.sourceRefName?.replace(/^refs\/heads\//, '') || undefined,
+    createdAt: pullRequest.creationDate,
+    author,
+    isDraft: pullRequest.isDraft === true,
+    reviewers,
+    summary,
+    linkedWorkItems: linkedWorkItemIds.map((workItemId) => workItems.targets.get(workItemId) ?? { id: workItemId }),
+    workItemsUnavailable: workItemsUnavailable || (workItems.unavailable && linkedWorkItemIds.length > 0),
+    ...(activity ? { latestActivity: activity } : {}),
+    ...(activityUnavailable ? { activityUnavailable: true } : {}),
+    ...(feedback ? { currentUserFeedback: feedback } : {}),
+    ...(inReviewQueue ? {} : { outsideReviewQueue: true }),
+    ...(pullRequest.mergeStatus ? { mergeStatus: pullRequest.mergeStatus } : {}),
+    ...(pullRequest.lastMergeSourceCommit?.commitId ? { lastMergeSourceCommitId: pullRequest.lastMergeSourceCommit.commitId } : {}),
+    ...(completionOptions ? { completionOptions } : {}),
   }
 }
 
@@ -424,119 +561,86 @@ export async function fetchTeamPullRequestInbox(
     descriptor ? [[id, descriptor] as const] : [],
   ))
 
-  const rows = await mapWithConcurrency(validPullRequests, CONCURRENCY, async (pullRequest) => {
-    const pullRequestId = pullRequest.pullRequestId!
-    const [policies, links, threads] = await Promise.all([
-      fetchPullRequestPolicies(client, team, pullRequestId, projectId, signal),
-      fetchLinkedWorkItemIds(client, team, pullRequest, signal),
-      fetchThreads(client, team, pullRequest, signal),
-    ])
-    const authorRef = pullRequest.createdBy
-    const author = parseAssignedTo(authorRef)
-    const authorId = readId(authorRef)
-    const user = currentUserId?.toLowerCase()
-    const currentUserVote = pullRequest.reviewers?.find((reviewer) =>
-      reviewer.isContainer !== true && reviewer.id?.trim().toLowerCase() === user,
-    )?.vote
-    const feedback = threads && currentUserId && authorId?.toLowerCase() !== user
-      ? resolveReviewerFeedback(
-        threads,
-        { id: currentUserId, vote: typeof currentUserVote === 'number' ? currentUserVote : 0 },
-        authorId,
-        pullRequest.creationDate,
-      )
-      : undefined
-    return {
-      pullRequest,
-      policies,
-      linkedWorkItemIds: links.ids,
-      workItemsUnavailable: links.unavailable,
-      activity: threads ? resolveLatestPullRequestActivity(threads) : undefined,
-      activityUnavailable: !threads,
-      feedback: feedback && (feedback.openThreadCount || feedback.state || feedback.updatedAt) ? feedback : undefined,
-      author: author ? { ...author, ...(authorId ? { id: authorId } : {}) } : undefined,
-      reviewers: (pullRequest.reviewers ?? []).flatMap((reviewer) => {
-        const mapped = mapReviewer(reviewer, descriptorById)
-        return mapped ? [mapped] : []
-      }),
-    }
-  })
-
-  const allWorkItemIds = [...new Set(rows.flatMap((row) => row.linkedWorkItemIds))]
-  const workItemTargets = new Map<number, LinkedWorkItem>()
-  let workItemsBatchUnavailable = false
-  if (allWorkItemIds.length) {
-    const [targets, icons] = await Promise.allSettled([
-      fetchWorkItemLinkTargets(client, team.orgName, allWorkItemIds, signal),
-      fetchWorkItemIconMap(client, team.orgName, signal),
-    ])
-    signal?.throwIfAborted()
-    workItemsBatchUnavailable = targets.status === 'rejected'
-    if (targets.status === 'fulfilled') {
-      for (const target of targets.value) {
-        // If icon metadata is unavailable, the link shows the type name instead.
-        const workItemIconUrl = icons.status === 'fulfilled' ? icons.value[getIconIdForWorkItemType(target.workItemType)] : undefined
-        workItemTargets.set(target.id, { ...target, workItemIconUrl })
-      }
-    }
-  }
-
-  const items = rows.flatMap(({ pullRequest, policies, linkedWorkItemIds, workItemsUnavailable, activity, activityUnavailable, feedback, author, reviewers }) => {
-    const id = pullRequest.pullRequestId!
-    const url = pullRequestUrl(team.orgName, team.projectName, pullRequest)
-    if (!url) return []
-    const repositoryName = pullRequest.repository!.name!.trim()
-    const completionOptions = readCompletionOptions(pullRequest.completionOptions)
-    const summary: WorkItemPullRequestSummary = {
-      id,
-      repositoryId: pullRequest.repository!.id,
-      repositoryName,
-      title: pullRequest.title?.trim() || `Pull Request ${id}`,
-      url,
-      approvalCount: resolvePullRequestApprovalCount(pullRequest.reviewers),
-      reviewState: resolvePullRequestReviewState(pullRequest.reviewers),
-      status: 'active',
-      ...policies,
-    }
-    return [{
-      id,
-      title: summary.title,
-      url,
-      repositoryName,
-      repositoryId: pullRequest.repository?.id,
-      targetBranch: pullRequest.targetRefName?.replace(/^refs\/heads\//, '') || undefined,
-      sourceBranch: pullRequest.sourceRefName?.replace(/^refs\/heads\//, '') || undefined,
-      createdAt: pullRequest.creationDate,
-      author,
-      isDraft: pullRequest.isDraft === true,
-      reviewers,
-      summary,
-      linkedWorkItems: linkedWorkItemIds.map((workItemId) => workItemTargets.get(workItemId) ?? { id: workItemId }),
-      workItemsUnavailable: workItemsUnavailable || (workItemsBatchUnavailable && linkedWorkItemIds.length > 0),
-      ...(activity ? { latestActivity: activity } : {}),
-      ...(activityUnavailable ? { activityUnavailable: true } : {}),
-      ...(feedback ? { currentUserFeedback: feedback } : {}),
-      ...(reviewQueueIds.has(id) ? {} : { outsideReviewQueue: true }),
-      ...(pullRequest.mergeStatus ? { mergeStatus: pullRequest.mergeStatus } : {}),
-      ...(pullRequest.lastMergeSourceCommit?.commitId ? { lastMergeSourceCommitId: pullRequest.lastMergeSourceCommit.commitId } : {}),
-      ...(completionOptions ? { completionOptions } : {}),
-    }]
-  })
+  const reviewerContext: ReviewerContext = { configuredTeamId, descriptorById, userGroups }
+  const details = await mapWithConcurrency(validPullRequests, CONCURRENCY, (pullRequest) =>
+    loadPullRequestDetails(client, team, pullRequest, projectId, currentUserId, reviewerContext, signal))
+  const workItems = await fetchLinkedWorkItems(
+    client,
+    team.orgName,
+    [...new Set(details.flatMap((row) => row.linkedWorkItemIds))],
+    signal,
+  )
 
   return {
-    items: items.map((item) => ({
-      ...item,
-      reviewers: item.reviewers.map((reviewer) => ({
-        ...reviewer,
-        ...(reviewer.id.toLowerCase() === configuredTeamId ? { assignedToConfiguredTeam: true } : {}),
-        ...(reviewer.descriptor && userGroups.has(reviewer.descriptor.toLowerCase()) ? { assignedToCurrentUserGroup: true } : {}),
-      })),
-    })),
+    items: details.flatMap((row) => {
+      const item = toTeamPullRequest(team, row, workItems, reviewQueueIds.has(row.pullRequest.pullRequestId!))
+      return item ? [item] : []
+    }),
+    teamId,
     currentUserId,
     syncedAt: Date.now(),
     currentUserUnavailable: currentUser.unavailable,
     groupMembershipUnavailable,
   }
+}
+
+/**
+ * A listed PR read fresh from Azure DevOps, as the inbox would list it now, or null once the inbox would leave it out:
+ * completed, abandoned, or no longer the configured team's or the user's to review, nor the user's own. The user's group
+ * memberships carry over from the listed row instead of being read again: only publishing adds reviewers, and only to
+ * the user's own PR, which To review never shows.
+ */
+export async function fetchTeamPullRequest(
+  client: AdoRequestClient,
+  team: Team,
+  listed: TeamPullRequest,
+  inbox: Pick<TeamPullRequestInboxResult, 'teamId' | 'currentUserId'>,
+  signal?: AbortSignal,
+): Promise<TeamPullRequest | null> {
+  const repositoryId = listed.repositoryId
+  if (!repositoryId) throw new Error('Azure DevOps did not return this PR\'s repository. Refresh and try again.')
+  const pullRequest = await client.request<PullRequestApiResponse>({
+    method: 'GET',
+    orgName: team.orgName,
+    path: `/${encodeURIComponent(team.projectName)}/_apis/git/repositories/${encodeURIComponent(repositoryId)}/pullrequests/${listed.id}`,
+    params: { 'api-version': API_VERSION },
+    signal,
+  })
+  const user = inbox.currentUserId?.toLowerCase()
+  const reviewerIds = new Set((pullRequest.reviewers ?? []).map((reviewer) => reviewer.id?.trim().toLowerCase()))
+  const inReviewQueue = reviewerIds.has(inbox.teamId.toLowerCase()) || (user !== undefined && reviewerIds.has(user))
+  const own = user !== undefined && readId(pullRequest.createdBy)?.toLowerCase() === user
+  if (pullRequest.status?.toLowerCase() !== 'active'
+    || pullRequest.pullRequestId !== listed.id
+    || pullRequest.repository?.id?.toLowerCase() !== repositoryId.toLowerCase()
+    || !pullRequest.repository.name
+    || (!inReviewQueue && !own)) return null
+
+  const groups = listed.reviewers.filter((reviewer): reviewer is TeamPullRequestReviewer & { descriptor: string } => Boolean(reviewer.descriptor))
+  const reviewerContext: ReviewerContext = {
+    configuredTeamId: inbox.teamId.toLowerCase(),
+    descriptorById: new Map(groups.map((reviewer) => [reviewer.id.toLowerCase(), reviewer.descriptor])),
+    userGroups: new Set(groups.filter((reviewer) => reviewer.assignedToCurrentUserGroup).map((reviewer) => reviewer.descriptor.toLowerCase())),
+  }
+  const projectId = pullRequest.repository.project?.id?.trim() || await fetchProjectId(client, team.orgName, team.projectName)
+  const details = await loadPullRequestDetails(client, team, pullRequest, projectId, inbox.currentUserId, reviewerContext, signal)
+  const workItems = await fetchLinkedWorkItems(client, team.orgName, details.linkedWorkItemIds, signal)
+  return toTeamPullRequest(team, details, workItems, inReviewQueue) ?? null
+}
+
+/** Whether both are the same PR. Repository IDs tell apart PRs that share an ID in different repositories. */
+function isSamePullRequest(left: Pick<TeamPullRequest, 'id' | 'repositoryId'>, right: Pick<TeamPullRequest, 'id' | 'repositoryId'>): boolean {
+  return left.id === right.id && (left.repositoryId?.toLowerCase() ?? '') === (right.repositoryId?.toLowerCase() ?? '')
+}
+
+/** The inbox with the PR's row swapped for its reloaded one, or without it once null; the same inbox when it doesn't list the PR. */
+export function replaceTeamPullRequest(
+  inbox: TeamPullRequestInboxResult,
+  listed: Pick<TeamPullRequest, 'id' | 'repositoryId'>,
+  row: TeamPullRequest | null,
+): TeamPullRequestInboxResult {
+  if (!inbox.items.some((item) => isSamePullRequest(item, listed))) return inbox
+  return { ...inbox, items: inbox.items.flatMap((item) => (isSamePullRequest(item, listed) ? (row ? [row] : []) : [item])) }
 }
 
 export async function requeueExpiredPullRequestBuild(

@@ -28,7 +28,7 @@ const { PullRequestsPage } = await server.ssrLoadModule('/src/features/standup/p
 
 function inbox(version: number): TeamPullRequestInboxResult {
   return {
-    currentUserId: 'me', currentUserUnavailable: false, groupMembershipUnavailable: false, syncedAt: Date.now(),
+    teamId: 'team-id', currentUserId: 'me', currentUserUnavailable: false, groupMembershipUnavailable: false, syncedAt: Date.now(),
     items: ['me', 'colleague'].map((author, index) => {
       const id = index + 1
       const title = `${author} change ${version}`
@@ -193,7 +193,7 @@ test('the quick filter narrows rows and Needs attention counts in every view but
   assert.equal(shown().querySelector('[role="status"]'), null)
 })
 
-test('my drafts show only in My PRs, marked Draft, and Publish confirms before reloading', async (t) => {
+test('my drafts show only in My PRs, marked Draft, and Publish confirms before reloading only its row', async (t) => {
   const host = document.createElement('div')
   document.body.append(host)
   const root = createRoot(host)
@@ -201,6 +201,7 @@ test('my drafts show only in My PRs, marked Draft, and Publish confirms before r
   let published = false
   let loads = 0
   const publishCalls: Array<[string, number]> = []
+  const reloads: Array<{ call: [string, number, unknown]; done: PromiseWithResolvers<unknown> }> = []
   const withDraft = (): TeamPullRequestInboxResult => {
     const data = inbox(0)
     const [mine] = data.items
@@ -221,6 +222,11 @@ test('my drafts show only in My PRs, marked Draft, and Publish confirms before r
         publishCalls.push([team.id, pr.id])
         if (publishCalls.length === 1) throw new Error('Publish denied')
         published = true
+      },
+      reloadTeamPullRequest: (team: { id: string }, pr: { id: number }, ids: unknown) => {
+        const done = Promise.withResolvers<unknown>()
+        reloads.push({ call: [team.id, pr.id, ids], done })
+        return done.promise
       },
     },
     autoRefresh: { enabled: false, minutes: 15 }, rememberLastView: false, patConfigured: true,
@@ -255,13 +261,97 @@ test('my drafts show only in My PRs, marked Draft, and Publish confirms before r
   assert.deepEqual(publishCalls, [['t', 3]])
   assert.match(document.querySelector('[role="dialog"] [role="alert"]')!.textContent!, /Publish denied/)
   assert.equal(loads, 1, 'a failed publish keeps the dialog open without reloading')
+  assert.equal(reloads.length, 0)
 
   await confirm()
   assert.deepEqual(publishCalls, [['t', 3], ['t', 3]])
-  assert.equal(loads, 2)
+  assert.equal(document.querySelector('[role="dialog"]'), null, 'the dialog closes without waiting for the row to reload')
+  assert.deepEqual(reloads.map(({ call }) => call), [['t', 3, { teamId: 'team-id', currentUserId: 'me' }]])
+  assert.equal(loads, 1, 'publishing reloads only its row')
+  assert.equal(shown().getAttribute('aria-busy'), null)
+  assert.equal(shown().querySelector('.MuiSkeleton-root'), null)
+  assert.equal(draftRow().getAttribute('aria-busy'), 'true')
+  assert.ok(draftRow().querySelector('[role="progressbar"][aria-label="Updating PR 3"]'))
+  assert.equal(draftRow().querySelector('[role="status"]')?.textContent, '· Published')
+  const otherRow = shown().querySelector('tbody tr')!
+  assert.equal(otherRow.getAttribute('aria-busy'), null)
+  assert.equal(otherRow.querySelector('[role="progressbar"]'), null)
+
+  await act(async () => reloads[0].done.resolve(withDraft().items[2]))
+  assert.equal(loads, 1)
   assert.deepEqual(titles(), ['me change 0', 'me draft'])
+  assert.equal(draftRow().getAttribute('aria-busy'), null)
+  assert.equal(draftRow().querySelector('[role="progressbar"]'), null)
   assert.equal(draftRow().querySelector('[data-pr-draft]'), null)
+  assert.equal(draftRow().querySelector('[role="status"]'), null)
   assert.equal(publishButton(), null)
+})
+
+test('queueing an expired validation reloads only that PR\'s row', async (t) => {
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  t.after(async () => { await act(async () => root.unmount()); host.remove() })
+  let loads = 0
+  const requeues: Array<[string, number, string]> = []
+  const reloads: Array<{ call: [string, number, unknown]; done: PromiseWithResolvers<unknown> }> = []
+  await act(async () => root.render(createElement(Root, null, createElement(PullRequestsPage, {
+    queryEngine: {
+      getTeamPullRequestInbox: async () => {
+        loads++
+        return inbox(0)
+      },
+      requeueExpiredPullRequestBuild: async (team: { id: string }, pr: { id: number }, evaluationId: string) => {
+        requeues.push([team.id, pr.id, evaluationId])
+      },
+      reloadTeamPullRequest: (team: { id: string }, pr: { id: number }, ids: unknown) => {
+        const done = Promise.withResolvers<unknown>()
+        reloads.push({ call: [team.id, pr.id, ids], done })
+        return done.promise
+      },
+    },
+    autoRefresh: { enabled: false, minutes: 15 }, rememberLastView: false, patConfigured: true,
+    teamOptions: [{ id: 't', displayName: 'Team', teamName: 'team', repoName: 'repo', projectName: 'project', orgName: 'org' }],
+    selectedTeamId: 't', onTeamChange: () => {}, teamManagementUrl: '', quickFilterInputRef: { current: null },
+  }))))
+  const shown = () => host.querySelector('section:not([hidden])')!
+  const rows = () => [...shown().querySelectorAll('tbody tr')]
+  const titles = () => rows().map((row) => row.querySelector('th > a')?.textContent)
+  const queueButton = () => rows()[0].querySelector<HTMLButtonElement>('button[aria-label="Queue validation for PR 1: CI"]')
+
+  await act(async () => queueButton()!.click())
+  const dialog = document.querySelector('[role="dialog"]')!
+  assert.match(dialog.textContent!, /Queue expired validation\?/)
+  await act(async () => [...dialog.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Queue validation')!.click())
+  assert.deepEqual(requeues, [['t', 1, 'evaluation-1']])
+  assert.equal(document.querySelector('[role="dialog"]'), null)
+  assert.deepEqual(reloads.map(({ call }) => call), [['t', 1, { teamId: 'team-id', currentUserId: 'me' }]])
+  assert.equal(loads, 1, 'queueing reloads only its row')
+  assert.equal(shown().querySelector('.MuiSkeleton-root'), null)
+  assert.equal(rows()[0].getAttribute('aria-busy'), 'true')
+  assert.ok(rows()[0].querySelector('[role="progressbar"][aria-label="Updating PR 1"]'))
+  assert.equal(queueButton(), null, 'a queued check is not offered again while its row reloads')
+  assert.match([...rows()[0].querySelectorAll('[role="status"]')].map((status) => status.textContent).join(), /Queued/)
+  assert.equal(rows()[1].getAttribute('aria-busy'), null)
+  assert.equal(rows()[1].querySelector('[role="progressbar"]'), null)
+
+  const [mine] = inbox(1).items
+  const running = {
+    ...mine,
+    summary: {
+      ...mine.summary,
+      checks: {
+        state: 'pending', total: 1, passing: 0, pending: 1, failing: 0, failingNames: [],
+        checks: [{ name: 'CI', state: 'pending', optional: false, source: 'build', evaluationId: 'evaluation-1', buildId: 8 }],
+      },
+    },
+  }
+  await act(async () => reloads[0].done.resolve(running))
+  assert.deepEqual(titles(), ['me change 1', 'colleague change 0'])
+  assert.equal(loads, 1)
+  assert.equal(rows()[0].getAttribute('aria-busy'), null)
+  assert.equal(rows()[0].querySelector('[role="progressbar"]'), null)
+  assert.equal(queueButton(), null)
 })
 
 const readyChecks = {
@@ -289,6 +379,7 @@ test('only my ready PR that merges cleanly offers Complete, which confirms a mer
   const root = createRoot(host)
   t.after(async () => { await act(async () => root.unmount()); host.remove() })
   let loads = 0
+  const reloads: number[] = []
   const strategyLoads: Array<{ pr: { repositoryId?: string; targetBranch?: string }; signal: unknown }> = []
   const strategies = Promise.withResolvers<string[]>()
   const completeCalls: Array<[string, number, unknown]> = []
@@ -297,7 +388,7 @@ test('only my ready PR that merges cleanly offers Complete, which confirms a mer
       getTeamPullRequestInbox: async () => {
         loads++
         return {
-          currentUserId: 'me', currentUserUnavailable: false, groupMembershipUnavailable: false, syncedAt: Date.now(),
+          teamId: 'team-id', currentUserId: 'me', currentUserUnavailable: false, groupMembershipUnavailable: false, syncedAt: Date.now(),
           items: [
             ready(4, 'me', {
               linkedWorkItems: [{ id: 42, title: 'Associated story', workItemType: 'Bug' }],
@@ -316,6 +407,10 @@ test('only my ready PR that merges cleanly offers Complete, which confirms a mer
         completeCalls.push([team.id, pr.id, options])
         if (completeCalls.length === 1) throw new Error('Azure DevOps refused the completion (HTTP 409).')
         return 'queued'
+      },
+      reloadTeamPullRequest: async (_team: unknown, pr: { id: number }) => {
+        reloads.push(pr.id)
+        throw new Error('Network error')
       },
     },
     autoRefresh: { enabled: false, minutes: 15 }, rememberLastView: false, patConfigured: true,
@@ -365,7 +460,8 @@ test('only my ready PR that merges cleanly offers Complete, which confirms a mer
   assert.deepEqual(completeCalls, [['t', 4, options], ['t', 4, options]])
   assert.deepEqual(rememberedCompletionOptions(), { mergeStrategy: 'rebase', deleteSourceBranch: true }, 'linked work items are not remembered')
   assert.equal(dialog(), null)
-  assert.equal(loads, 2)
+  assert.deepEqual(reloads, [4])
+  assert.equal(loads, 2, 'when its row cannot be read again, the whole page reloads')
   assert.equal(nextStep(4).querySelector('[role="status"]')?.textContent, '· Completing', 'a queued completion stays active until Azure DevOps merges it')
   assert.equal(completeButton(), null)
 })

@@ -97,6 +97,7 @@ export type PullRequestApiResponse = {
   repository?: {
     id?: string
     name?: string
+    project?: { id?: string }
   }
   _links?: {
     web?: {

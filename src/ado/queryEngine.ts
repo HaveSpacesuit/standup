@@ -14,8 +14,10 @@ import { fetchTeamSubjectDescriptor } from './teamSettingsApi'
 import {
   completePullRequest,
   fetchAllowedMergeStrategies,
+  fetchTeamPullRequest,
   fetchTeamPullRequestInbox,
   publishDraftPullRequest,
+  replaceTeamPullRequest,
   requeueExpiredPullRequestBuild,
   type PullRequestCompletion,
   type PullRequestCompletionOptions,
@@ -102,6 +104,12 @@ function workItemUpdatesCacheKey(team: Pick<TeamProfile, 'orgName' | 'projectNam
   return `${orgProjectCacheKey(team)}:${itemId}`
 }
 
+type TeamPullRequestInboxTeam = Pick<TeamProfile, 'id' | 'orgName' | 'projectName' | 'repoName' | 'teamName'>
+
+function teamPullRequestInboxCacheKey(team: TeamPullRequestInboxTeam): string {
+  return `${team.id}:${orgProjectCacheKey(team)}:${JSON.stringify([team.repoName.trim().toLowerCase(), team.teamName.trim().toLowerCase()])}`
+}
+
 function backlogBugsCacheKey(team: Pick<TeamProfile, 'id' | 'orgName' | 'projectName' | 'areaPath'>): string {
   return `${team.id}:${JSON.stringify([team.orgName.toLowerCase(), team.projectName.toLowerCase(), team.areaPath.toLowerCase()])}`
 }
@@ -128,9 +136,14 @@ function clearTeamEntries(cache: Map<string, unknown>, teamId?: string): void {
 // Each cached value's patched replacement, so callers already awaiting a load get the edits published while it ran.
 const patchedValues = new WeakMap<Promise<unknown>, Promise<unknown>>()
 
-/** Rewrites every cached value in place. An entry whose load fails is dropped so it can be loaded again. */
-function patchCachedValues<T>(cache: Map<string, Promise<T>>, patch: (value: T) => T | Promise<T>): void {
+/** Rewrites every cached value in place, or those whose keys match. An entry whose load fails is dropped so it can be loaded again. */
+function patchCachedValues<T>(
+  cache: Map<string, Promise<T>>,
+  patch: (value: T) => T | Promise<T>,
+  matchesKey: (key: string) => boolean = () => true,
+): void {
   for (const [key, cached] of cache) {
+    if (!matchesKey(key)) continue
     const patched = cached.then(patch)
     patchedValues.set(cached, patched)
     cache.set(key, patched)
@@ -923,20 +936,42 @@ export class AdoQueryEngine {
   }
 
   async getTeamPullRequestInbox(
-    team: Pick<TeamProfile, 'id' | 'orgName' | 'projectName' | 'repoName' | 'teamName'>,
+    team: TeamPullRequestInboxTeam,
     _signal?: AbortSignal,
     options?: { forceRefresh?: boolean },
   ): Promise<TeamPullRequestInboxResult> {
-    const cacheKey = `${team.id}:${orgProjectCacheKey(team)}:${JSON.stringify([team.repoName.trim().toLowerCase(), team.teamName.trim().toLowerCase()])}`
     return this.getOrLoadCached(
       this.teamPullRequestInboxCache,
-      cacheKey,
+      teamPullRequestInboxCacheKey(team),
       // A shared cached load must survive an individual consumer's cleanup (including StrictMode).
       () => fetchTeamPullRequestInbox(this.client, team),
       options?.forceRefresh,
     )
   }
 
+  /**
+   * Reads one listed pull request fresh after an action on it and swaps it into the cached inbox, or takes it off once
+   * the inbox no longer lists it. A failed read drops the cached inbox, since the action may have changed the PR.
+   */
+  async reloadTeamPullRequest(
+    team: TeamPullRequestInboxTeam,
+    pullRequest: TeamPullRequest,
+    inbox: Pick<TeamPullRequestInboxResult, 'teamId' | 'currentUserId'>,
+    signal?: AbortSignal,
+  ): Promise<TeamPullRequest | null> {
+    let row: TeamPullRequest | null
+    try {
+      row = await fetchTeamPullRequest(this.client, team, pullRequest, inbox, signal)
+    } catch (error) {
+      this.clearTeamPullRequestInbox(team.id)
+      throw error
+    }
+    const cacheKey = teamPullRequestInboxCacheKey(team)
+    patchCachedValues(this.teamPullRequestInboxCache, (result) => replaceTeamPullRequest(result, pullRequest, row), (key) => key === cacheKey)
+    return row
+  }
+
+  /** Then reload the PR with reloadTeamPullRequest, which updates the cached inbox. */
   async requeueExpiredPullRequestBuild(
     team: Pick<TeamProfile, 'id' | 'orgName' | 'projectName' | 'teamName'>,
     pullRequest: Pick<TeamPullRequest, 'id' | 'repositoryId'>,
@@ -944,16 +979,15 @@ export class AdoQueryEngine {
     signal?: AbortSignal,
   ): Promise<void> {
     await requeueExpiredPullRequestBuild(this.client, team, pullRequest, evaluationId, signal)
-    this.clearTeamPullRequestInbox(team.id)
   }
 
+  /** Then reload the PR with reloadTeamPullRequest, which updates the cached inbox. */
   async publishDraftPullRequest(
     team: Pick<TeamProfile, 'id' | 'orgName' | 'projectName'>,
     pullRequest: Pick<TeamPullRequest, 'id' | 'repositoryId'>,
     signal?: AbortSignal,
   ): Promise<void> {
     await publishDraftPullRequest(this.client, team, pullRequest, signal)
-    this.clearTeamPullRequestInbox(team.id)
   }
 
   async getAllowedMergeStrategies(
@@ -964,15 +998,14 @@ export class AdoQueryEngine {
     return fetchAllowedMergeStrategies(this.client, team, pullRequest, signal)
   }
 
+  /** Then reload the PR with reloadTeamPullRequest, which updates the cached inbox. */
   async completePullRequest(
     team: Pick<TeamProfile, 'id' | 'orgName' | 'projectName'>,
     pullRequest: Pick<TeamPullRequest, 'id' | 'repositoryId' | 'lastMergeSourceCommitId' | 'completionOptions'>,
     options: PullRequestCompletionOptions,
     signal?: AbortSignal,
   ): Promise<PullRequestCompletion> {
-    const completion = await completePullRequest(this.client, team, pullRequest, options, signal)
-    this.clearTeamPullRequestInbox(team.id)
-    return completion
+    return completePullRequest(this.client, team, pullRequest, options, signal)
   }
 
   private clearTeamPullRequestInbox(teamId: string): void {

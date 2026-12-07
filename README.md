@@ -95,11 +95,14 @@ follow-up rather than environment or pipeline problems, and it does not treat re
 failures as proof of a system outage. The standard sync status and
 refresh control reload the team scope; automatic refresh follows the global setting. All three PR views
 show snapshot and table skeletons during the initial load and each refresh instead of displaying stale rows.
+Queueing validation, publishing, or completing reloads only that PR's row, with a spinner in its
+**Next step** while it does, rather than the whole view; the row updates in place, or leaves the table once
+Azure DevOps no longer lists the PR (for example after it merges). If the row can't be read again, the view reloads.
 Expired required build validations can be queued with the **Queue validation** button in **Next step** after confirmation, provided
 the previous build has finished. This requires Code (Read & write) and permission to queue the build.
 A draft's next step is **Publish draft** (unless a required check is failing), with a **Publish** button
 beside any **Queue validation** button. After confirmation it publishes the PR in Azure DevOps, which
-adds required reviewers, evaluates branch policies, and opens voting, then reloads the view.
+adds required reviewers, evaluates branch policies, and opens voting.
 Publishing requires Code (Read & write).
 When one of your own PRs is **Ready to complete** (every required check passing and current, the
 review policy satisfied, and Azure DevOps' trial merge of the latest push succeeded without conflicts),
@@ -110,7 +113,7 @@ from any choice saved on the PR, then the ones you last completed a PR with in t
 localStorage; a remembered merge type the branch doesn't allow is skipped, and a merge type the policy
 forced isn't remembered), otherwise the first allowed merge type with the branch deleted. Completing sends the source commit of that
 trial merge, so a newer push makes Azure DevOps refuse; the dialog stays open with the error. Azure DevOps may finish the
-merge shortly after accepting it, shown as **Completing**. The view then reloads. Completing never
+merge shortly after accepting it, shown as **Completing**. Completing never
 bypasses branch policies, and other people's ready PRs still say to complete them in Azure DevOps.
 Completing requires Code (Read & write) and permission to contribute to the target branch.
 
