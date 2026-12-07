@@ -865,7 +865,7 @@ export function QueriesPage(props: Props) {
       data-preview-id={previewSource ? item.id : undefined}
       {...getEditableRowProps(editing, item)}
       onClick={previewSource ? (event) => {
-        if (isPreviewRowClick(event)) selection.select(item.id)
+        if (isPreviewRowClick(event)) selection.toggle(item.id)
       } : undefined}
     >
       {tableColumns.map((column, index) => (

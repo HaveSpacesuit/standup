@@ -47,7 +47,7 @@ const AttentionRow = memo(function AttentionRow({ item, resolveSprint, coverage,
   return (
     <TableRow selected={selected} data-preview-id={preview ? item.id : undefined}
       {...getEditableRowProps(editing, item)}
-      onClick={preview ? (event) => { if (isPreviewRowClick(event)) preview.onSelect(item.id) } : undefined}>
+      onClick={preview ? (event) => { if (isPreviewRowClick(event)) preview.onToggle(item.id) } : undefined}>
       <TableCell component="th" scope="row" sx={workItemTitleCellSx}>
         <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 1, '& > :not(.row-tools)': { minWidth: 0 }, '& > .row-tools': { ml: 'auto', my: -0.5, flex: 'none', display: 'inline-flex' } }}>
           {item.workItemUrl ? (
@@ -112,8 +112,8 @@ export function QaAttentionView({ attention, tags, representedIds, selectedTag, 
   })
   const selected = attention.items.find((item) => item.id === selection.selectedId)
   const panelId = useId()
-  const rowPreview = useMemo(() => previewSource ? { panelId, onSelect: selection.select, onToggle: selection.toggle } : undefined,
-    [previewSource, panelId, selection.select, selection.toggle])
+  const rowPreview = useMemo(() => previewSource ? { panelId, onToggle: selection.toggle } : undefined,
+    [previewSource, panelId, selection.toggle])
   const [width, resize] = usePreviewPanelWidth()
   const load = useWorkItemPreview(previewSource, selected?.id ?? null, selection.nextId)
   const previewItem = selected?.workItemType && selected.workItemUrl

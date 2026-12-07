@@ -322,7 +322,7 @@ function TriageInboxCard({
       data-preview-id={preview ? item.id : undefined}
       {...getEditableRowProps(editing, item)}
       onClick={preview ? (event) => {
-        if (isPreviewRowClick(event)) preview.onSelect(item.id)
+        if (isPreviewRowClick(event)) preview.onToggle(item.id)
       } : undefined}
     >
       <TriageTypeIcon item={item} />

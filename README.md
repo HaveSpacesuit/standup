@@ -613,6 +613,7 @@ out with a warning.
 
 Select a row or Inbox card, or the eye button that shows on it while hovered or focused (always, on
 touch screens), to read the item in a panel beside the list without leaving the page. Clicks on the
+same row or card again close the panel; selecting a different item updates it in place. Clicks on the
 item's links and buttons, modified clicks, and selecting text to copy do not preview. While the panel is
 open, keys move through the list as it is filtered and sorted: the **Down** and **Up** arrows preview the
 next and previous item, **O** opens the previewed item in Azure DevOps, and **Esc** closes the panel,

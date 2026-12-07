@@ -59,7 +59,6 @@ export const previewPanelId = (page: string) => `${page}-preview-panel`
 export type PreviewControls = {
   selectedId: number | null
   panelId: string
-  onSelect: (id: number) => void
   onToggle: (id: number) => void
 }
 

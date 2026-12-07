@@ -296,6 +296,15 @@ test('rows work like the Backlog: tools follow the title, a click previews besid
   assert.ok(rowFor(host, 1).classList.contains('Mui-selected'))
   assert.match(panel()!.querySelector('.facts')!.textContent!, /State.*Assigned.*Age.*Last change/)
 
+  const openPanel = panel()
+  await click(rowFor(host, 3).querySelector('td'))
+  assert.equal(panel() === openPanel, true)
+  assert.equal(panelTitle(), 'Unlinked')
+  await click(rowFor(host, 3).querySelector('td'))
+  assert.equal(panel(), null)
+  await click(rowFor(host, 1).querySelector('td'))
+  assert.equal(panelTitle(), 'Linked')
+
   await act(async () => {
     rowFor(host, 3).dispatchEvent(new dom.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 40, clientY: 50 }))
   })

@@ -143,6 +143,29 @@ test('clicking a row previews it, and the arrows and Esc move through and close 
   assert.equal(panel(), null)
 })
 
+test('table rows and Inbox cards toggle their previews and switch items in place', async (t) => {
+  const { host } = await renderPage(t, { preview: previewSource() })
+  const row = (id: number) => host.querySelector(`tr[data-preview-id="${id}"] td:last-child`)!
+
+  await click(row(42))
+  const tablePanel = panel()
+  await click(row(43))
+  assert.equal(panel() === tablePanel, true)
+  assert.equal(panelTitle(), 'Freeze on open')
+  await click(row(43))
+  assert.equal(panel(), null)
+
+  await click([...host.querySelectorAll('button')].find((button) => button.textContent === 'Inbox')!)
+  const card = (id: number) => host.querySelector(`[data-preview-id="${id}"]`)!
+  await click(card(42))
+  const inboxPanel = panel()
+  await click(card(44))
+  assert.equal(panel() === inboxPanel, true)
+  assert.equal(panelTitle(), 'Typo in dialog')
+  await click(card(44))
+  assert.equal(panel(), null)
+})
+
 test('clicks on a row link or button, modified clicks and text selection do not preview', async () => {
   const row = document.createElement('div')
   row.innerHTML = '<a href="#x">Title</a><span>Text</span>'

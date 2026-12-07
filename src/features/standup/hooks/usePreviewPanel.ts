@@ -170,7 +170,6 @@ export function usePreviewSelection({ ids, getUrl, scope }: PreviewSelectionOpti
     nextId: index >= 0 && index + 1 < ids.length ? ids[index + 1] : undefined,
     /** Whether the selected item is still listed; it may have been cleared and refreshed away. */
     listed: index >= 0,
-    select: setSelectedId as (id: number) => void,
     toggle,
     close,
     panelRef,

@@ -137,6 +137,15 @@ test('Attention preview supports keyboard navigation, Escape focus restoration, 
   const page = { ...props(), attentionPreview: source }
   await act(async () => root.render(createElement(Root, null, createElement(QualityAssurancePage, page))))
   await click(button(host, 'Review 2 open items'))
+  const row = (id: number) => host.querySelector(`tr[data-preview-id="${id}"] td:last-child`)!
+  await click(row(1))
+  const openPanel = host.querySelector('aside')
+  assert.match(openPanel!.textContent!, /Ready bug/)
+  await click(row(2))
+  assert.equal(host.querySelector('aside') === openPanel, true)
+  assert.match(openPanel!.textContent!, /Old active task/)
+  await click(row(2))
+  assert.equal(host.querySelector('aside'), null)
   const toggle = host.querySelector<HTMLButtonElement>('[data-preview-toggle="1"]')!
   await act(async () => toggle.focus())
   await click(toggle)

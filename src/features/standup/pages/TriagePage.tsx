@@ -139,10 +139,10 @@ export function TriagePage(props: Props) {
   const [panelWidth, resizePanel] = usePreviewPanelWidth()
   const previewItem = selection.selectedId === null ? undefined : byId.get(selection.selectedId)
   const previewLoad = useWorkItemPreview(previewSource, previewItem ? previewItem.id : null, selection.nextId)
-  const { selectedId, select, toggle } = selection
+  const { selectedId, toggle } = selection
   const previewControls = useMemo<PreviewControls | undefined>(
-    () => previewSource ? { selectedId, panelId: TRIAGE_PREVIEW_PANEL_ID, onSelect: select, onToggle: toggle } : undefined,
-    [previewSource, selectedId, select, toggle],
+    () => previewSource ? { selectedId, panelId: TRIAGE_PREVIEW_PANEL_ID, onToggle: toggle } : undefined,
+    [previewSource, selectedId, toggle],
   )
 
   const renderPreview = () => selectedId === null || !previewSource ? null : (

@@ -439,7 +439,7 @@ const BacklogRow = memo(function BacklogRow({
       data-preview-id={preview ? bug.id : undefined}
       {...getEditableRowProps(editing, item)}
       onClick={preview ? (event) => {
-        if (isPreviewRowClick(event)) preview.onSelect(bug.id)
+        if (isPreviewRowClick(event)) preview.onToggle(bug.id)
       } : undefined}
     >
       {planning ? (
@@ -617,10 +617,10 @@ export const BacklogTable = memo(function BacklogTable({
   const columns = plan ? PLAN_COLUMNS : COLUMNS
   const columnWidths = columns.map((column) => column.key === 'assignee' && compact ? 112 : column.width)
   const minWidth = columnWidths.reduce<number>((total, width) => total + (width ?? BUG_COLUMN_MIN_WIDTH), 0)
-  const { panelId, onSelect, onToggle } = preview ?? {}
+  const { panelId, onToggle } = preview ?? {}
   const rowPreview = useMemo<RowPreview | undefined>(
-    () => panelId && onSelect && onToggle ? { panelId, onSelect, onToggle } : undefined,
-    [panelId, onSelect, onToggle],
+    () => panelId && onToggle ? { panelId, onToggle } : undefined,
+    [panelId, onToggle],
   )
   const editing = useWorkItemEditing()
 

@@ -168,6 +168,26 @@ test('a bug whose Value assumed some inputs says which, and that its rank may ch
   )
 })
 
+test('row clicks toggle the preview and switch bugs without closing the panel', async (t) => {
+  const { host } = await renderPage(t, { preview: previewSource() })
+  const row = (id: number) => rowFor(host, id).querySelector('td:last-child')!
+
+  await click(row(201))
+  const openPanel = panel()
+  assert.equal(panelTitle(), 'Data loss')
+  await click(row(202))
+  assert.equal(panel() === openPanel, true)
+  assert.equal(panelTitle(), 'Slow page')
+  assert.equal(toggleFor(host, 201).getAttribute('aria-pressed'), 'false')
+  assert.equal(toggleFor(host, 202).getAttribute('aria-pressed'), 'true')
+  await click(row(202))
+  assert.equal(panel(), null)
+  await click(row(202))
+  assert.equal(panelTitle(), 'Slow page')
+  await click(toggleFor(host, 202))
+  assert.equal(panel(), null)
+})
+
 test('clicking a row previews it, and the arrows follow the ranked rows, skipping collapsed tiers', async (t) => {
   const source = previewSource()
   const { host, render } = await renderPage(t, { preview: source, backlogOptions: createDefaultBacklogOptions() })

@@ -138,7 +138,7 @@ export function TriageTable({
                 data-preview-id={preview ? item.id : undefined}
                 {...getEditableRowProps(editing, item)}
                 onClick={preview ? (event) => {
-                  if (isPreviewRowClick(event)) preview.onSelect(item.id)
+                  if (isPreviewRowClick(event)) preview.onToggle(item.id)
                 } : undefined}
               >
                 <TableCell component="th" scope="row" sx={workItemTitleCellSx}>

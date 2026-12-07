@@ -228,12 +228,12 @@ export function BacklogPage({
   // Scoped to the team: the page is not remounted per team, and the last team's bug would show as no longer listed.
   const selection = usePreviewSelection({ ids: previewIds, getUrl: (id) => byId.get(id)?.workItemUrl, scope: selectedTeamId })
   const [panelWidth, resizePanel] = usePreviewPanelWidth()
-  const { selectedId, select, toggle, close: closePreview } = selection
+  const { selectedId, toggle, close: closePreview } = selection
   const previewBug = selectedId === null ? undefined : byId.get(selectedId)
   const previewLoad = useWorkItemPreview(previewing ? previewSource : null, previewBug ? previewBug.id : null, selection.nextId)
   const previewControls = useMemo<PreviewControls | undefined>(
-    () => previewing ? { selectedId, panelId: BACKLOG_PREVIEW_PANEL_ID, onSelect: select, onToggle: toggle } : undefined,
-    [previewing, selectedId, select, toggle],
+    () => previewing ? { selectedId, panelId: BACKLOG_PREVIEW_PANEL_ID, onToggle: toggle } : undefined,
+    [previewing, selectedId, toggle],
   )
   const changeView = (next: typeof view) => {
     // Closed rather than left open behind the Map, where Esc and O would still act on it.
