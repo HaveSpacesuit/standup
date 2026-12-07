@@ -84,9 +84,12 @@ test('Pipelines isolates saved watches from Tests, preserves display edits witho
   const root = createRoot(host)
   t.after(async () => { await act(async () => root.unmount()); host.remove(); storage.clear() })
   const props = { pat: 'test-only', defaultOrg: 'example', defaultProject: 'Web' }
-  await act(async () => root.render(createElement(Root, null, createElement(StandupContent, {
-    activeView: 'pipelines', teamAssignmentsPageProps: { selectedTeamId: '' }, testsPageProps: props, pipelinesPageProps: props,
+  const quickFilterInputRef = { current: null as HTMLInputElement | null }
+  const render = (activeView: string) => act(async () => root.render(createElement(Root, null, createElement(StandupContent, {
+    activeView, teamAssignmentsPageProps: { selectedTeamId: '' }, testsPageProps: props,
+    pipelinesPageProps: { ...props, quickFilterInputRef },
   }))))
+  await render('pipelines')
   const rows = () => [...host.querySelectorAll('tbody tr')]
   const names = () => rows().map((row) => row.querySelector('th a')?.textContent)
   const click = (node: Element | null | undefined) => act(async () => { assert.ok(node); (node as HTMLElement).click() })
@@ -126,10 +129,46 @@ test('Pipelines isolates saved watches from Tests, preserves display edits witho
   assert.equal(historyRequests.length, 2, 'name and order do not invalidate histories')
   assert.deepEqual(JSON.parse(storage.get(watchKey)!).map((w: typeof build & { shortName?: string }) => [w.id, w.shortName]), [['release', customName], ['ci', undefined]])
   assert.equal(storage.get('standup:test-pipelines'), testStages)
+  const filter = host.querySelector<HTMLInputElement>('[aria-label="Quick filter pipelines"]')!
+  assert.equal(quickFilterInputRef.current === filter, true)
+  const search = async (value: string) => {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value')!.set!.call(filter, value)
+      filter.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+    })
+  }
+  await search('  dEplOy  ')
+  assert.deepEqual(names(), [customName], 'the underlying definition name matches despite a custom name')
+  assert.match(host.textContent!, /1 of 2 pipelines/)
+  await render('development')
+  await render('pipelines')
+  assert.equal(filter.value, '  dEplOy  ', 'the filter is retained across navigation')
+  assert.deepEqual(names(), [customName])
+  await search('delivery')
+  assert.deepEqual(names(), [customName], 'custom names match')
+  await search('example')
+  assert.deepEqual(names(), [customName, 'Web CI'], 'matching watches retain saved order')
+  await search('WEB')
+  assert.deepEqual(names(), ['Web CI'], 'project and definition text match case-insensitively')
+  await search('release / qa')
+  assert.deepEqual(names(), [customName], 'release stage text matches')
+  await search('failed')
+  assert.deepEqual(names(), [customName], 'latest result text matches')
+  await search('no such pipeline')
+  assert.deepEqual(names(), [])
+  assert.match(host.textContent!, /No pipelines match the quick filter/)
+  await click(host.querySelector('[aria-label="Clear quick filter"]'))
+  assert.deepEqual(names(), [customName, 'Web CI'], 'clearing restores saved order')
+  assert.equal(historyRequests.length, 2, 'filtering never requests history')
+  assert.equal(storage.get('standup:test-pipelines'), testStages)
   inaccessible = true
   await click(host.querySelector('button[aria-label="Refresh"]'))
   assert.match(rows()[1].textContent!, /Could not check:.*Last known: Passed/)
   assert.doesNotMatch(rows()[0].textContent!, /Last known|Could not check/)
+  await search('passed')
+  assert.deepEqual(names(), ['Web CI'], 'last-known results remain searchable when a refresh fails')
+  await search('could not check')
+  assert.deepEqual(names(), ['Web CI'], 'failed lookups are searchable')
 })
 
 test('Tests retains data across team changes, honors active-page auto-refresh, and supports Refresh and PAT changes', async (t) => {

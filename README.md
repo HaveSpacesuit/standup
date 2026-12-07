@@ -915,6 +915,8 @@ Run the Tests data regression tests with `node --experimental-strip-types --test
 
 The table shows the last ten completed, non-canceled results from oldest to latest. An empty square means passed, a dot means passed with warnings, and a cross means failed. Only a current failure tints the row; it never changes the order. The last column shows when the run finished and, when relevant, a failure streak or recovery. No completed result and a failed lookup are distinct from a pass.
 
+The quick filter keeps matching pipelines in their saved order. It searches custom and original pipeline names, organization/project, build or release stage, and latest status, ignoring case and surrounding spaces. It does not change saved watches or reload results. The filter remains when navigating away or refreshing, but resets on browser reload; `/` or Ctrl/Cmd+F focuses it.
+
 Select the pipeline name for the definition's run history in Azure DevOps, or a square for that particular run. Use **Failure details** beside the latest status to inspect any failed run in the strip without leaving the app. It reads the build timeline or the selected classic deployment attempt's phase/task issues on demand. When Azure DevOps provides no error message, the dialog says so and offers the run link; it does not download full logs. Build watches need **Build (Read)**, and classic release watches need **Release (Read)**. Neither requires Test Management access.
 
 ### Editing work items
@@ -1212,7 +1214,7 @@ Unreadable saved team profiles or QA options produce a recovery warning. Only re
 - member filter for the current board
 - hidden-tag filters persisted per team
 - board toggles for work-item types and sprint scope
-- keyboard shortcut: / or Ctrl/Cmd + F focuses the quick filter on Development, Quality Assurance, Triage, Queries, Pull requests, and Backlog
+- keyboard shortcut: / or Ctrl/Cmd + F focuses the quick filter on Development, Quality Assurance, Triage, Queries, Pull requests, Backlog, and Pipelines
 - keyboard shortcut: Ctrl + Up/Down cycles the Development member filter, or moves between speakers during a standup
 - navigation between Development, Quality Assurance, Triage, Queries, Pull requests, Backlog, Tests, and Pipelines pages
 - the browser window title follows the current page, for example `ADO Team Explorer | Pull requests`

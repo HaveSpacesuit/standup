@@ -31,6 +31,7 @@ function App({ colorScheme, onToggleColorScheme }: AppProps) {
   const triageQuickFilterInputRef = useRef<HTMLInputElement | null>(null)
   const queriesQuickFilterInputRef = useRef<HTMLInputElement | null>(null)
   const pullRequestsQuickFilterInputRef = useRef<HTMLInputElement | null>(null)
+  const pipelinesQuickFilterInputRef = useRef<HTMLInputElement | null>(null)
   const {
     teamProfiles,
     teamProfilesUnreadable,
@@ -222,6 +223,7 @@ function App({ colorScheme, onToggleColorScheme }: AppProps) {
       triage: triageQuickFilterInputRef,
       queries: queriesQuickFilterInputRef,
       'pull-requests': pullRequestsQuickFilterInputRef,
+      pipelines: pipelinesQuickFilterInputRef,
     },
   })
 
@@ -248,7 +250,7 @@ function App({ colorScheme, onToggleColorScheme }: AppProps) {
       <StandupContent
         activeView={activeView}
         teamProfilesUnreadable={teamProfilesUnreadable}
-        pipelinesPageProps={pipelinesPageProps}
+        pipelinesPageProps={{ ...pipelinesPageProps, quickFilterInputRef: pipelinesQuickFilterInputRef }}
         testsPageProps={{ ...pipelinesPageProps, teamIterations, rememberLastView }}
         teamAssignmentsPageProps={{
           patConfigured,

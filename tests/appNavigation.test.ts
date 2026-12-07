@@ -108,7 +108,7 @@ for (const [view, label] of [
   })
 }
 
-for (const view of ['development', 'qa-activity', 'triage', 'backlog']) {
+for (const view of ['development', 'qa-activity', 'triage', 'backlog', 'pipelines']) {
   for (const modifier of ['ctrlKey', 'metaKey']) {
     test(`${modifier}+F focuses and selects the ${view} quick filter from the toolbar`, (t) => {
       const { calls, press } = setup(t, { view })
@@ -151,7 +151,7 @@ test('an unmounted quick filter does not suppress browser Find', (t) => {
 
 const noModifiers = { ctrlKey: false, metaKey: false }
 
-for (const view of ['development', 'qa-activity', 'triage', 'backlog']) {
+for (const view of ['development', 'qa-activity', 'triage', 'backlog', 'pipelines']) {
   test(`/ focuses and selects the ${view} quick filter from the toolbar`, (t) => {
     const { calls, press } = setup(t, { view })
     assert.equal(press(undefined, noModifiers, '/').defaultPrevented, true)
@@ -190,7 +190,7 @@ test('Ctrl+/ and Alt+/ are not the quick filter shortcut', (t) => {
   assert.deepEqual(calls, { focus: 0, select: 0, cycle: [] })
 })
 
-for (const view of ['development', 'qa-activity', 'triage', 'backlog']) {
+for (const view of ['development', 'qa-activity', 'triage', 'backlog', 'pipelines']) {
   for (const modifier of ['ctrlKey', 'metaKey']) {
     test(`${modifier}+F preserves browser Find when the ${view} filter cannot receive focus`, (t) => {
       const { calls, press } = setup(t, { view, focusable: false })
