@@ -766,6 +766,7 @@ export function PullRequestsPage({
             selectedTeamId={selectedTeamId}
             onTeamChange={onTeamChange}
             teamManagementUrl={teamManagementUrl}
+            dividerOffset={0}
           >
             <SyncStatus syncedAt={canLoad ? syncedAt : null} isLoading={loading} />
             <IconButton label="Refresh" onClick={refresh} disabled={!canLoad || loading} aria-busy={loading || undefined}>

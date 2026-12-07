@@ -21,6 +21,8 @@ type TeamToolbarControlsProps = {
   selectedTeamId: string
   onTeamChange: (value: string) => void
   teamManagementUrl: string
+  /** Optical adjustment in theme spacing units; use 0 when text follows the divider. */
+  dividerOffset?: number
   beforeChildren?: ReactNode
   children?: ReactNode
 }
@@ -30,6 +32,7 @@ export function TeamToolbarControls({
   selectedTeamId,
   onTeamChange,
   teamManagementUrl,
+  dividerOffset = 0.5,
   beforeChildren,
   children,
 }: TeamToolbarControlsProps) {
@@ -103,6 +106,8 @@ export function TeamToolbarControls({
         flexItem
         sx={{
           borderColor: 'divider',
+          marginInlineStart: dividerOffset,
+          marginInlineEnd: -dividerOffset,
           '@container (max-width: 600px)': {
             display: 'none',
           },

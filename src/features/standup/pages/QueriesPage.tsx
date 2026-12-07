@@ -1074,6 +1074,7 @@ export function QueriesPage(props: Props) {
           selectedTeamId={props.selectedTeamId}
           onTeamChange={props.onTeamChange}
           teamManagementUrl={props.teamManagementUrl}
+          dividerOffset={1}
           beforeChildren={pins.length ? (
             <>
               <Typography variant="body-sm" sx={{ fontWeight: 700, whiteSpace: 'nowrap', '@container (max-width: 960px)': { display: 'none' } }}>
