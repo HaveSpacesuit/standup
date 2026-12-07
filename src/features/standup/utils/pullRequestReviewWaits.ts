@@ -1,11 +1,15 @@
 import type { TeamPullRequest } from '../../../ado/teamPullRequestInboxApi'
+import { areReviewChecksPassing, hasFailingReviewCheck } from './teamPullRequestViews'
 
 export const PR_REVIEW_WAITS_STORAGE_KEY = 'standup:pr-review-waits'
 // A PR that stops loading, such as one completed or only in another team's queue, keeps its wait this long.
 const KEEP_UNLOADED_WAIT_MS = 30 * 24 * 60 * 60 * 1000
 
-/** "Wait for more updates" on one PR: the newest answer the user had seen, by server time, and when they chose to wait. */
-export type PullRequestReviewWait = { answeredAt: string; savedAt: number }
+/**
+ * "Wait for more updates" on one PR: its newest update the user had seen, by server time, when they chose to wait, and
+ * whether required checks were failing then.
+ */
+export type PullRequestReviewWait = { updatedAt: string; savedAt: number; checksFailing?: true }
 export type PullRequestReviewWaits = Readonly<Record<string, PullRequestReviewWait>>
 
 type ReviewWaitTarget = Pick<TeamPullRequest, 'id' | 'repositoryId' | 'repositoryName'>
@@ -17,9 +21,12 @@ export function pullRequestReviewWaitKey(pr: ReviewWaitTarget): string {
 function parseWaits(value: unknown): PullRequestReviewWaits {
   if (!value || typeof value !== 'object') return {}
   return Object.fromEntries(Object.entries(value).flatMap(([key, wait]) => {
-    const { answeredAt, savedAt } = (wait ?? {}) as Record<string, unknown>
-    return typeof answeredAt === 'string' && Number.isFinite(Date.parse(answeredAt)) && typeof savedAt === 'number'
-      ? [[key, { answeredAt, savedAt }]]
+    const fields = (wait ?? {}) as Record<string, unknown>
+    // Waits saved before any PR could be waited on called the update answeredAt.
+    const updatedAt = fields.updatedAt ?? fields.answeredAt
+    const { savedAt } = fields
+    return typeof updatedAt === 'string' && Number.isFinite(Date.parse(updatedAt)) && typeof savedAt === 'number'
+      ? [[key, { updatedAt, savedAt, ...(fields.checksFailing === true ? { checksFailing: true } : {}) }]]
       : []
   }))
 }
@@ -40,14 +47,19 @@ export function savePullRequestReviewWaits(waits: PullRequestReviewWaits): void 
   }
 }
 
-/** Starts waiting on a PR whose answers the user has caught up on; anything newer than them ends the wait. */
+/**
+ * Starts waiting on a PR the user has caught up on: anything newer than its latest update ends the wait, and so do
+ * required checks passing when some were failing.
+ */
 export function addPullRequestReviewWait(
   waits: PullRequestReviewWaits,
-  pr: ReviewWaitTarget & Pick<TeamPullRequest, 'currentUserFeedback'>,
+  pr: TeamPullRequest,
   now = Date.now(),
 ): PullRequestReviewWaits {
-  const answeredAt = pr.currentUserFeedback?.answeredAt
-  return answeredAt ? { ...waits, [pullRequestReviewWaitKey(pr)]: { answeredAt, savedAt: now } } : waits
+  const updatedAt = pr.currentUserFeedback?.updatedAt
+  if (!updatedAt) return waits
+  const wait: PullRequestReviewWait = { updatedAt, savedAt: now, ...(hasFailingReviewCheck(pr) ? { checksFailing: true } : {}) }
+  return { ...waits, [pullRequestReviewWaitKey(pr)]: wait }
 }
 
 export function removePullRequestReviewWait(waits: PullRequestReviewWaits, pr: ReviewWaitTarget): PullRequestReviewWaits {
@@ -55,11 +67,16 @@ export function removePullRequestReviewWait(waits: PullRequestReviewWaits, pr: R
   return key in waits ? Object.fromEntries(Object.entries(waits).filter(([waitKey]) => waitKey !== key)) : waits
 }
 
-// Nothing has answered the user's feedback since the answers they had seen when they chose to wait.
+/**
+ * Nothing has updated the PR since the user chose to wait, the user hasn't commented or voted since (that waits on the
+ * author by itself), and checks that were failing then still aren't passing.
+ */
 function waitHolds(pr: TeamPullRequest, wait: PullRequestReviewWait): boolean {
   const feedback = pr.currentUserFeedback
-  return feedback?.state === 'updated' && feedback.answeredAt !== undefined
-    && Date.parse(feedback.answeredAt) <= Date.parse(wait.answeredAt)
+  return feedback?.updatedAt !== undefined
+    && feedback.state !== 'awaiting-author'
+    && Date.parse(feedback.updatedAt) <= Date.parse(wait.updatedAt)
+    && !(wait.checksFailing && areReviewChecksPassing(pr))
 }
 
 /** Shows each PR the user chose to wait on as still waiting on the author, leaving every other PR object as it was. */
@@ -74,7 +91,7 @@ export function applyPullRequestReviewWaits(items: readonly TeamPullRequest[], w
 }
 
 /**
- * Forgets waits that a newer answer, the user's own comment or vote, or resolved threads have replaced, and waits on
+ * Forgets waits that a newer update, the user's own comment or vote, or checks passing again have replaced, and waits on
  * PRs that haven't loaded for 30 days. A PR whose threads could not be read keeps its wait.
  */
 export function prunePullRequestReviewWaits(

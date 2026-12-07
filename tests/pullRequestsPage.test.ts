@@ -506,22 +506,33 @@ test('each view offers only the chips that can match there, starts To review on 
   assert.equal(pressed(), null, 'a saved chip the view does not offer is ignored')
 })
 
-test('Wait for more updates dims an answered PR in To review until a newer answer arrives, and Undo restores it', async (t) => {
+test('the Wait for more updates toggle mutes any PR the user reviews until it changes, and is remembered', async (t) => {
   localStorage.clear()
   const host = document.createElement('div')
   document.body.append(host)
   let root = createRoot(host)
   t.after(async () => { await act(async () => root.unmount()); host.remove(); localStorage.clear() })
-  let answeredAt = '2025-03-03T00:00:00.000Z'
+  // A wait saved before any PR could be waited on carries over.
+  localStorage.setItem('standup:pr-review-waits', JSON.stringify({ 'repo-id:21': { answeredAt: '2025-03-03T00:00:00.000Z', savedAt: Date.now() } }))
+  let updatedAt = '2025-03-03T00:00:00.000Z'
+  let lintState = 'failing'
+  const reviewer = { reviewers: [{ id: 'me', isContainer: false, vote: 0 }] }
   const page = createElement(Root, null, createElement(PullRequestsPage, {
     queryEngine: {
-      getTeamPullRequestInbox: async () => ({
-        currentUserId: 'me', currentUserUnavailable: false, groupMembershipUnavailable: false, syncedAt: Date.now(),
-        items: [ready(21, 'colleague', {
-          reviewers: [{ id: 'me', isContainer: false, vote: 0 }],
-          currentUserFeedback: { openThreadCount: 1, state: 'updated', answeredAt },
-        })],
-      }),
+      getTeamPullRequestInbox: async () => {
+        const failing = ready(22, 'colleague')
+        return {
+          currentUserId: 'me', currentUserUnavailable: false, groupMembershipUnavailable: false, syncedAt: Date.now(),
+          items: [
+            ready(21, 'colleague', { ...reviewer, currentUserFeedback: { openThreadCount: 1, state: 'updated', updatedAt } }),
+            ready(22, 'colleague', {
+              ...reviewer,
+              currentUserFeedback: { openThreadCount: 0, updatedAt: '2025-03-01T00:00:00.000Z' },
+              summary: { ...failing.summary, checks: { ...readyChecks, state: lintState, checks: [{ name: 'Lint', state: lintState, optional: false, source: 'build' }] } },
+            }),
+          ],
+        }
+      },
     },
     autoRefresh: { enabled: false, minutes: 15 }, rememberLastView: false, patConfigured: true,
     teamOptions: [{ id: 't', displayName: 'Team', teamName: 'team', repoName: 'repo', projectName: 'project', orgName: 'org' }],
@@ -529,44 +540,48 @@ test('Wait for more updates dims an answered PR in To review until a newer answe
   }))
   const showToReview = () =>
     act(async () => host.querySelectorAll<HTMLButtonElement>('[aria-label="Pull request view"] button')[2].click())
-  const row = () => host.querySelector('section:not([hidden]) tbody tr')!
-  const button = (label: string) => row().querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)
-  const waitButton = () => button('Wait for more updates on PR 21')
-  const undoButton = () => button('Undo waiting for more updates on PR 21')
+  const row = (id: number) => [...host.querySelectorAll('section:not([hidden]) tbody tr')]
+    .find((candidate) => candidate.querySelector('th > a')?.textContent === `colleague ready ${id}`)!
+  const toggle = (id: number) => row(id).querySelector<HTMLButtonElement>(`button[aria-label="Wait for more updates on PR ${id}"]`)!
   const savedWaits = () => JSON.parse(localStorage.getItem('standup:pr-review-waits') ?? 'null')
 
   await act(async () => root.render(page))
   await showToReview()
-  assert.equal(row().getAttribute('data-emphasis'), 'match')
-  assert.match(row().textContent!, /Updated since your review/)
-  assert.equal(waitButton()!.textContent, 'Wait for more updates')
-  assert.ok(waitButton()!.classList.contains('MuiButton-text'))
+  assert.ok(toggle(21).classList.contains('MuiIconButton-root') && toggle(21).classList.contains('review-wait-toggle'))
+  assert.equal(toggle(21).getAttribute('aria-pressed'), 'true')
+  assert.equal(row(21).getAttribute('data-emphasis'), 'dim')
+  assert.match(row(21).textContent!, /Waiting on author/)
+  assert.match(row(21).textContent!, /You're waiting for more updates/)
 
-  await act(async () => waitButton()!.click())
-  assert.equal(row().getAttribute('data-emphasis'), 'dim', 'no longer ready for your review')
-  assert.match(row().textContent!, /Waiting on author/)
-  assert.match(row().textContent!, /You're waiting for more updates/)
-  assert.equal(waitButton(), null)
-  assert.equal(document.activeElement, undoButton(), 'focus moves to the button that replaced the one pressed')
-  assert.deepEqual(Object.entries(savedWaits()).map(([key, wait]) => [key, (wait as { answeredAt: string }).answeredAt]),
-    [['repo-id:21', '2025-03-03T00:00:00.000Z']])
-
-  await act(async () => undoButton()!.click())
-  assert.equal(row().getAttribute('data-emphasis'), 'match')
-  assert.equal(document.activeElement, waitButton())
+  toggle(21).focus()
+  await act(async () => toggle(21).click())
+  assert.equal(toggle(21).getAttribute('aria-pressed'), 'false')
+  assert.equal(document.activeElement === toggle(21), true, 'the same button stays focused')
+  assert.equal(row(21).getAttribute('data-emphasis'), 'match', 'ready for your review again')
+  assert.match(row(21).textContent!, /Updated since your review/)
   assert.deepEqual(savedWaits(), {})
 
-  await act(async () => waitButton()!.click())
+  assert.match(row(22).textContent!, /Fix failing check: Lint/)
+  assert.equal(toggle(22).getAttribute('aria-pressed'), 'false', 'offered without any feedback of mine, whatever the checks say')
+  await act(async () => toggle(22).click())
+  await act(async () => toggle(21).click())
+  assert.equal(toggle(22).getAttribute('aria-pressed'), 'true')
+  assert.match(row(22).textContent!, /Waiting on author/)
+  assert.deepEqual(Object.keys(savedWaits()).sort(), ['repo-id:21', 'repo-id:22'])
+  assert.equal(savedWaits()['repo-id:22'].checksFailing, true)
+
   await act(async () => root.unmount())
   root = createRoot(host)
   await act(async () => root.render(page))
   await showToReview()
-  assert.equal(row().getAttribute('data-emphasis'), 'dim', 'the wait is remembered in this browser')
-  assert.ok(undoButton())
+  assert.deepEqual([toggle(21), toggle(22)].map((button) => button.getAttribute('aria-pressed')), ['true', 'true'],
+    'waits are remembered in this browser')
 
-  answeredAt = '2025-03-04T00:00:00.000Z'
+  updatedAt = '2025-03-04T00:00:00.000Z'
+  lintState = 'passing'
   await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Refresh"]')!.click())
-  assert.equal(row().getAttribute('data-emphasis'), 'match', 'a newer push, author comment, or reply ends the wait')
-  assert.match(row().textContent!, /Updated since your review/)
-  assert.deepEqual(savedWaits(), {}, 'an ended wait is forgotten')
+  assert.equal(row(21).getAttribute('data-emphasis'), 'match', 'a newer push, author comment, or reply ends the wait')
+  assert.match(row(21).textContent!, /Updated since your review/)
+  assert.equal(toggle(22).getAttribute('aria-pressed'), 'false', 'the failing check passing ends the wait')
+  assert.deepEqual(savedWaits(), {}, 'ended waits are forgotten')
 })

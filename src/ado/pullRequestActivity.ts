@@ -88,11 +88,14 @@ export type ReviewerFeedback = {
    * Absent when the reviewer has no open threads or blocking vote, or when their latest feedback has no readable time.
    */
   state?: 'awaiting-author' | 'updated'
-  /** When `updated`, the time of the newest of those answers, as the server recorded it. */
-  answeredAt?: string
   /**
-   * Set by the Pull requests page when the user chose "Wait for more updates" after `answeredAt`: the state reads
-   * `awaiting-author` until something newer answers them.
+   * The newest push by someone other than the reviewer, comment by the author, or reply in a thread the reviewer
+   * commented in, as the server recorded it, or the PR's creation when there is none. Absent when neither has a readable time.
+   */
+  updatedAt?: string
+  /**
+   * Set by the Pull requests page when the user chose "Wait for more updates" after `updatedAt`: the state reads
+   * `awaiting-author` until something newer happens.
    */
   waitingForMoreUpdates?: boolean
 }
@@ -108,13 +111,14 @@ function timeOf(value: string | undefined): number {
 }
 
 /**
- * Whether a reviewer's open feedback is still waiting on the author. Resolving the reviewer's threads ends that
- * feedback; a push, an author comment anywhere, or any reply in the reviewer's threads answers it.
+ * Whether a reviewer's open feedback is still waiting on the author, and when the PR last changed for them. Resolving the
+ * reviewer's threads ends that feedback; a push, an author comment anywhere, or any reply in the reviewer's threads answers it.
  */
 export function resolveReviewerFeedback(
   threads: readonly PullRequestThreadApiResponse[],
   reviewer: { id: string; vote: number },
   authorId?: string,
+  createdAt?: string,
 ): ReviewerFeedback {
   const reviewerId = reviewer.id.toLowerCase()
   const author = authorId?.toLowerCase()
@@ -134,23 +138,23 @@ export function resolveReviewerFeedback(
       reviewedAt = Math.max(reviewedAt, timeOf(thread.publishedDate))
     }
   }
-  if ((!openThreadCount && reviewer.vote >= 0) || !Number.isFinite(reviewedAt)) return { openThreadCount }
-
-  let answeredAt = Number.NEGATIVE_INFINITY
+  let updatedAt = timeOf(createdAt)
   for (const thread of live) {
     if (readProperty(thread, 'CodeReviewThreadType') === 'RefUpdate' && !isReviewer(readProperty(thread, 'CodeReviewRefUpdatedByTfId'))) {
-      answeredAt = Math.max(answeredAt, timeOf(thread.publishedDate))
+      updatedAt = Math.max(updatedAt, timeOf(thread.publishedDate))
     }
     const comments = textComments(thread)
     const reviewerThread = comments.some((comment) => isReviewer(comment.author?.id))
     for (const comment of comments) {
       const commenter = comment.author?.id?.toLowerCase()
       if (commenter !== reviewerId && (reviewerThread || (author !== undefined && commenter === author))) {
-        answeredAt = Math.max(answeredAt, timeOf(comment.publishedDate))
+        updatedAt = Math.max(updatedAt, timeOf(comment.publishedDate))
       }
     }
   }
-  return answeredAt > reviewedAt
-    ? { openThreadCount, state: 'updated', answeredAt: new Date(answeredAt).toISOString() }
-    : { openThreadCount, state: 'awaiting-author' }
+  const updated = Number.isFinite(updatedAt) ? { updatedAt: new Date(updatedAt).toISOString() } : {}
+  if ((!openThreadCount && reviewer.vote >= 0) || !Number.isFinite(reviewedAt)) return { openThreadCount, ...updated }
+  return updatedAt > reviewedAt
+    ? { openThreadCount, state: 'updated', ...updated }
+    : { openThreadCount, state: 'awaiting-author', ...updated }
 }

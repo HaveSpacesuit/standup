@@ -164,25 +164,25 @@ test('Ready for your review waits while the user\'s comments or Wait for author 
   assert.equal(ready(withFeedback()), false, 'needs to know who the user is')
 })
 
-test('Wait for more updates holds an answered PR at waiting until a newer answer, and is forgotten once it no longer applies', () => {
-  const answered = (answeredAt: string, overrides: Record<string, unknown> = {}) => pr({
+test('Wait for more updates holds a PR at waiting until it changes, and is forgotten once it no longer applies', () => {
+  const reviewing = (updatedAt: string, overrides: Record<string, unknown> = {}) => pr({
     repositoryId: 'Repo-ID',
     reviewers: [{ id: 'me', isContainer: false, vote: 0 }],
-    currentUserFeedback: { openThreadCount: 1, state: 'updated', answeredAt },
+    currentUserFeedback: { openThreadCount: 1, state: 'updated', updatedAt },
     ...overrides,
   })
-  const seen = answered('2025-03-03T00:00:00.000Z')
+  const seen = reviewing('2025-03-03T00:00:00.000Z')
   const other = pr({ id: 2, repositoryId: 'repo-id' })
   const waits = addPullRequestReviewWait({}, seen, 1_000)
-  assert.deepEqual(waits, { 'repo-id:1': { answeredAt: '2025-03-03T00:00:00.000Z', savedAt: 1_000 } })
-  assert.equal(addPullRequestReviewWait(waits, other, 2_000), waits, 'only answered feedback can be waited on')
+  assert.deepEqual(waits, { 'repo-id:1': { updatedAt: '2025-03-03T00:00:00.000Z', savedAt: 1_000 } })
+  assert.equal(addPullRequestReviewWait(waits, other, 2_000), waits, 'without a known update time there is nothing to wait past')
 
   const [held, untouched] = applyPullRequestReviewWaits([seen, other], waits)
-  assert.deepEqual(held.currentUserFeedback, { openThreadCount: 1, state: 'awaiting-author', answeredAt: '2025-03-03T00:00:00.000Z', waitingForMoreUpdates: true })
+  assert.deepEqual(held.currentUserFeedback, { openThreadCount: 1, state: 'awaiting-author', updatedAt: '2025-03-03T00:00:00.000Z', waitingForMoreUpdates: true })
   assert.equal(hasAttentionFacet(held, 'ready-for-you', { currentUserId: 'me' }), false)
   assert.equal(untouched, other, 'other rows keep their identity, so memoized rows skip rendering')
-  const newer = answered('2025-03-04T00:00:00.000Z')
-  assert.equal(applyPullRequestReviewWaits([newer], waits)[0], newer, 'a newer answer ends the wait')
+  const newer = reviewing('2025-03-04T00:00:00.000Z')
+  assert.equal(applyPullRequestReviewWaits([newer], waits)[0], newer, 'a newer update ends the wait')
   assert.equal(hasAttentionFacet(newer, 'ready-for-you', { currentUserId: 'me' }), true)
   assert.deepEqual(removePullRequestReviewWait(waits, seen), {})
 
@@ -190,13 +190,40 @@ test('Wait for more updates holds an answered PR at waiting until a newer answer
   const prune = (items: unknown[], at = 2_000) => prunePullRequestReviewWaits(waits, items, at)
   assert.equal(prune([seen]), waits, 'a wait that still holds is kept as is')
   assert.deepEqual(prune([newer]), {})
-  assert.deepEqual(prune([answered('', { currentUserFeedback: { openThreadCount: 1, state: 'awaiting-author' } })]), {},
-    'my own reply or vote replaced it')
-  assert.deepEqual(prune([answered('', { currentUserFeedback: undefined })]), {}, 'resolved threads replaced it')
-  assert.equal(prune([answered('', { currentUserFeedback: undefined, activityUnavailable: true })]), waits,
+  assert.deepEqual(prune([reviewing('2025-03-03T00:00:00.000Z', { currentUserFeedback: { openThreadCount: 1, state: 'awaiting-author', updatedAt: '2025-03-03T00:00:00.000Z' } })]), {},
+    'my own reply or vote waits on the author by itself')
+  assert.equal(prune([reviewing('', { currentUserFeedback: { openThreadCount: 0, updatedAt: '2025-03-03T00:00:00.000Z' } })]), waits,
+    'resolving threads without a push or comment keeps it')
+  assert.equal(prune([reviewing('', { currentUserFeedback: undefined, activityUnavailable: true })]), waits,
     'unreadable threads keep it')
   assert.equal(prune([]), waits, 'a PR that stopped loading, such as on another team, keeps it for a while')
   assert.deepEqual(prune([], now), {})
+})
+
+test('Wait for more updates works on PRs without feedback of the user\'s own, and a wait on failing checks ends once they pass', () => {
+  const updatedAt = '2025-03-03T00:00:00.000Z'
+  const comments = check('Comments', { state: 'failing', policyType: 'comment requirements' })
+  const reviewing = (checks: Array<Record<string, unknown>>) => withChecks(checks, {
+    repositoryId: 'repo-id',
+    reviewers: [{ id: 'me', isContainer: false, vote: 0 }],
+    currentUserFeedback: { openThreadCount: 0, updatedAt },
+  })
+  const waiting = (item: unknown, waits: unknown) =>
+    (applyPullRequestReviewWaits([item], waits)[0] as { currentUserFeedback: { waitingForMoreUpdates?: boolean } }).currentUserFeedback
+      .waitingForMoreUpdates === true
+
+  const failing = reviewing([check('Lint', { state: 'failing' }), comments])
+  const waits = addPullRequestReviewWait({}, failing, 1_000)
+  assert.deepEqual(waits, { 'repo-id:1': { updatedAt, savedAt: 1_000, checksFailing: true } })
+  assert.equal(waiting(failing, waits), true)
+  assert.equal(waiting(reviewing([check('Lint', { state: 'pending' }), comments]), waits), true, 'a re-run that hasn\'t passed yet')
+  const passing = reviewing([check('Lint'), comments])
+  assert.equal(waiting(passing, waits), false, 'the failing check passing ends it, open comments or not')
+  assert.deepEqual(prunePullRequestReviewWaits(waits, [passing], 2_000), {})
+
+  const passingWaits = addPullRequestReviewWait({}, passing, 1_000)
+  assert.deepEqual(passingWaits, { 'repo-id:1': { updatedAt, savedAt: 1_000 } }, 'failing comment requirements aren\'t failing checks')
+  assert.equal(waiting(passing, passingWaits), true, 'checks that passed all along don\'t end it')
 })
 
 test('attention facets use required validation failures, stale age and missing reviewers', () => {
@@ -450,12 +477,26 @@ test('the next step says when the user waits on the author and when the PR chang
   assert.deepEqual(step(reviewing(-5, { openThreadCount: 1, state: 'updated' }, [check('CI'), comments], 'waiting-for-author')),
     { text: 'Updated since your review', detail: 'You · review again', queueChecks: [] })
   assert.equal(getPullRequestTableStep(reviewing(0, { openThreadCount: 1, state: 'updated' }), 'ME').reviewWait, undefined,
-    'without the answer\'s time there is nothing to wait past')
-  assert.equal(getPullRequestTableStep(reviewing(0, { openThreadCount: 1, state: 'updated', answeredAt: '2025-03-03T00:00:00.000Z' }), 'ME')
-    .reviewWait, 'offer')
+    'without the update\'s time there is nothing to wait past')
+  const updatedAt = '2025-03-03T00:00:00.000Z'
+  assert.equal(getPullRequestTableStep(reviewing(0, { openThreadCount: 1, state: 'updated', updatedAt }), 'ME').reviewWait, 'offer')
   const chosenWait = getPullRequestTableStep(reviewing(0, { openThreadCount: 1, state: 'awaiting-author', waitingForMoreUpdates: true }), 'ME')
   assert.deepEqual([chosenWait.text, chosenWait.detail, chosenWait.reviewWait], ['Waiting on author', 'You\'re waiting for more updates', 'waiting'])
-  assert.equal(getPullRequestTableStep(reviewing(0, { openThreadCount: 2, state: 'awaiting-author' }), 'ME').reviewWait, undefined)
+  assert.equal(getPullRequestTableStep(reviewing(0, { openThreadCount: 2, state: 'awaiting-author', updatedAt }), 'ME').reviewWait, undefined,
+    'already waiting on the author')
+
+  // Any PR the user reviews can be waited on, whatever its checks, and the wait shows over them.
+  const lint = check('Lint', { state: 'failing' })
+  const unreviewed = { openThreadCount: 0, updatedAt }
+  const failingStep = getPullRequestTableStep(reviewing(0, unreviewed, [lint]), 'ME')
+  assert.deepEqual([failingStep.text, failingStep.reviewWait], ['Fix failing check: Lint', 'offer'])
+  const requested = getPullRequestTableStep(reviewing(0, unreviewed, [check('CI')]), 'ME')
+  assert.deepEqual([requested.detail, requested.reviewWait], ['You · review requested', 'offer'])
+  const mutedFailing = getPullRequestTableStep(reviewing(0, { ...unreviewed, state: 'awaiting-author', waitingForMoreUpdates: true }, [lint]), 'ME')
+  assert.deepEqual([mutedFailing.text, mutedFailing.reviewWait], ['Waiting on author', 'waiting'])
+  assert.equal(getPullRequestTableStep(reviewing(0, unreviewed, [lint])).reviewWait, undefined, 'needs to know who the user is')
+  assert.equal(getPullRequestTableStep({ ...reviewing(0, unreviewed), author: { id: 'me' } }, 'ME').reviewWait, undefined, 'not my own PR')
+  assert.equal(getPullRequestTableStep(reviewing(10, unreviewed), 'ME').reviewWait, undefined, 'not once I approved')
 
   // The author's own blockers come first, and other people see the usual step.
   assert.equal(step(reviewing(0, { openThreadCount: 1, state: 'awaiting-author' }, [check('Lint', { state: 'failing' })])).text,

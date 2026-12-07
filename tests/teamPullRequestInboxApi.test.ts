@@ -115,7 +115,7 @@ test('the inbox queries both reviewer identities, retaining group review and lin
   assert.equal(calls.filter((call) => call.path === '/_apis/wit/workitemicons').length, 1)
   assert.deepEqual(result.items[0].latestActivity, { kind: 'pushed', at: '2025-01-03T00:00:00Z', actorName: 'Author' })
   assert.equal(result.items[0].activityUnavailable, undefined)
-  assert.deepEqual(result.items[0].currentUserFeedback, { openThreadCount: 1, state: 'updated', answeredAt: '2025-01-03T00:00:00.000Z' },
+  assert.deepEqual(result.items[0].currentUserFeedback, { openThreadCount: 1, state: 'updated', updatedAt: '2025-01-03T00:00:00.000Z' },
     'the author pushed after my comment')
   assert.equal(isReadyForCurrentUser(result.items[0], 'current-user'), true)
   assert.equal(result.currentUserUnavailable, false)
@@ -416,10 +416,10 @@ test('reviewer feedback waits on the author until someone else pushes, the autho
   const feedback = (threads: unknown[], reviewer = me) => resolveReviewerFeedback(threads, reviewer, 'AUTHOR-ID')
   const mine = thread('active', text('me', 2))
 
-  assert.deepEqual(feedback([push('author-id', 1), mine]), { openThreadCount: 1, state: 'awaiting-author' })
-  assert.deepEqual(feedback([mine, push('author-id', 3)]), { openThreadCount: 1, state: 'updated', answeredAt: '2025-03-03T00:00:00.000Z' })
-  assert.equal(feedback([push('author-id', 4), mine, thread('active', text('author-id', 3)), push('me', 5)]).answeredAt,
-    '2025-03-04T00:00:00.000Z', 'the newest answer, not the first or my own push')
+  assert.deepEqual(feedback([push('author-id', 1), mine]), { openThreadCount: 1, state: 'awaiting-author', updatedAt: '2025-03-01T00:00:00.000Z' })
+  assert.deepEqual(feedback([mine, push('author-id', 3)]), { openThreadCount: 1, state: 'updated', updatedAt: '2025-03-03T00:00:00.000Z' })
+  assert.equal(feedback([push('author-id', 4), mine, thread('active', text('author-id', 3)), push('me', 5)]).updatedAt,
+    '2025-03-04T00:00:00.000Z', 'the newest update, not the first or my own push')
   assert.equal(feedback([mine, push('me', 3)]).state, 'awaiting-author', 'my own push is not an answer')
   assert.equal(feedback([mine, thread('active', text('author-id', 3))]).state, 'updated', 'an author comment anywhere')
   assert.equal(feedback([mine, thread('active', text('other', 3))]).state, 'awaiting-author', 'another reviewer\'s own thread')
@@ -427,19 +427,27 @@ test('reviewer feedback waits on the author until someone else pushes, the autho
   assert.equal(feedback([thread('active', text('me', 2), text('author-id', 3), text('me', 4))]).state, 'awaiting-author',
     'my reply restarts the wait')
   assert.deepEqual(feedback([thread('pending', text('me', 2)), thread('fixed', text('me', 3))]), { openThreadCount: 1, state: 'awaiting-author' })
-  assert.deepEqual(feedback([thread('fixed', text('me', 2)), push('author-id', 1)]), { openThreadCount: 0 }, 'resolved threads end the wait')
+  assert.deepEqual(feedback([thread('fixed', text('me', 2)), push('author-id', 1)]), { openThreadCount: 0, updatedAt: '2025-03-01T00:00:00.000Z' },
+    'resolved threads end the wait, and the last update is still known')
   assert.deepEqual(feedback([
     thread('active', text('me', 2, { isDeleted: true })),
     { ...thread('active', text('me', 2)), isDeleted: true },
   ]), { openThreadCount: 0 })
 
   const waiting = { id: 'me', vote: -5 }
-  assert.deepEqual(feedback([push('author-id', 1), vote('ME', -5, 2)], waiting), { openThreadCount: 0, state: 'awaiting-author' })
+  assert.deepEqual(feedback([push('author-id', 1), vote('ME', -5, 2)], waiting),
+    { openThreadCount: 0, state: 'awaiting-author', updatedAt: '2025-03-01T00:00:00.000Z' })
   assert.equal(feedback([vote('me', -5, 2), push('author-id', 3)], waiting).state, 'updated')
   assert.equal(feedback([vote('me', -5, 2), vote('other', -10, 3), push('author-id', 1)], waiting).state, 'awaiting-author',
     'another reviewer\'s vote is not an answer')
-  assert.deepEqual(feedback([push('author-id', 1)], waiting), { openThreadCount: 0 }, 'without a vote time, the PR is not held back')
+  assert.deepEqual(feedback([push('author-id', 1)], waiting), { openThreadCount: 0, updatedAt: '2025-03-01T00:00:00.000Z' },
+    'without a vote time, the PR is not held back')
   assert.deepEqual(feedback([vote('me', -5, 2)]), { openThreadCount: 0 }, 'a reset vote no longer waits')
+
+  const created = '2025-02-01T00:00:00Z'
+  assert.deepEqual(resolveReviewerFeedback([], me, 'AUTHOR-ID', created), { openThreadCount: 0, updatedAt: '2025-02-01T00:00:00.000Z' },
+    'a PR nobody touched yet was last updated when it was created')
+  assert.equal(resolveReviewerFeedback([mine, push('author-id', 3)], me, 'AUTHOR-ID', created).updatedAt, '2025-03-03T00:00:00.000Z')
 })
 
 test('each reviewer query paginates independently and deduplicates across pages and reviewers before enrichment', async () => {

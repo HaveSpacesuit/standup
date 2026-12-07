@@ -43,6 +43,18 @@ function isWaitingForFirstReview(pr: TeamPullRequest): boolean {
     && areRequiredChecksPassing(pr)
 }
 
+/** Required checks pass as far as reviewing goes: an expired pass counts, and open comments don't block. */
+export function areReviewChecksPassing(pr: TeamPullRequest): boolean {
+  return areRequiredChecksPassing(pr, { ignoreComments: true })
+}
+
+/** A required check other than Comment requirements is failing. */
+export function hasFailingReviewCheck(pr: TeamPullRequest): boolean {
+  return pr.summary.checks?.checks.some((check) =>
+    !check.optional && check.state === 'failing' && check.policyType !== COMMENT_REQUIREMENTS_POLICY_TYPE,
+  ) ?? false
+}
+
 /**
  * To review: someone else's published PR that has the user as a reviewer, directly or through the configured team or
  * one of their groups that hasn't voted yet, and that the user hasn't approved. A Wait for author or Reject vote keeps it.
@@ -63,7 +75,7 @@ export function isAwaitingCurrentUserReview(pr: TeamPullRequest, userId?: string
  */
 export function isReadyForCurrentUser(pr: TeamPullRequest, userId?: string): boolean {
   return isAwaitingCurrentUserReview(pr, userId)
-    && areRequiredChecksPassing(pr, { ignoreComments: true })
+    && areReviewChecksPassing(pr)
     && pr.currentUserFeedback?.state !== 'awaiting-author'
 }
 

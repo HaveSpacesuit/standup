@@ -41,14 +41,20 @@ resolved and no Wait for author or Reject vote, nothing is waiting. Until then t
 "Updated since your review · You · review again". This reuses the threads loaded for latest activity;
 if they cannot be read, the PR is not held back.
 
-If you look at an answered PR and are still waiting on the author (say a small push left your
-comments open), choose **Wait for more updates** under "Updated since your review". The row goes back
-to "Waiting on author · You're waiting for more updates" and leaves the chip until the next push, author
-comment, or reply in your threads, compared by Azure DevOps timestamps rather than your clock. **Undo**
-restores it. The choice is saved in this browser only. A wait is forgotten once something replaces it
-(newer activity, your own comment or vote, or all your threads resolved), or, for a PR that no longer
-loads (completed or abandoned), 30 days after you chose it. While thread data can't be read, the wait
-is kept but not applied.
+To mute any PR you review until it changes, whatever its checks or comments, press the hourglass
+**Wait for more updates** toggle at the end of its **Next step** cell. Say a small push left your
+comments open, a required check is failing, or other reviewers' comments are still unanswered. The
+toggle shows on row hover or keyboard focus (always on touch screens) and stays pressed while you
+wait. It is offered in To review and on your review rows in Team PRs, not on drafts, your own PRs, or
+PRs you approved. The row reads "Waiting on author · You're waiting for more updates" and leaves the
+chip until the next push by someone else, author comment, or reply in your threads, compared by Azure
+DevOps timestamps rather than your clock. If a required check other than Comment requirements was
+failing when you chose to wait, the wait also ends once required checks pass (an expired pass counts;
+a re-run still in progress doesn't). Press the toggle again to stop waiting. The choice is saved in
+this browser only. A wait is forgotten once it no longer holds (newer activity, your own comment or
+vote, or the failing checks passing), or, for a PR that no longer loads (completed or abandoned), 30
+days after you chose it. Resolving threads alone doesn't end it. While thread data can't be read, the
+wait is kept but not applied.
 
 The toolbar has a quick filter beside the page title, as on Backlog and Triage; `/` and Ctrl/Cmd+F
 focus it. The page shows no PR count; while the filter has text, screen readers hear one ("3 of 8 PRs").

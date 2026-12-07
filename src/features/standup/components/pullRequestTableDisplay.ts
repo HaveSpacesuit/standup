@@ -36,8 +36,8 @@ export type PullRequestTableStep = Pick<NextStep, 'tone' | 'iconHref' | 'text' |
   /** The current user's own PR meets every requirement and merges cleanly, so it can be completed from the dashboard. */
   canComplete?: boolean
   /**
-   * `offer`: the user's feedback has been answered and they can choose to wait for more updates.
-   * `waiting`: they chose to, and can undo it.
+   * `offer`: the user is reviewing someone else's PR and can choose to wait for more updates on it.
+   * `waiting`: they chose to, and can stop waiting.
    */
   reviewWait?: 'offer' | 'waiting'
 }
@@ -181,8 +181,9 @@ export function getPullRequestChecksLine(pr: TeamPullRequest): PullRequestChecks
 }
 
 /**
- * The current user's review turn, which comes before the author-facing feedback and comment steps when review
- * feedback is all that's left: waiting on the author to answer the user's feedback, or updated since it.
+ * The current user's review turn: waiting for more updates, which they chose whatever the checks say, or, when review
+ * feedback is all that's left, waiting on the author to answer their feedback or updated since it. These come before
+ * the author-facing feedback and comment steps.
  */
 function getCurrentUserReviewStep(
   pr: TeamPullRequest,
@@ -191,7 +192,19 @@ function getCurrentUserReviewStep(
   queueChecks: QueueableCheck[],
 ): PullRequestTableStep | undefined {
   const feedback = pr.currentUserFeedback
-  if (!currentUserId || !feedback?.state || !isAwaitingCurrentUserReview(pr, currentUserId)) return undefined
+  if (!currentUserId || !feedback || !isAwaitingCurrentUserReview(pr, currentUserId)) return undefined
+  if (feedback.waitingForMoreUpdates) {
+    return {
+      tone: 'neutral',
+      iconHref: svgHourglass,
+      text: 'Waiting on author',
+      tooltip: 'You chose to wait for more updates. The wait ends at the next push, a comment from the author, or a reply in '
+        + 'your threads, or once required checks pass if they were failing when you chose to wait.',
+      detail: 'You\'re waiting for more updates',
+      queueChecks,
+      reviewWait: 'waiting',
+    }
+  }
   if (feedback.state === 'updated') {
     return isReadyForCurrentUser(pr, currentUserId) ? {
       tone: 'neutral',
@@ -200,23 +213,11 @@ function getCurrentUserReviewStep(
       tooltip: 'Since your latest comment or vote, someone pushed, the author commented, or someone replied in your threads.',
       detail: 'You · review again',
       queueChecks,
-      ...(feedback.answeredAt ? { reviewWait: 'offer' as const } : {}),
     } : undefined
   }
+  if (feedback.state !== 'awaiting-author') return undefined
   if (groups.unavailable || groups.pending.length || groups.failing.some((check) => check.policyType !== COMMENT_REQUIREMENTS_POLICY_TYPE)) {
     return undefined
-  }
-  if (feedback.waitingForMoreUpdates) {
-    return {
-      tone: 'neutral',
-      iconHref: svgHourglass,
-      text: 'Waiting on author',
-      tooltip: 'You chose to wait for more updates. Ready for your review again after another push, a comment from the author, '
-        + 'or a reply in your threads.',
-      detail: 'You\'re waiting for more updates',
-      queueChecks,
-      reviewWait: 'waiting',
-    }
   }
   const user = currentUserId.toLowerCase()
   const vote = pr.reviewers.find((reviewer) => !reviewer.isContainer && reviewer.id.toLowerCase() === user)?.vote ?? 0
@@ -233,10 +234,21 @@ function getCurrentUserReviewStep(
 }
 
 /**
- * The Development card's next step, plus what only this page knows: expired validations, drafts,
- * missing reviewers, and whether the current user is the author or an outstanding reviewer.
+ * The Development card's next step, plus what only this page knows: expired validations, drafts, missing reviewers,
+ * whether the current user is the author or an outstanding reviewer, and whether they can wait for more updates.
  */
 export function getPullRequestTableStep(pr: TeamPullRequest, currentUserId?: string): PullRequestTableStep {
+  const step = resolveTableStep(pr, currentUserId)
+  return !step.reviewWait && canWaitForMoreUpdates(pr, currentUserId) ? { ...step, reviewWait: 'offer' } : step
+}
+
+// The user is reviewing someone else's PR and has caught up on it: they aren't already waiting on the author.
+function canWaitForMoreUpdates(pr: TeamPullRequest, currentUserId: string | undefined): boolean {
+  const feedback = pr.currentUserFeedback
+  return feedback?.updatedAt !== undefined && feedback.state !== 'awaiting-author' && isAwaitingCurrentUserReview(pr, currentUserId)
+}
+
+function resolveTableStep(pr: TeamPullRequest, currentUserId?: string): PullRequestTableStep {
   const groups = groupRequiredChecks(pr)
   const queueChecks = groups.expired.flatMap((check) =>
     check.evaluationId && check.buildId !== undefined ? [{ name: check.name, evaluationId: check.evaluationId }] : [],

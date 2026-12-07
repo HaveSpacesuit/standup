@@ -439,7 +439,12 @@ export async function fetchTeamPullRequestInbox(
       reviewer.isContainer !== true && reviewer.id?.trim().toLowerCase() === user,
     )?.vote
     const feedback = threads && currentUserId && authorId?.toLowerCase() !== user
-      ? resolveReviewerFeedback(threads, { id: currentUserId, vote: typeof currentUserVote === 'number' ? currentUserVote : 0 }, authorId)
+      ? resolveReviewerFeedback(
+        threads,
+        { id: currentUserId, vote: typeof currentUserVote === 'number' ? currentUserVote : 0 },
+        authorId,
+        pullRequest.creationDate,
+      )
       : undefined
     return {
       pullRequest,
@@ -448,7 +453,7 @@ export async function fetchTeamPullRequestInbox(
       workItemsUnavailable: links.unavailable,
       activity: threads ? resolveLatestPullRequestActivity(threads) : undefined,
       activityUnavailable: !threads,
-      feedback: feedback && (feedback.openThreadCount || feedback.state) ? feedback : undefined,
+      feedback: feedback && (feedback.openThreadCount || feedback.state || feedback.updatedAt) ? feedback : undefined,
       author: author ? { ...author, ...(authorId ? { id: authorId } : {}) } : undefined,
       reviewers: (pullRequest.reviewers ?? []).flatMap((reviewer) => {
         const mapped = mapReviewer(reviewer, descriptorById)

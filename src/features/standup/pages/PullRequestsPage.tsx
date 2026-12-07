@@ -29,7 +29,6 @@ import svgHourglass from '@stratakit/icons/hourglass.svg'
 import svgInspection from '@stratakit/icons/inspection.svg'
 import svgPlay from '@stratakit/icons/play.svg'
 import svgSend from '@stratakit/icons/send.svg'
-import svgUndo from '@stratakit/icons/undo.svg'
 import svgUser from '@stratakit/icons/user.svg'
 import svgUsers from '@stratakit/icons/users.svg'
 import type { TeamProfile } from '../../../appSettings'
@@ -56,12 +55,12 @@ import {
   getPullRequestChecksLine,
   getPullRequestGateProgress,
   getPullRequestTableStep,
-  type PullRequestTableStep,
   type QueueableCheck,
 } from '../components/pullRequestTableDisplay'
 import {
   getPullRequestsForView,
   hasAttentionFacet,
+  hasFailingReviewCheck,
   PULL_REQUEST_VIEW_FACETS,
   PULL_REQUEST_VIEWS,
   type PullRequestAttentionFacet,
@@ -114,9 +113,9 @@ const FACETS = [
     key: 'ready-for-you',
     label: 'Ready for your review',
     tone: 'info',
-    description: 'You\'re a reviewer who hasn\'t approved, required checks pass (an expired pass counts; open comments don\'t block), '
-      + 'and your open threads or Wait for author/Reject vote have had a push, an author comment, or a reply since you last '
-      + 'commented, voted, or chose Wait for more updates.',
+    description: 'You\'re a reviewer who hasn\'t approved and required checks pass (an expired pass counts; open comments don\'t block). '
+      + 'After your open threads, a Wait for author/Reject vote, or Wait for more updates, it takes a push, an author comment, or a '
+      + 'reply in your threads to make it ready again; waiting on failing checks also ends when they pass.',
   },
 ] as const
 
@@ -136,6 +135,25 @@ type PublishDraft = (pr: TeamPullRequest) => Promise<void>
 type ChangeReviewWait = (pr: TeamPullRequest, waiting: boolean) => void
 
 const subLineSx = { display: 'block', mt: 0.25, color: 'text.secondary', fontVariantNumeric: 'tabular-nums' } as const
+
+// Pressed, it keeps StrataKit's active ghost-button look: accent icon on an accent glow.
+const reviewWaitToggleSx = {
+  flex: 'none',
+  ml: 'auto',
+  my: -0.5,
+  '&[aria-pressed="true"]': { backgroundColor: 'var(--stratakit-color-bg-glow-on-surface-accent-pressed)' },
+  // StrataKit's forced-colors button rule sits in a later layer than sx, which only a layered !important beats.
+  '@media (forced-colors: active)': {
+    '&[aria-pressed="true"]': { forcedColorAdjust: 'none', color: 'SelectedItemText !important', backgroundColor: 'SelectedItem !important' },
+  },
+} as const
+
+// The Wait for more updates toggle shows while its row is hovered or focused, while pressed, and always without hover.
+const revealReviewWaitToggles = {
+  '& .review-wait-toggle': { opacity: 0, transition: 'opacity 120ms' },
+  '& tr:hover .review-wait-toggle, & tr:focus-within .review-wait-toggle, & .review-wait-toggle[aria-pressed="true"]': { opacity: 1 },
+  '@media (hover: none)': { '& .review-wait-toggle': { opacity: 1 } },
+} as const
 
 /** Author, Open for, Completion gates, and Next step: each keeps its minimum until the table is wide enough for its share. */
 const FIXED_COLUMNS = [
@@ -285,7 +303,7 @@ function GatesCell({ pr }: { pr: TeamPullRequest }) {
 
 /**
  * What has to happen next and who does it, with buttons to publish a draft, queue expired required validations, complete,
- * or wait for more updates after reviewing the author's answers.
+ * or wait for more updates on a PR the user is reviewing.
  */
 function NextStepCell({ pr, currentUserId, onQueue, onPublish, onLoadMergeStrategies, onComplete, onReviewWait }: {
   pr: TeamPullRequest
@@ -320,21 +338,7 @@ function NextStepCell({ pr, currentUserId, onQueue, onPublish, onLoadMergeStrate
   const queueLabel = queueable.length === 1 ? 'Queue validation' : `Queue ${queueable.length} validations`
   // Line a button's icon up with the step text when the button starts the line.
   const leadingButtonSx = { ml: -1.5 } as const
-  const waitButtonRef = useRef<HTMLButtonElement>(null)
-  const undoWaitButtonRef = useRef<HTMLButtonElement>(null)
-  // Waiting and undoing swap one button for the other, so keep focus on the one that replaced the button pressed.
-  const reviewWaitFocus = useRef<PullRequestTableStep['reviewWait'] | null>(null)
-  useEffect(() => {
-    if (!reviewWaitFocus.current || reviewWaitFocus.current !== step.reviewWait) return
-    reviewWaitFocus.current = null
-    ;(step.reviewWait === 'waiting' ? undoWaitButtonRef : waitButtonRef).current?.focus()
-  }, [step.reviewWait])
-
-  const changeReviewWait = (waiting: boolean) => {
-    reviewWaitFocus.current = waiting ? 'waiting' : 'offer'
-    onReviewWait(pr, waiting)
-  }
-
+  const waiting = step.reviewWait === 'waiting'
   const closeDialog = () => {
     setDialogChecks(null)
     setError(null)
@@ -396,40 +400,36 @@ function NextStepCell({ pr, currentUserId, onQueue, onPublish, onLoadMergeStrate
             <Box component="span" tabIndex={0} sx={stepTextSx}>{step.text}</Box>
           </AppTooltip>
         ) : <Box component="span" sx={stepTextSx}>{step.text}</Box>}
+        {step.reviewWait ? (
+          <AppTooltip
+            title={waiting
+              ? 'Stop waiting for more updates'
+              : hasFailingReviewCheck(pr)
+                ? 'Wait for more updates · until a push, an author comment, a reply in your threads, or failing checks pass'
+                : 'Wait for more updates · until a push, an author comment, or a reply in your threads'}
+            describeChild
+          >
+            <IconButton
+              size="small"
+              color={waiting ? 'primary' : 'secondary'}
+              className="review-wait-toggle"
+              aria-label={`Wait for more updates on PR ${pr.id}`}
+              aria-pressed={waiting}
+              onClick={() => onReviewWait(pr, !waiting)}
+              sx={reviewWaitToggleSx}
+            >
+              <Icon href={svgHourglass} />
+            </IconButton>
+          </AppTooltip>
+        ) : null}
       </Box>
-      {step.detail || queueable.length || queued || pr.isDraft || canComplete || completion || step.reviewWait ? (
+      {step.detail || queueable.length || queued || pr.isDraft || canComplete || completion ? (
         <Typography
           component="div"
           variant="body-sm"
           sx={{ ...subLineSx, display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 1, pl: 5 }}
         >
           {step.detail ? <span>{step.detail}</span> : null}
-          {step.reviewWait === 'offer' ? (
-            <Button
-              ref={waitButtonRef}
-              size="small"
-              variant="text"
-              startIcon={<Icon href={svgHourglass} />}
-              aria-label={`Wait for more updates on PR ${pr.id}`}
-              onClick={() => changeReviewWait(true)}
-              sx={{ whiteSpace: 'nowrap' }}
-            >
-              Wait for more updates
-            </Button>
-          ) : null}
-          {step.reviewWait === 'waiting' ? (
-            <Button
-              ref={undoWaitButtonRef}
-              size="small"
-              variant="text"
-              startIcon={<Icon href={svgUndo} />}
-              aria-label={`Undo waiting for more updates on PR ${pr.id}`}
-              onClick={() => changeReviewWait(false)}
-              sx={{ whiteSpace: 'nowrap' }}
-            >
-              Undo
-            </Button>
-          ) : null}
           {canPublish ? (
             <Button
               size="small"
@@ -847,7 +847,7 @@ export function PullRequestsPage({
               '@container pr-content (max-width: 48rem)': { flex: '0 0 auto' },
             }}
           >
-            <Table size="small" stickyHeader sx={{ minWidth: 1108, tableLayout: 'fixed', ...dimmedRowsSx }}>
+            <Table size="small" stickyHeader sx={{ minWidth: 1108, tableLayout: 'fixed', ...dimmedRowsSx, ...revealReviewWaitToggles }}>
               <TableCell component="caption" sx={visuallyHiddenSx}>
                 Open pull requests, oldest first, with their author, time open and latest activity, completion gates, and next step.
                 Progress segments represent required checks, review, and readiness to complete.
