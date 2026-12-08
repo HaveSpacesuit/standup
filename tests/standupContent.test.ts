@@ -47,6 +47,7 @@ after(async () => {
 })
 const { Root } = await server.ssrLoadModule('@stratakit/mui')
 const { StandupContent } = await server.ssrLoadModule('/src/features/standup/components/StandupContent.tsx')
+const { PipelinesPage } = await server.ssrLoadModule('/src/features/standup/pages/PipelinesPage.tsx')
 
 test('Pipelines isolates saved watches from Tests, preserves display edits without refetching, and inspects failures on demand', async (t) => {
   const build = { id: 'ci', orgName: 'example', projectName: 'Web', definitionId: 7, name: 'Web CI', kind: 'build', stageName: '__all__' }
@@ -102,7 +103,8 @@ test('Pipelines isolates saved watches from Tests, preserves display edits witho
   assert.match(rows()[1].textContent!, /First after 1 pass/)
   assert.equal(rows()[1].hasAttribute('data-failing'), true)
   assert.equal(rows()[0].querySelectorAll('td a').length, 2, 'no square for the cancellation')
-  assert.equal(host.querySelector('aside, button[value="calendar"]'), null)
+  assert.equal(host.querySelector('aside'), null)
+  assert.equal(host.querySelector('button[value="runs"]')?.getAttribute('aria-pressed'), 'true')
   assert.equal(detailRequests, 0)
   await click(host.querySelector('[aria-label="Failure details for Web CI"]'))
   assert.match(dialog().textContent!, /PackageMissing manifest/)
@@ -169,6 +171,159 @@ test('Pipelines isolates saved watches from Tests, preserves display edits witho
   assert.deepEqual(names(), ['Web CI'], 'last-known results remain searchable when a refresh fails')
   await search('could not check')
   assert.deepEqual(names(), ['Web CI'], 'failed lookups are searchable')
+})
+
+test('Calendar loads separately, isolates incomplete histories, and drills into actual day and cross-day attempts on demand', async (t) => {
+  const time = (day: number, hour: number) => new Date(2026, 11, day, hour).getTime()
+  let now = time(8, 12)
+  t.mock.method(Date, 'now', () => now)
+  const watch = { orgName: 'org', projectName: 'Web', kind: 'build', stageName: '__all__' }
+  storage.set('standup:pipeline-run-watches', JSON.stringify(['Client', 'Scorecard', 'Partner'].map((name, i) => ({
+    ...watch, name, shortName: `${name} CI`, definitionId: i + 1, id: name,
+  }))))
+  storage.set('standup:test-lookback-days', '4')
+  const record = (id: number, day: number, hour: number, result: string) => ({
+    id, result, status: 'completed', buildNumber: `Build ${id}`, finishTime: new Date(time(day, hour)).toISOString(),
+  })
+  const builds = [
+    [record(1, 0, 9, 'failed'), record(2, 0, 10, 'succeeded'), record(3, 7, 9, 'succeeded'),
+      record(4, 7, 10, 'failed'), record(5, 7, 11, 'failed'), record(6, 7, 12, 'canceled')],
+    [record(1, 4, 8, 'partiallySucceeded'), record(2, 4, 10, 'succeeded')], [record(7, 8, 7, 'succeeded')],
+  ]
+  const calendarReads: number[] = [], recentReads: number[] = [], timelines: number[] = []
+  let partnerUnavailable = true
+  let partnerResponse = Promise.withResolvers<void>()
+  const original = globalThis.fetch
+  t.mock.method(globalThis, 'fetch', async (input: URL, init?: RequestInit) => {
+    const url = new URL(input)
+    if (url.protocol !== 'https:') return original(input, init)
+    if (url.pathname.endsWith('/definitions')) return Response.json({ value: [] })
+    if (url.pathname.endsWith('/timeline')) {
+      timelines.push(Number(url.pathname.split('/').at(-2)))
+      return Response.json({ records: [{ id: 'task', name: 'Probe', result: 'failed', issues: [{ type: 'error', message: 'GET /ready returned 503' }] }] })
+    }
+    const id = Number(url.searchParams.get('definitions'))
+    assert.ok(id >= 1 && id <= 3)
+    if (!url.searchParams.has('minTime')) { recentReads.push(id); return Response.json({ value: builds[id - 1] }) }
+    calendarReads.push(id)
+    if (id === 3) await partnerResponse.promise
+    if (id === 3 && partnerUnavailable) {
+      if (url.searchParams.has('continuationToken')) return new Response(null, { status: 500 })
+      return Response.json({ value: [record(42, 8, 8, 'succeeded')] }, { headers: { 'x-ms-continuationtoken': 'next' } })
+    }
+    return Response.json({ value: builds[id - 1] })
+  })
+  const host = dom.window.document.createElement('div')
+  dom.window.document.body.append(host)
+  const root = createRoot(host)
+  t.after(async () => { await act(async () => root.unmount()); host.remove(); storage.clear() })
+  await act(async () => root.render(createElement(Root, null, createElement(PipelinesPage,
+    { pat: 'fixture-only', quickFilterInputRef: { current: null }, defaultOrg: 'org', defaultProject: 'Web', autoRefresh: { enabled: true, minutes: 15 } }))))
+  const click = (node: Element | undefined | null) => act(async () => { assert.ok(node); (node as HTMLElement).click() })
+  const named = (container: Element, label: string) => [...container.querySelectorAll('button')].find((b) => b.textContent === label)
+  const dialog = () => dom.window.document.querySelector('[role="dialog"]')!
+  const row = (name: string) => [...host.querySelectorAll('tbody tr')].find((r) => r.querySelector('th a')?.textContent === name)!
+  const tile = () => row('Client CI').querySelector<HTMLButtonElement>('button[data-failed]')!
+  const placeholders = () => row('Partner CI').querySelectorAll('td[aria-hidden="true"] .MuiSkeleton-rounded')
+  const status = host.querySelector('main [role="status"]')!
+  assert.equal(calendarReads.length, 0)
+  await click(named(host, 'Calendar'))
+  assert.deepEqual(recentReads, [1, 2, 3])
+  const months = [...host.querySelectorAll('[aria-label="History month"] button')]
+  const dates = [new Date(2026, 9, 10), new Date(2026, 10, 1), new Date(2026, 11, 8)]
+  assert.deepEqual(months.map((b) => b.textContent), dates.map((d) => d.toLocaleDateString(undefined, { month: 'short' })))
+  const formatDate = (d: Date) => d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+  assert.ok(host.textContent!.includes(`Last 60 days · ${formatDate(dates[0])} – ${formatDate(dates[2])}`))
+  assert.match(status.textContent!, /Loading pipeline calendar history/)
+  assert.equal(host.querySelector('main [role="progressbar"]'), null)
+  assert.equal(row('Partner CI').getAttribute('aria-busy'), 'true')
+  assert.equal(placeholders().length, 8)
+  assert.equal(row('Partner CI').querySelector('td button'), null)
+  assert.doesNotMatch(row('Partner CI').textContent!, /No completed runs|History unavailable/)
+  assert.equal(tile().textContent, '3')
+  assert.equal(tile().dataset.corner, 'mixed')
+  assert.match(tile().getAttribute('aria-label')!, /last failed, earlier pass/)
+  assert.equal(row('Scorecard CI').querySelector('button[data-corner="warning"]')?.textContent, '2')
+  await click(months[0])
+  assert.equal(placeholders().length, 22, 'only Oct 10–31 is inside the window')
+  await click(months[2])
+  await act(async () => partnerResponse.resolve())
+  assert.equal(calendarReads.length, 4)
+  assert.equal(placeholders().length, 0)
+  assert.equal(status.textContent, '')
+  assert.match(row('Partner CI').textContent!, /History unavailable/)
+  assert.doesNotMatch(row('Partner CI').textContent!, /No completed runs/)
+  partnerUnavailable = false
+  partnerResponse = Promise.withResolvers<void>()
+  await click(named(row('Partner CI'), 'Retry'))
+  assert.equal(placeholders().length, 8)
+  assert.equal(tile().textContent, '3', 'retrying one watch keeps other results visible')
+  await act(async () => partnerResponse.resolve())
+  assert.equal(calendarReads.length, 5)
+  assert.equal(calendarReads.at(-1), 3)
+  assert.equal(placeholders().length, 0)
+  assert.equal(row('Partner CI').hasAttribute('aria-busy'), false)
+  assert.match(row('Partner CI').textContent!, /No completed runs/)
+  assert.deepEqual(timelines, [])
+  await click(tile())
+  assert.match(dialog().textContent!, /Failing · Last 2 failed/)
+  assert.deepEqual([...dialog().querySelectorAll('ol li a')].map((a) => a.textContent), ['Build 5', 'Build 4', 'Build 3'])
+  assert.deepEqual(timelines.sort(), [4, 5])
+  assert.match(dialog().textContent!, /Last 2 attempts match/)
+  assert.match(dialog().textContent!, /2 matching attempts across 1 day/)
+  await click(named(dialog(), 'Check 1 earlier failure in this window'))
+  assert.match(dialog().textContent!, /3 matching attempts across 2 days/)
+  assert.deepEqual(timelines.sort(), [1, 4, 5], 'already checked attempts are not fetched again')
+  await click([...dialog().querySelectorAll('button')].find((b) => b.textContent.startsWith('View ')))
+  assert.match(dialog().textContent!, /Recovered · Latest passed/)
+  await click(named(dialog(), 'Back to day'))
+  assert.match(dialog().textContent!, /3 matching attempts across 2 days/)
+  await click(named(dialog(), 'Close'))
+  await click(months[1])
+  assert.equal(row('Client CI').querySelector('button[data-corner="mixed"]')?.textContent, '2')
+  await click(named(host, 'Runs'))
+  await click(named(host, 'Calendar'))
+  assert.equal(calendarReads.length, 5, 'switching views or months reuses the loaded window')
+  assert.equal(recentReads.length, 3)
+  const partnerTile = () => row('Partner CI').querySelector('td button[aria-haspopup="dialog"]')
+  assert.match(partnerTile()!.getAttribute('aria-label')!, /1 run, last passed/)
+  builds[2].push(record(8, 8, 9, 'failed'))
+  partnerResponse = Promise.withResolvers<void>()
+  await click(host.querySelector('button[aria-label="Refresh"]'))
+  assert.match(status.textContent!, /Loading pipeline calendar history/)
+  assert.equal(placeholders().length, 8, 'manual refresh replaces cached day cells until this watch finishes')
+  assert.equal(partnerTile(), null)
+  assert.equal(tile().textContent, '3', 'a completed watch is usable without waiting for other watches')
+  await act(async () => partnerResponse.resolve())
+  assert.equal(placeholders().length, 0)
+  assert.match(partnerTile()!.getAttribute('aria-label')!, /2 runs, last failed/)
+  assert.equal(status.textContent, '')
+
+  partnerResponse = Promise.withResolvers<void>()
+  now += 15 * 60_000
+  await act(async () => dom.window.dispatchEvent(new dom.window.Event('focus')))
+  assert.match(status.textContent!, /Loading pipeline calendar history/)
+  assert.equal(placeholders().length, 0, 'automatic refresh keeps the loaded calendar visible')
+  assert.match(partnerTile()!.getAttribute('aria-label')!, /2 runs, last failed/)
+  await act(async () => partnerResponse.resolve())
+  await click(host.querySelector('[aria-label="Pipeline options"]'))
+  const field = () => dialog().querySelector<HTMLInputElement>('input[type="number"]')!
+  const setDays = async (value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value')!.set!.call(field(), value)
+    field().dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+  })
+  await setDays('0'); await click(named(dialog(), 'Save'))
+  assert.equal(field().getAttribute('aria-invalid'), 'true')
+  await setDays('1'); await click(named(dialog(), 'Cancel'))
+  assert.equal(storage.has('standup:pipeline-history-days'), false)
+  await click(host.querySelector('[aria-label="Pipeline options"]'))
+  await setDays('1'); await click(named(dialog(), 'Save'))
+  assert.equal(storage.get('standup:test-lookback-days'), '4')
+  assert.equal(storage.get('standup:pipeline-history-days'), '1')
+  assert.match(host.textContent!, /Last 1 day/)
+  assert.equal(host.querySelectorAll('thead th').length, 2)
+  assert.equal(row('Client CI').querySelector('button'), null, 'yesterday is outside the saved range')
+  assert.equal(recentReads.length, 3)
 })
 
 test('Tests retains data across team changes, honors active-page auto-refresh, and supports Refresh and PAT changes', async (t) => {

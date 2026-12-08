@@ -1,4 +1,6 @@
 
+import { pipelineCalendarWindow } from './pipelineCalendar.ts'
+
 export type TestPipelineKind = 'build' | 'release'
 export const ALL_TEST_STAGES = '__all__'
 
@@ -30,6 +32,7 @@ export const RUN_WATCH_NAME_MAX_LENGTH = 128
 
 const STORAGE_KEY = 'standup:test-pipelines'
 const RUN_WATCHES_KEY = 'standup:pipeline-run-watches'
+const RUN_HISTORY_DAYS_KEY = 'standup:pipeline-history-days'
 const LOOKBACK_STORAGE_KEY = 'standup:test-lookback-days'
 const PASS_RATE_FILTER_STORAGE_KEY = 'standup:test-pass-rate-filter'
 const HEALTH_STORAGE_KEY = 'standup:test-health-options'
@@ -139,8 +142,22 @@ export function loadRunWatches(): TestPipeline[] {
   return watches
 }
 
-export function saveRunWatches(watches: TestPipeline[]): void {
-  localStorage.setItem(RUN_WATCHES_KEY, JSON.stringify(watches))
+export function loadPipelineHistoryDays(): number {
+  const stored = localStorage.getItem(RUN_HISTORY_DAYS_KEY)
+  if (stored === null) return DEFAULT_TEST_LOOKBACK_DAYS
+  const days = Number(stored)
+  pipelineCalendarWindow(days)
+  return days
+}
+
+export function savePipelineOptions(changes: { watches?: TestPipeline[]; days?: number }): void {
+  const entries = []
+  if (changes.watches) entries.push({ key: RUN_WATCHES_KEY, value: JSON.stringify(changes.watches) })
+  if (changes.days !== undefined) {
+    pipelineCalendarWindow(changes.days)
+    entries.push({ key: RUN_HISTORY_DAYS_KEY, value: String(changes.days) })
+  }
+  writeSettings(entries, 'Pipeline')
 }
 
 function readPipelineList(key: string, label: string, maxNameLength = TEST_SHORT_NAME_MAX_LENGTH): TestPipeline[] {
@@ -197,6 +214,10 @@ export function saveTestSettings(next: TestSettings, previous: TestSettings): vo
     { key: PASS_RATE_FILTER_STORAGE_KEY, value: JSON.stringify(next.passRateFilter), previous: JSON.stringify(previous.passRateFilter) },
     { key: HEALTH_STORAGE_KEY, value: JSON.stringify(next.healthOptions), previous: JSON.stringify(previous.healthOptions) },
   ].filter((entry) => entry.value !== entry.previous)
+  writeSettings(entries, 'Tests')
+}
+
+function writeSettings(entries: { key: string; value: string }[], label: string): void {
   const originals = entries.map(({ key }) => ({ key, value: localStorage.getItem(key) }))
   let written = 0
   try {
@@ -217,7 +238,7 @@ export function saveTestSettings(next: TestSettings, previous: TestSettings): vo
     if (rollbackErrors.length) {
       throw new AggregateError(
         [cause, ...rollbackErrors],
-        'Tests options could not be saved, and restoring previous browser settings also failed. Check browser storage before retrying.',
+        `${label} options could not be saved, and restoring previous browser settings also failed. Check browser storage before retrying.`,
       )
     }
     throw cause

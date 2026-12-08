@@ -18,6 +18,10 @@ function FailureReport({ client, watch, run }: { client: AdoRequestClient; watch
   }, [client, watch, run])
   if (error) return <Alert severity="error">Could not load failure details: {error}</Alert>
   if (!details) return <Typography role="status">Loading failure details…</Typography>
+  return <FailureDetails details={details} />
+}
+
+export function FailureDetails({ details }: { details: PipelineFailure[] }) {
   if (!details.length) return <Typography>Azure DevOps did not report a failed step or an error message for this attempt. Open the run to inspect its logs.</Typography>
   return <Stack spacing={1.5} sx={{ overflowWrap: 'anywhere' }}>
     {details.map(({ location, messages }, i) => (

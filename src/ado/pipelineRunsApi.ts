@@ -12,6 +12,8 @@ export type PipelineRun = {
   release?: { id: number; environmentId: number; attempt?: number }
 }
 export type RunHistory = { watch: TestPipeline; runs: PipelineRun[]; error: string | null }
+/** Inclusive local-day start and exclusive end, expressed as instants for ADO. */
+export type PipelineWindow = { start: number; end: number }
 export const RECENT_RUNS = 10
 export const OUTCOME_LABELS: Record<RunOutcome, string> = {
   passed: 'Passed', warning: 'Passed with warnings', failed: 'Failed',
@@ -46,13 +48,16 @@ function finishTime(date: string | undefined): number {
   return finished
 }
 
-async function* runPages(client: AdoRequestClient, watch: TestPipeline, signal?: AbortSignal): AsyncGenerator<PipelineRun[]> {
+async function* runPages(client: AdoRequestClient, watch: TestPipeline, signal?: AbortSignal, range?: PipelineWindow): AsyncGenerator<PipelineRun[]> {
   const project = encodeURIComponent(watch.projectName)
   const base = projectUrl(watch)
+  const top = range ? 100 : RECENT_RUNS
+  const min = range && new Date(range.start).toISOString()
+  const max = range && new Date(range.end).toISOString()
   if (watch.kind === 'build') {
     for await (const builds of historyPages<Build>(client, {
       orgName: watch.orgName, path: `/${project}/_apis/build/builds`, signal,
-      params: { definitions: watch.definitionId, statusFilter: 'completed', queryOrder: 'finishTimeDescending', '$top': RECENT_RUNS },
+      params: { definitions: watch.definitionId, statusFilter: 'completed', queryOrder: 'finishTimeDescending', '$top': top, minTime: min, maxTime: max },
     }, 'build')) {
       yield builds.flatMap((build) => {
         if (build.status !== 'completed') return []
@@ -66,7 +71,7 @@ async function* runPages(client: AdoRequestClient, watch: TestPipeline, signal?:
     for await (const deployments of historyPages<Deployment>(client, {
       orgName: watch.orgName, host: 'vsrm.dev.azure.com', path: `/${project}/_apis/release/deployments`,
       params: { definitionId: watch.definitionId, definitionEnvironmentId: watch.stageDefinitionId,
-        latestAttemptsOnly: false, queryOrder: 'descending', '$top': RECENT_RUNS },
+        latestAttemptsOnly: false, queryOrder: 'descending', '$top': top, minModifiedTime: min, maxModifiedTime: max },
       signal,
     }, 'deployment')) {
       yield deployments.flatMap((deployment) => {
@@ -84,11 +89,14 @@ async function* runPages(client: AdoRequestClient, watch: TestPipeline, signal?:
   }
 }
 
-export async function loadPipelineRuns(client: AdoRequestClient, watch: TestPipeline, signal?: AbortSignal): Promise<PipelineRun[]> {
+export async function loadPipelineRuns(client: AdoRequestClient, watch: TestPipeline, signal?: AbortSignal, range?: PipelineWindow): Promise<PipelineRun[]> {
   const byId = new Map<number, PipelineRun>()
-  for await (const page of runPages(client, watch, signal)) {
-    for (const run of page) byId.set(run.id, run)
-    if (byId.size >= RECENT_RUNS) break
+  for await (const page of runPages(client, watch, signal, range)) {
+    for (const run of page) {
+      if (!range || (run.finished >= range.start && run.finished < range.end)) byId.set(run.id, run)
+    }
+    if (!range && byId.size >= RECENT_RUNS) break
   }
-  return [...byId.values()].sort((a, b) => a.finished - b.finished || a.id - b.id).slice(-RECENT_RUNS)
+  const sorted = [...byId.values()].sort((a, b) => a.finished - b.finished || a.id - b.id)
+  return range ? sorted : sorted.slice(-RECENT_RUNS)
 }

@@ -1,3 +1,7 @@
+export function startOfLocalDay(ms: number): number {
+  return new Date(ms).setHours(0, 0, 0, 0)
+}
+
 /** Parses a "YYYY-MM-DD" date-only string (or any other date string) as a local Date at midnight. */
 export function parseDateOnly(value?: string): Date | null {
   if (!value) {

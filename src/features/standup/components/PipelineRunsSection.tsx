@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react'
-import { Alert, Box, IconButton, Link, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from '@mui/material'
+import { Alert, Box, IconButton, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from '@mui/material'
 import { Icon } from '@stratakit/mui'
 import svgDetails from '@stratakit/icons/details.svg'
 import type { AdoRequestClient } from '../../../ado/httpClient'
-import { OUTCOME_LABELS, RECENT_RUNS, pipelineDefinitionUrl, type PipelineRun, type RunHistory, type RunOutcome } from '../../../ado/pipelineRunsApi'
+import { OUTCOME_LABELS, RECENT_RUNS, type PipelineRun, type RunHistory, type RunOutcome } from '../../../ado/pipelineRunsApi'
 import { formatTimeAgo } from '../utils/syncStatus'
 import { AppTooltip } from './AppTooltip'
 import { PipelineFailureDialog } from './PipelineFailureDialog'
+import { PipelineWatchLabel } from './PipelineWatchLabel'
 
 function resultContext(runs: PipelineRun[]): string {
   const last = runs.length - 1
@@ -79,13 +80,7 @@ export function PipelineRunsSection({ histories, client, isActive }: { histories
             const failed = latest?.outcome === 'failed'
             return <TableRow key={watch.id} data-failing={!error && failed ? '' : undefined}>
               <TableCell component="th" scope="row">
-                <AppTooltip title={`View all runs of ${watch.name} in Azure DevOps`}>
-                  <Link href={pipelineDefinitionUrl(watch)} target="_blank" rel="noopener noreferrer"
-                    aria-label={`${name}: view pipeline definition in Azure DevOps`}><strong>{name}</strong></Link>
-                </AppTooltip>
-                <Typography variant="body-md" color="text.secondary" sx={{ display: 'block' }}>
-                  {watch.orgName}/{watch.projectName} · {watch.kind === 'build' ? 'Build' : `Release / ${watch.stageName}`}
-                </Typography>
+                <PipelineWatchLabel watch={watch} />
               </TableCell>
               <TableCell>
                 {latest ? <Box sx={{ display: 'inline-flex', alignItems: 'center' }}>

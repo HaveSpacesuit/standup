@@ -1,5 +1,6 @@
 import type { TestPoint } from '../../../ado/testPipelinesApi'
 import type { TestHealthOptions, TestPipeline } from './testPipelines'
+import { startOfLocalDay } from './dateOnly.ts'
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000
 
@@ -83,11 +84,6 @@ export type TestTimeAxis = {
   start: number
   dayCount: number
   todayIndex: number
-}
-
-function startOfLocalDay(ms: number): number {
-  const date = new Date(ms)
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()
 }
 
 export function createTestTimeAxis(range: { start: number; end: number }): TestTimeAxis {

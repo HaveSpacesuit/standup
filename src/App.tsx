@@ -153,6 +153,7 @@ function App({ colorScheme, onToggleColorScheme }: AppProps) {
     pat: storedPatState?.pat ?? null,
     autoRefresh,
     defaultOrg: selectedProfile?.orgName ?? '',
+    rememberLastView,
     defaultProject: selectedProfile?.projectName ?? '',
   }
 
@@ -251,7 +252,7 @@ function App({ colorScheme, onToggleColorScheme }: AppProps) {
         activeView={activeView}
         teamProfilesUnreadable={teamProfilesUnreadable}
         pipelinesPageProps={{ ...pipelinesPageProps, quickFilterInputRef: pipelinesQuickFilterInputRef }}
-        testsPageProps={{ ...pipelinesPageProps, teamIterations, rememberLastView }}
+        testsPageProps={{ ...pipelinesPageProps, teamIterations }}
         teamAssignmentsPageProps={{
           patConfigured,
           colorScheme,
