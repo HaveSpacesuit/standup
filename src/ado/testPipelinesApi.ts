@@ -98,7 +98,7 @@ export async function listTestPipelineDefinitions(
 
 async function listHistoryPages<T>(client: AdoRequestClient, options: AdoRequestOptions, label: string): Promise<T[]> {
   const items: T[] = []
-  for await (const page of historyPages<T>(client, options, label)) items.push(...page)
+  for await (const page of historyPages<T>(client, options, label)) items.push(...page.items)
   return items
 }
 

@@ -173,6 +173,49 @@ test('Pipelines isolates saved watches from Tests, preserves display edits witho
   assert.deepEqual(names(), ['Web CI'], 'failed lookups are searchable')
 })
 
+test('Runs and Calendar show the deployment as healthy and distinguish pending from rejected promotion', async (t) => {
+  const date = (month: number, day: number) => new Date(2026, month - 1, day, 12)
+  t.mock.method(Date, 'now', () => date(12, 8).getTime())
+  storage.set('standup:pipeline-run-watches', JSON.stringify([{ id: 'release', orgName: 'org', projectName: 'Example',
+    kind: 'release', name: 'Web release', stageName: 'QA', definitionId: 7, stageDefinitionId: 8 }]))
+  const original = globalThis.fetch
+  t.mock.method(globalThis, 'fetch', async (input: URL, init?: RequestInit) => {
+    const url = new URL(input)
+    if (url.protocol !== 'https:') return original(input, init)
+    assert.ok(url.pathname.endsWith('/deployments'), 'approval reporting uses only the deployments list')
+    return Response.json({ value: ['rejected', 'pending'].map((status, i) => ({
+      id: i + 1, release: { id: i + 1 }, releaseEnvironment: { id: 8 }, attempt: 1, lastModifiedOn: date(12, 8).toISOString(),
+      deploymentStatus: i ? 'inProgress' : 'failed', operationStatus: status,
+      postDeployApprovals: [{ status, createdOn: date(i ? 12 : 11, 7).toISOString(), attempt: 1 }],
+    })) })
+  })
+  const host = dom.window.document.createElement('div')
+  dom.window.document.body.append(host)
+  const root = createRoot(host)
+  t.after(async () => { await act(async () => root.unmount()); host.remove(); storage.clear() })
+  await act(async () => root.render(createElement(Root, null, createElement(PipelinesPage,
+    { pat: 'fixture-only', quickFilterInputRef: { current: null }, defaultOrg: 'org', defaultProject: 'Example' }))))
+  assert.equal(host.querySelector('tbody tr')!.hasAttribute('data-failing'), false)
+  assert.match(host.querySelector('tbody td:last-child')!.textContent!, /Passed.*Pending approval/)
+  const links = [...host.querySelectorAll('tbody td a')].map((a) => a.getAttribute('aria-label'))
+  assert.match(links[0]!, /Passed · Post-deployment approval rejected/)
+  assert.match(links[1]!, /Passed · Pending approval/)
+  const click = (node: Element | undefined | null) => act(async () => { assert.ok(node); (node as HTMLElement).click() })
+  await click(host.querySelector('button[value="calendar"]'))
+  for (const [month, label] of [[12, 'Pending approval after deployment'], [11, 'Post-deployment approval rejected']] as const) {
+    await click(host.querySelector(`[aria-label="History month"] button[value="${new Date(2026, month - 1, 1).getTime()}"]`))
+    const tiles = host.querySelectorAll('tbody button')
+    assert.equal(tiles.length, 1, 'one tile on the deployment day, none on the day the approval changed')
+    assert.equal(tiles[0].hasAttribute('data-failed'), false)
+    assert.ok(tiles[0].getAttribute('aria-label')!.includes(label))
+    await click(tiles[0])
+    const dialog = dom.window.document.querySelector('[role="dialog"]')!
+    assert.ok(dialog.querySelector('ol')!.textContent!.includes(`Passed · ${label}`))
+    assert.equal(dialog.querySelector('time')!.dateTime, date(month, 7).toISOString())
+    await click([...dialog.querySelectorAll('button')].find((b) => b.textContent === 'Close'))
+  }
+})
+
 test('Calendar loads separately, isolates incomplete histories, and drills into actual day and cross-day attempts on demand', async (t) => {
   const time = (day: number, hour: number) => new Date(2026, 11, day, hour).getTime()
   let now = time(8, 12)

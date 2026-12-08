@@ -921,6 +921,8 @@ Run the Tests data regression tests with `node --experimental-strip-types --test
 
 **Calendar** groups all completed, non-canceled runs by local finish date. Each classic release deployment attempt counts separately. Choose a month to inspect; the header shows the exact date range. **Pipeline options → Calendar history (days)** sets that window (60 days including today by default), independently of Tests and Runs.
 
+For classic releases, both views track **deployment to the watched stage**, not approval to promote it. An attempt waiting for **post-deployment** approval counts as passed (with warnings when reported). If that approval expires or is rejected, the deployment stays green and is labeled **Post-deployment approval rejected**. Its date is the first approval request for that attempt, not the later decision. If Azure DevOps omits the request time, the app uses the deployment start, then the last-modified time. Pre-deployment approvals and mid-deployment waits do not count as passes. Failed deployment steps and failed automated gates still count as failures.
+
 Gray placeholders fill each pipeline's day cells on first load and when you select **Refresh**. Each row shows its results as soon as they arrive. Automatic refreshes leave existing tiles visible.
 
 The number in a tile is the day's total. Green or red indicates the **last** outcome. A solid opposite-color corner means both passes and failures occurred. An outlined green corner means at least one pass had warnings and none failed. A dash means no runs, not a pass; unavailable history has a separate message and Retry.

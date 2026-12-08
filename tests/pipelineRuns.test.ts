@@ -65,6 +65,87 @@ test('classic release watches distinguish failures, warnings and cancellations, 
   assert.deepEqual(await loadPipelineFailure(client, release, { ...runs[0], id: 200, release: { ...runs[0].release, attempt: 7 } }), [])
 })
 
+test('a post-deployment approval counts on the day the stage deployed, even after rejection or approval weeks later', async () => {
+  const deployed = '2026-11-08T23:40:00Z', later = '2026-12-08T10:00:00Z'
+  const range = { start: Date.parse('2026-11-08T00:00:00Z'), end: Date.parse('2026-11-09T00:00:00Z') }
+  for (const [status, operation, approval, expectedNote] of [
+    ['inProgress', 'Pending', 'pending', 'pending'],
+    ['notDeployed', 'Rejected', 'rejected', 'rejected'],
+    ['failed', 'Rejected', 'rejected', 'rejected'],
+    ['succeeded', 'Approved', 'approved', undefined],
+  ] as const) {
+    const attempt = { id: 37, release: { id: 10 }, releaseEnvironment: { id: 20 }, attempt: 2,
+      deploymentStatus: status, operationStatus: operation, lastModifiedOn: later,
+      postDeployApprovals: [
+        { attempt: 1, status: 'rejected', createdOn: '2026-10-12T12:00:00Z' },
+        { attempt: 2, status: approval, createdOn: '2026-11-09T01:00:00Z' },
+        { attempt: 2, status: 'approved', createdOn: deployed },
+      ],
+    }
+    const client = { requestPage: async (req: AdoRequestOptions) => ({ data: { value:
+      req.params?.maxModifiedTime && String(req.params.maxModifiedTime) < later ? [] : [attempt] }, continuationToken: null }) }
+    for (const window of [undefined, range]) {
+      const runs: PipelineRun[] = await loadPipelineRuns(client, release, undefined, window)
+      assert.deepEqual(runs.map((r) => [r.id, r.outcome, r.finished, r.release?.postApproval]), [
+        [37, 'passed', Date.parse(deployed), expectedNote],
+      ], `${approval} in ${window ? 'Calendar' : 'Runs'}`)
+    }
+  }
+})
+
+test('only an actual post-deployment approval on this attempt is evidence of a successful deployment', async () => {
+  const waiting = { status: 'pending', attempt: 2 }
+  const base = { release: { id: 55 }, releaseEnvironment: { id: 118 }, attempt: 2, lastModifiedOn: '2026-12-08T11:00:00Z',
+    deploymentStatus: 'inProgress', operationStatus: 'Pending' }
+  const rows = [
+    { preDeployApprovals: [waiting] },
+    {},
+    { postDeployApprovals: [{ ...waiting, attempt: 1 }] },
+    { postDeployApprovals: [{ status: 'undefined' }] },
+    { operationStatus: 'ManualInterventionPending', postDeployApprovals: [waiting] },
+    { deploymentStatus: 'failed', operationStatus: 'GateFailed', postDeployApprovals: [{ status: 'rejected' }] },
+    { deploymentStatus: 'notDeployed', operationStatus: 'PhaseFailed', postDeployApprovals: [waiting] },
+    { deploymentStatus: 'failed', operationStatus: 'Rejected', preDeployApprovals: [{ status: 'rejected' }] },
+    { deploymentStatus: 'failed', operationStatus: 'PhaseCanceled', postDeployApprovals: [waiting] },
+    { deploymentStatus: 'partiallySucceeded', postDeployApprovals: [waiting] },
+    { preDeployApprovals: [waiting], postDeployApprovals: [waiting] },
+    { postDeployApprovals: [{ ...waiting, approvalType: 'preDeploy' }] },
+    { operationStatus: 'EvaluatingGates', postDeployApprovals: [waiting] },
+    { deploymentStatus: 'failed', operationStatus: 'Rejected', postDeployApprovals: [waiting] },
+  ]
+  const client = { requestPage: async () => ({ data: { value: rows.map((r, i) => ({ ...base, ...r, id: i + 1 })) }, continuationToken: null }) }
+  const runs: PipelineRun[] = await loadPipelineRuns(client, release)
+  assert.deepEqual(runs.map((r) => [r.id, r.outcome, r.release?.postApproval]), [
+    [6, 'failed', undefined], [7, 'failed', undefined], [8, 'failed', undefined], [10, 'warning', 'pending'], [14, 'failed', undefined],
+  ])
+})
+
+test('recent release results use deployment dates, not a page of newer approval decisions for older attempts', async () => {
+  const modified = '2026-12-08T11:00:00Z', old = '2026-11-08T10:00:00Z'
+  const base = { release: { id: 1 }, releaseEnvironment: { id: 5 }, lastModifiedOn: modified }
+  const rejected = Array.from({ length: 10 }, (_, i) => ({ ...base, id: i + 1, operationStatus: 'Rejected', deploymentStatus: 'failed',
+    postDeployApprovals: [{ status: 'rejected', createdOn: old }] }))
+  const pending = { ...base, id: 11, operationStatus: 'Pending', deploymentStatus: 'inProgress', startedOn: '2026-12-07T21:00:00Z',
+    postDeployApprovals: [{ status: 'pending', createdOn: '0001-01-01T00:00:00' }] }
+  const client = { requestPage: async ({ params }: AdoRequestOptions) => {
+    if (!params?.minModifiedTime) {
+      assert.equal(params?.continuationToken, undefined, 'do not scan the entire unbounded release history')
+      return { data: { value: rejected }, continuationToken: 'more' }
+    }
+    assert.equal(Date.parse(String(params.minModifiedTime)), Date.parse(old))
+    return params.continuationToken ? { data: { value: [pending] }, continuationToken: null }
+      : { data: { value: rejected }, continuationToken: 'bounded-next' }
+  } }
+  const runs: PipelineRun[] = await loadPipelineRuns(client, release)
+  assert.deepEqual(runs.map((r) => r.id), [2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+  assert.equal(runs.at(-1)?.finished, Date.parse(pending.startedOn))
+  const normal = { requestPage: async ({ params }: AdoRequestOptions) => {
+    assert.equal(params?.minModifiedTime, undefined, 'ordinary deployments keep the single-page fast path')
+    return { data: { value: rejected.map(({ id }) => ({ ...base, id, deploymentStatus: 'succeeded' })) }, continuationToken: 'unused' }
+  } }
+  assert.equal((await loadPipelineRuns(normal, release)).length, 10)
+})
+
 test('build failure details identify the stage, job and task; warnings and redundant parent failures are omitted', async () => {
   const client = { request: async (options: AdoRequestOptions) => {
     assert.equal(options.path, '/Example%20Project/_apis/build/builds/44/timeline')
@@ -93,7 +174,7 @@ test('calendar reads every page within completion bounds, including redeployment
       calls.push(req)
       const { params } = req
       assert.equal(params?.[watch.kind === 'build' ? 'minTime' : 'minModifiedTime'], new Date(range.start).toISOString())
-      assert.equal(params?.[watch.kind === 'build' ? 'maxTime' : 'maxModifiedTime'], new Date(range.end).toISOString())
+      assert.equal(params?.[watch.kind === 'build' ? 'maxTime' : 'maxStartedTime'], new Date(range.end).toISOString())
       if (watch.kind === 'release') {
         assert.equal(params?.definitionEnvironmentId, 31)
         assert.equal(params?.latestAttemptsOnly, false)

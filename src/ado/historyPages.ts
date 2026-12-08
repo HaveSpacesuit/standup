@@ -7,7 +7,7 @@ export async function* historyPages<T>(client: AdoRequestClient, options: AdoReq
     const page: { data: { value: T[] }; continuationToken: string | null } = await client.requestPage<{ value: T[] }>({
       ...options, params: { ...options.params, continuationToken: continuationToken ?? undefined },
     })
-    yield page.data.value
+    yield { items: page.data.value, hasMore: Boolean(page.continuationToken) }
     continuationToken = page.continuationToken
     if (continuationToken && visited.has(continuationToken)) {
       throw new Error(`Azure DevOps repeated the ${label} history continuation token.`)

@@ -3,7 +3,7 @@ import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, 
 import { mapWithConcurrency } from '../../../ado/concurrency'
 import type { AdoRequestClient } from '../../../ado/httpClient'
 import { loadPipelineFailure } from '../../../ado/pipelineFailureApi'
-import { OUTCOME_LABELS, type PipelineRun, type RunHistory } from '../../../ado/pipelineRunsApi'
+import { OUTCOME_LABELS, pipelineRunStatusLabel, type PipelineRun, type RunHistory } from '../../../ado/pipelineRunsApi'
 import { startOfLocalDay } from '../utils/dateOnly'
 import { describePipelineDay } from '../utils/pipelineCalendar'
 import { compareFailureEvidence, type FailureCache, type FailureLookup } from '../utils/pipelineFailureEvidence'
@@ -106,7 +106,7 @@ function DayReport({ history, day, runs, client, cache, onViewDay }: Omit<Props,
           <Stack direction="row" sx={{ gap: 1, flexWrap: 'wrap', alignItems: 'baseline' }}>
             <time dateTime={new Date(run.finished).toISOString()}>{formatRunTime(new Date(run.finished))}</time>
             <Link href={run.url} target="_blank" rel="noopener noreferrer">{run.name}</Link>
-            <Typography variant="body-sm" sx={{ ml: 'auto', color: run.outcome === 'failed' ? 'var(--stratakit-color-text-critical-base)' : 'text.secondary' }}>{OUTCOME_LABELS[run.outcome]}</Typography>
+            <Typography variant="body-sm" sx={{ ml: 'auto', color: run.outcome === 'failed' ? 'var(--stratakit-color-text-critical-base)' : 'text.secondary' }}>{pipelineRunStatusLabel(run)}</Typography>
           </Stack>
           {run.outcome === 'failed' && <details><summary>Failure details</summary>
             {report?.details ? <FailureDetails details={report.details} /> : report?.error ? <Alert severity="error">{report.error}</Alert> : 'Loading failure details…'}

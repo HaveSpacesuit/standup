@@ -4,7 +4,7 @@ import { Icon } from '@stratakit/mui'
 import svgPrevious from '@stratakit/icons/chevron-left.svg'
 import svgNext from '@stratakit/icons/chevron-right.svg'
 import type { AdoRequestClient } from '../../../ado/httpClient'
-import type { PipelineWindow } from '../../../ado/pipelineRunsApi'
+import { POST_APPROVAL_LABELS, type PipelineWindow } from '../../../ado/pipelineRunsApi'
 import type { WatchHistory } from '../hooks/usePipelineRuns'
 import { formatDateKey, startOfLocalDay } from '../utils/dateOnly'
 import { daysInCalendarMonth, describePipelineDay, groupPipelineDays, monthStart, type TileOutcome } from '../utils/pipelineCalendar'
@@ -95,7 +95,8 @@ function CalendarRow({ history, dates, client, cache, isActive, onRetry, loading
     const runs = days.get(date)
     if (!runs) return <><span aria-hidden="true">–</span><Box component="span" sx={visuallyHiddenSx}>No completed runs</Box></>
     const { summary, tile } = describePipelineDay(runs)
-    const label = `${name}, ${formatRunDay(new Date(date))}: ${summary}`
+    const approval = runs.at(-1)?.release?.postApproval
+    const label = `${name}, ${formatRunDay(new Date(date))}: ${summary}${approval ? ` · ${POST_APPROVAL_LABELS[approval]}` : ''}`
     return <AppTooltip title={label}>
       <Box component="button" type="button" aria-label={label} aria-haspopup="dialog" data-failed={tile.failed || undefined}
         data-corner={tile.corner ?? undefined} sx={tileSx} onClick={() => setSelected(date)}>{runs.length}</Box>

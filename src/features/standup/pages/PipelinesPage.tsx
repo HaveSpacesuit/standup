@@ -7,6 +7,7 @@ import svgScriptStatus from '@stratakit/icons/script-status.svg'
 import svgSettings from '@stratakit/icons/settings.svg'
 import svgCloudSync from '@stratakit/icons/cloud-sync.svg'
 import { AdoHttpClient } from '../../../ado/httpClient'
+import { pipelineRunStatusLabel } from '../../../ado/pipelineRunsApi'
 import { PageToolbar } from '../components/PageToolbar'
 import { visuallyHiddenSx } from '../components/developmentCardDisplay'
 import { PipelineCalendar } from '../components/PipelineCalendar'
@@ -83,7 +84,7 @@ export function PipelinesPage({ pat, defaultOrg, defaultProject, quickFilterInpu
     return histories.filter(({ watch, runs, error }) => {
       const latest = runs.at(-1)
       const source = `${watch.orgName}/${watch.projectName} · ${watch.kind === 'build' ? 'Build' : `Release / ${watch.stageName}`}`
-      const status = !latest ? (error ? 'Unknown' : 'No result yet') : latest.outcome === 'warning' ? 'Passed with warnings' : latest.outcome
+      const status = latest ? pipelineRunStatusLabel(latest) : error ? 'Unknown' : 'No result yet'
       return [watch.shortName ?? '', watch.name, source, status, error ? 'Could not check' : ''].some((text) => text.toLowerCase().includes(query))
     })
   }, [histories, filter])

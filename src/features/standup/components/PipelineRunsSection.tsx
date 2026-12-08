@@ -3,7 +3,7 @@ import { Alert, Box, IconButton, Stack, Table, TableBody, TableCell, TableContai
 import { Icon } from '@stratakit/mui'
 import svgDetails from '@stratakit/icons/details.svg'
 import type { AdoRequestClient } from '../../../ado/httpClient'
-import { OUTCOME_LABELS, RECENT_RUNS, type PipelineRun, type RunHistory, type RunOutcome } from '../../../ado/pipelineRunsApi'
+import { OUTCOME_LABELS, POST_APPROVAL_LABELS, RECENT_RUNS, pipelineRunStatusLabel, type PipelineRun, type RunHistory, type RunOutcome } from '../../../ado/pipelineRunsApi'
 import { formatTimeAgo } from '../utils/syncStatus'
 import { AppTooltip } from './AppTooltip'
 import { PipelineFailureDialog } from './PipelineFailureDialog'
@@ -12,7 +12,9 @@ import { PipelineWatchLabel } from './PipelineWatchLabel'
 function resultContext(runs: PipelineRun[]): string {
   const last = runs.length - 1
   if (runs[last].outcome !== 'failed') {
-    return [runs[last - 1]?.outcome === 'failed' && 'Recovered', runs[last].outcome === 'warning' && 'With warnings'].filter(Boolean).join(' · ')
+    const approval = runs[last].release?.postApproval
+    return [runs[last - 1]?.outcome === 'failed' && 'Recovered', runs[last].outcome === 'warning' && 'With warnings',
+      approval && POST_APPROVAL_LABELS[approval]].filter(Boolean).join(' · ')
   }
   let i = last
   while (i >= 0 && runs[i].outcome === 'failed') i--
@@ -36,7 +38,7 @@ function ResultSquare({ outcome }: { outcome: RunOutcome }) {
 }
 
 function ResultLink({ run, name }: { run: PipelineRun; name: string }) {
-  const description = `${name} · ${run.name} · ${OUTCOME_LABELS[run.outcome]} · ${new Date(run.finished).toLocaleString()}`
+  const description = `${name} · ${run.name} · ${pipelineRunStatusLabel(run)} · ${new Date(run.finished).toLocaleString()}`
   return <AppTooltip title={description}>
     <Box component="a" href={run.url} target="_blank" rel="noopener noreferrer" aria-label={description}
       sx={{ display: 'inline-grid', placeItems: 'center', width: 24, height: 24, borderRadius: 1, textDecoration: 'none',
