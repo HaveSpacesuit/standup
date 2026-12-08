@@ -152,7 +152,7 @@ function edgeOf(index: number, count: number): string | undefined {
 }
 
 type RichTextProps = {
-  /** HTML from Azure DevOps; only plain formatting survives. */
+  /** HTML or Markdown from Azure DevOps; only plain formatting survives. */
   html: string
   images?: WorkItemPreviewImages
 }

@@ -645,7 +645,7 @@ Below that:
   item removes that link and **Add link** opens the link editor (see
   [Linking work items](#linking-work-items)).
 
-Text and comments keep their structure (headings, lists, tables, code, and links) but not their
+Text and comments support HTML and Markdown, keeping their structure (headings, lists, tables, code, and links) but not their
 colors, fonts, or sizes, so they read well in either theme, and nothing in them can run. Screenshots
 pasted into the text load from the team organization's work item attachments, the only requests besides
 the Azure DevOps APIs that carry the PAT; an image from anywhere else is shown as a link rather than
@@ -993,7 +993,9 @@ they were. Reloading a pull request card reads its pull request: title, reviews,
 completed one moves to Done, and one abandoned or back to draft leaves the board. A pull request newly
 linked to a work item leaves the standalone cards once that work item is reloaded; one unlinked from
 its work item shows as its own card again after the next refresh. An
-edited or reloaded item updates where it is listed. The Triage queue also checks it against its
+edited or reloaded item updates where it is listed. Reload also refreshes Triage's text readiness checks
+(Repro steps, Acceptance criteria, and Description), including fields filled or cleared elsewhere.
+The Triage queue also checks it against its
 rules again: an item that no longer qualifies, such as one whose Triage tag was removed or a new bug
 moved to Approved or into an excluded sprint, stays in place marked **Cleared** until Triage next
 refreshes, and **Undo** restores it (see [Triage view](#triage-view)).

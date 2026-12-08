@@ -1,6 +1,8 @@
+import { marked } from 'marked'
+
 /**
- * Turns the HTML Azure DevOps stores for rich-text fields and comments into a small tree the page renders itself. Only
- * the formatting tags below survive; every attribute but a few table and list numbers is dropped, so styles written for
+ * Turns Azure DevOps HTML or Markdown fields and comments into a small tree the page renders itself. Only the formatting
+ * tags below survive; every attribute but a few table and list numbers is dropped, so styles written for
  * a light page (black text, white backgrounds) never reach the dark theme, and nothing can run script or load a page.
  */
 
@@ -51,6 +53,7 @@ export const RICH_TEXT_MAX_NODES = 4000
 
 const ELEMENT_NODE = 1
 const TEXT_NODE = 3
+const HTML_START = /^\s*<[a-z][\w:-]*(?:\s|\/?>)/i
 
 function safeHref(value: string | null): string | undefined {
   if (!value) return undefined
@@ -81,12 +84,14 @@ function defaultParser(): HtmlParser | undefined {
 }
 
 /**
- * The tree for `html`, or null where the page has no HTML parser (server rendering), for the caller to show plain text.
+ * The tree for an HTML or Markdown field, or null without an HTML parser (server rendering), to show plain text.
  * The parser builds an inert document: nothing in it loads or runs.
  */
 export function parseRichText(html: string, parser: HtmlParser | undefined = defaultParser()): RichTextNode[] | null {
   if (!parser) return null
-  const body = parser.parseFromString(html, 'text/html').body
+  // Keep existing HTML fields literal; Markdown may itself contain inline HTML, which takes the same allowlist path.
+  const markup = HTML_START.test(html) ? html : marked.parse(html, { async: false, gfm: true, breaks: true })
+  const body = parser.parseFromString(markup, 'text/html').body
   if (!body) return []
   let budget = RICH_TEXT_MAX_NODES
 

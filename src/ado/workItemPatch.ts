@@ -1,6 +1,6 @@
 import type { TeamProfile } from '../appSettings'
 import type { IdentityRef } from './identity'
-import type { LinkedPullRequests, WorkItemPullRequestSummary, WorkItemSummary } from './types'
+import type { LinkedPullRequests, TriageTextField, WorkItemPullRequestSummary, WorkItemSummary } from './types'
 import { normalizeTags, type WorkItemFields } from './workItemUpdateApi'
 import { resolveStatusFromStateAndTags, type WorkItemStatus } from './workItemStatus'
 
@@ -10,6 +10,8 @@ export type WorkItemPatch = {
   /** Work item IDs repeat across organizations, so the item's URL identifies it. */
   workItemUrl: string
   fields: WorkItemFields
+  /** Text readiness from a full Azure DevOps read; absent when only editable fields are known. */
+  filledText?: Partial<Record<TriageTextField, boolean>>
   /** System.ChangedDate, when the patch comes from Azure DevOps. */
   changedAt?: string
   /** Shown while an edit saves, or to undo it after a failed save; Azure DevOps has not confirmed these fields. */

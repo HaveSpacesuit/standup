@@ -41,6 +41,11 @@ export function hasRichTextContent(value: unknown): boolean {
   return value.replace(/<[^>]*>/g, ' ').replace(/&nbsp;|&#160;|&#xa0;/gi, ' ').trim().length > 0
 }
 
+/** Text readiness from a full work-item read; fields Azure DevOps omits are empty. */
+export function readTriageFilledText(fields: Record<string, unknown>): NonNullable<TriageItem['filledText']> {
+  return Object.fromEntries(Object.entries(TEXT_FIELDS).map(([key, field]) => [key, hasRichTextContent(fields[field])]))
+}
+
 const NAMED_ENTITIES: Record<string, string> = { nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }
 
 /** A comment's HTML as one line of plain text, cut to `limit` characters, for a tooltip. */
@@ -194,7 +199,7 @@ export async function fetchTriageItems(
       effort: resolveEffort(fields),
       iterationPath: text(fields['System.IterationPath']),
       tags: resolveTags(fields).sort((a, b) => a.localeCompare(b)),
-      filledText: Object.fromEntries(Object.entries(TEXT_FIELDS).map(([key, field]) => [key, hasRichTextContent(fields[field])])),
+      filledText: readTriageFilledText(fields),
       reasons: [],
       workItemUrl: itemUrl(raw.id),
     }
@@ -274,7 +279,7 @@ function withPatchedParent(item: TriageItem, parent: WorkItemPatch['parent']): T
 }
 
 /**
- * The queue with an edited item's fields and parent, and with whether it still meets the Triage rules worked out again
+ * The queue with an edited item's fields, text readiness and parent, and whether it still meets the Triage rules worked out again
  * from them. An item that no longer does is cleared: it keeps its place with no reasons, and with the reasons and tags
  * it was listed with, so the page can show it as cleared until it reloads. An undo, or any edit that meets the rules
  * again, lists it as before.
@@ -282,9 +287,11 @@ function withPatchedParent(item: TriageItem, parent: WorkItemPatch['parent']): T
 export function applyTriagePatch(result: TriageResult, patch: WorkItemPatch): TriageResult {
   const patched = applyWorkItemPatch(result.items, patch)
   if (patched === result.items) return result
-  const items = patch.parent === undefined
-    ? patched
-    : patched.map((item) => (matchesWorkItemPatch(item, patch) ? withPatchedParent(item, patch.parent) : item))
+  const items = patched.map((item) => {
+    if (!matchesWorkItemPatch(item, patch)) return item
+    const next = patch.filledText ? { ...item, filledText: { ...item.filledText, ...patch.filledText } } : item
+    return withPatchedParent(next, patch.parent)
+  })
   const { rules } = result
   if (!rules) return { ...result, items }
   return {

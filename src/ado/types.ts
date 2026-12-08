@@ -267,7 +267,7 @@ export type WorkItemPreviewLink = {
 /** What the preview panel reads for one work item, beyond what its page already loaded. */
 export type WorkItemPreview = {
   id: number
-  /** Each rich-text field with content, as Azure DevOps stores it: HTML, which the panel sanitizes as it renders. */
+  /** Each rich-text field with content, as Azure DevOps stores it: HTML or Markdown, sanitized as it renders. */
   text: Partial<Record<WorkItemPreviewTextField, string>>
   attachments: WorkItemPreviewAttachment[]
   /** The newest comments, newest first. */

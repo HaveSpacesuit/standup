@@ -3,6 +3,8 @@ import { after, test } from 'node:test'
 import { createServer } from 'vite'
 import type { AdoRequestClient, AdoRequestOptions } from '../src/ado/httpClient.ts'
 import type { ProjectWorkItemTypeInfo } from '../src/ado/workItemTypesApi.ts'
+import type { TriageResult } from '../src/ado/types.ts'
+import type { WorkItemPatch } from '../src/ado/workItemPatch.ts'
 import type { TriageOptions } from '../src/features/standup/utils/triageOptions.ts'
 
 const server = await createServer({ configFile: false, server: { middlewareMode: true, ws: false } })
@@ -15,6 +17,7 @@ const {
 const { getWorkItemFields } = await server.ssrLoadModule('/src/ado/workItemPatch.ts')
 const { formatTriageParent } = await server.ssrLoadModule('/src/features/standup/utils/triageDisplay.ts')
 const { AdoQueryEngine } = await server.ssrLoadModule('/src/ado/queryEngine.ts')
+const { getTriageReadiness } = await server.ssrLoadModule('/src/features/standup/utils/triageRules.ts')
 const metadata: ProjectWorkItemTypeInfo = {
   states: [], workItemTypes: ['Bug', 'Task'],
   statesByType: {
@@ -421,4 +424,64 @@ test('query engine works out again whether a reloaded item is still listed, so a
   const cached = await engine.getTriageItems(team, options)
   assert.deepEqual(cached.items.map((item: { tags: string[]; reasons: string[] }) => [item.tags, item.reasons]), [[[], []]])
   assert.deepEqual(getListedTriageResult(cached).items, [])
+})
+
+test('row reload refreshes text readiness in the cached queue and subscribed views, including fields cleared externally', async (t) => {
+  const fields: Record<string, unknown> = {
+    'System.Title': 'Item 1', 'System.WorkItemType': 'Bug', 'System.State': 'Approved', 'System.Tags': 'Triage',
+  }
+  let reloadReads = 0
+  let batchReads = 0
+  t.mock.method(globalThis, 'fetch', async (input: string | URL | Request) => {
+    const url = new URL(String(input))
+    if (url.pathname.endsWith('/workitemtypes')) {
+      return Response.json({ value: Object.entries(metadata.statesByType).map(([name, states]) => ({ name, states })) })
+    }
+    if (url.pathname.endsWith('/wiql')) return Response.json({ workItems: [{ id: 1 }] })
+    if (url.pathname.endsWith('/workitemicons')) return Response.json({ value: [] })
+    if (url.pathname.endsWith('/workitemsbatch')) {
+      batchReads++
+      return Response.json({ value: [{ id: 1, fields }] })
+    }
+    if (url.pathname.endsWith('/updates')) return Response.json({ value: [] })
+    if (url.pathname.endsWith('/_apis/wit/workitems/1')) {
+      reloadReads++
+      return Response.json({ id: 1, rev: reloadReads + 1, fields })
+    }
+    throw new Error(`Unexpected request: ${url.pathname}`)
+  })
+  const engine = new AdoQueryEngine('fixture-token')
+  const checks: TriageOptions['readinessChecks'] = { bug: ['effort', 'impact', 'reproSteps', 'acceptanceCriteria', 'description'], other: [] }
+  const settings = { ...options, readinessChecks: checks }
+  let live: TriageResult = await engine.getTriageItems(team, settings)
+  const missing = (result: TriageResult) => getTriageReadiness(result.items[0], checks).missing
+  assert.deepEqual(missing(live), ['Effort', 'Impact', 'Repro steps', 'Acceptance criteria', 'Description'])
+  const unsubscribe = engine.subscribeWorkItemPatches((patch: WorkItemPatch) => {
+    live = applyTriagePatch(live, patch)
+  })
+  t.after(unsubscribe)
+
+  Object.assign(fields, {
+    'Microsoft.VSTS.Scheduling.Effort': 3,
+    'Microsoft.VSTS.Common.Priority': 2,
+    'Microsoft.VSTS.TCM.ReproSteps': '<p>Open the folder.</p>',
+    'Microsoft.VSTS.Common.AcceptanceCriteria': '**Expected:** children are visible.',
+    'System.Description': '<img src="https://example.test/screenshot.png">',
+  })
+  const patch = await engine.reloadWorkItem(team, 1)
+  assert.deepEqual(missing(live), [], 'the open view no longer reports missing text fields')
+  assert.deepEqual(missing(await engine.getTriageItems(team, settings)), [], 'reopening uses the updated cached readiness')
+
+  engine.previewWorkItemFields(team, 1, { ...patch.fields, effort: 5 })
+  assert.deepEqual(missing(live), [], 'an optimistic field edit does not erase the known text readiness')
+
+  fields['Microsoft.VSTS.TCM.ReproSteps'] = '<div>&nbsp;<br></div>'
+  fields['Microsoft.VSTS.Common.AcceptanceCriteria'] = ''
+  delete fields['System.Description']
+  await engine.reloadWorkItem(team, 1)
+  const expected = ['Repro steps', 'Acceptance criteria', 'Description']
+  assert.deepEqual(missing(live), expected, 'empty markup, cleared fields and omitted fields become missing again')
+  assert.deepEqual(missing(await engine.getTriageItems(team, settings)), expected)
+  assert.equal(reloadReads, 2, 'each row reload needs only its existing work-item request')
+  assert.equal(batchReads, 1, 'the queue was not reloaded')
 })

@@ -40,7 +40,7 @@ import {
 import { fetchProjectWorkItemTypeInfo, type ProjectWorkItemState, type ProjectWorkItemTypeInfo } from './workItemTypesApi'
 import type { BacklogBug, ClosedBug, CurrentIterationInfo, IterationWindowInfo, LinkedPullRequests, ResolvedWorkItemAssignee, TeamIterationOption, TeamMember, TeamMemberLookup, WorkItemPullRequestSummary, WorkItemSummary, WorkItemUpdate, WorkItemUpdatesResponse } from './types'
 import type { QualityAssuranceRawData } from './workItemsApi'
-import { applyTriagePatch, fetchTriageItems } from './triageApi'
+import { applyTriagePatch, fetchTriageItems, readTriageFilledText } from './triageApi'
 import type { TriageResult, WorkItemPreview } from './types'
 import { fetchWorkItemPreview, resolveAdoAttachmentRequest } from './workItemPreviewApi'
 import {
@@ -809,6 +809,7 @@ export class AdoQueryEngine {
     this.clearAttentionDataCache()
     const changedAt = (item.fields as Record<string, unknown> | undefined)?.['System.ChangedDate']
     const patch: WorkItemPatch = { id, workItemUrl: workItemUrlFor(team, id), fields, changedAt: typeof changedAt === 'string' ? changedAt : undefined }
+    patch.filledText = readTriageFilledText(item.fields ?? {})
     if (bulk) patch.bulk = true
     if (pullRequests) patch.pullRequests = pullRequests
     // Azure DevOps returns every field it has, so an item without System.Parent has no parent.

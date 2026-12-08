@@ -150,6 +150,102 @@ test('links open in a new tab', async (t) => {
   assert.deepEqual([link.href, link.target, link.rel], ['https://example.test/a', '_blank', 'noopener noreferrer'])
 })
 
+test('Markdown repro steps render emphasis, paragraphs, line breaks, lists and links', async (t) => {
+  withDomParser(t)
+  const box = await renderRichText(t, [
+    '**Description of the problem**',
+    'The folder does not show its *children*.',
+    '',
+    '**Steps to reproduce**',
+    '1. Create a folder.',
+    '2. Open `Explorer`.',
+    '',
+    '**Expected behavior**',
+    'See the [folder](https://example.test/folder?a=1&b=2).',
+  ].join('\n'))
+  assert.deepEqual([...box.querySelectorAll('strong')].map((node) => node.textContent),
+    ['Description of the problem', 'Steps to reproduce', 'Expected behavior'])
+  assert.equal(box.querySelector('em')?.textContent, 'children')
+  assert.equal(box.querySelectorAll('br').length, 2)
+  assert.deepEqual([...box.querySelectorAll('ol li')].map((node) => node.textContent), ['Create a folder.', 'Open Explorer.'])
+  assert.equal(box.querySelector('code')?.textContent, 'Explorer')
+  const link = box.querySelector('a')!
+  assert.deepEqual([link.getAttribute('href'), link.target, link.rel],
+    ['https://example.test/folder?a=1&b=2', '_blank', 'noopener noreferrer'])
+})
+
+test('Markdown headings, quotes, tables and fenced code use the existing rich-text presentation', async (t) => {
+  withDomParser(t)
+  const box = await renderRichText(t, [
+    '# Details',
+    '',
+    '> A quoted note.',
+    '',
+    '| Action | Result |',
+    '| --- | --- |',
+    '| Open | ~~Broken~~ Fixed |',
+    '',
+    '```html',
+    '<div onclick="run()">**literal**</div>',
+    '```',
+    '',
+    '<https://example.test>',
+  ].join('\n'))
+  assert.equal(box.querySelector('.rt-heading')?.textContent, 'Details')
+  assert.equal(box.querySelector('h1'), null, 'field headings cannot break the panel outline')
+  assert.equal(box.querySelector('blockquote')?.textContent?.trim(), 'A quoted note.')
+  assert.equal(box.querySelectorAll('.rt-table th').length, 2)
+  assert.equal(box.querySelector('del')?.textContent, 'Broken')
+  assert.equal(box.querySelector('pre code')?.textContent, '<div onclick="run()">**literal**</div>\n')
+  assert.equal(box.querySelector('a')?.href, 'https://example.test/')
+})
+
+test('HTML fields retain literal Markdown characters and escaped markup', async (t) => {
+  withDomParser(t)
+  const box = await renderRichText(t, '<div><p>**Not Markdown**</p><p>&lt;example&gt;</p><code>*literal*</code></div>')
+  assert.equal(box.querySelector('strong, em'), null)
+  assert.equal(box.querySelector('p')?.textContent, '**Not Markdown**')
+  assert.equal(box.querySelector('code')?.textContent, '*literal*')
+  assert.match(box.textContent!, /<example>/)
+})
+
+test('Markdown output passes through the same link, image and HTML allowlist', async (t) => {
+  withDomParser(t)
+  const box = await renderRichText(t, [
+    '**Safe** [bad](javascript:alert%281%29) ![bad](javascript:alert%281%29)',
+    '',
+    '<script>alert(1)</script>',
+    '',
+    'Text <img src="https://example.test/image.png" onerror="run()"> <b onclick="run()">bold</b>',
+    '',
+    '[unsafe](data:text/html;base64,AAAA)',
+  ].join('\n'))
+  assert.equal(box.querySelector('script, [onclick], [onerror], img'), null)
+  assert.equal(box.querySelector('strong')?.textContent, 'Safe')
+  assert.equal(box.querySelector('b')?.textContent, 'bold')
+  assert.equal(box.querySelectorAll('a').length, 1, 'only the external-image note is linked')
+  assert.equal(box.querySelector('a')?.href, 'https://example.test/image.png')
+})
+
+test('Markdown screenshots use the authenticated attachment loader, not direct requests', async (t) => {
+  withDomParser(t)
+  const attachment = 'https://dev.azure.com/org/_apis/wit/attachments/0f8fad5b-d9cb-469f-a165-70867728950e?fileName=folder.gif'
+  const requested: string[] = []
+  const box = await renderRichText(t, `**Steps**\n\n![Folder explorer](${attachment})\n\n![External](https://example.test/image.gif)`, {
+    canLoad: (src) => src.startsWith('https://dev.azure.com/org/'),
+    load: (src) => {
+      requested.push(src)
+      return Promise.resolve(new Blob(['gif'], { type: 'image/gif' }))
+    },
+  })
+  assert.deepEqual(requested, [attachment])
+  const image = box.querySelector('img')!
+  assert.match(image.src, /^blob:/)
+  assert.equal(image.alt, 'Folder explorer')
+  assert.equal(image.closest('a')?.getAttribute('href'), attachment)
+  assert.equal(box.querySelector('.rt-image-note')?.textContent, 'External from example.test')
+})
+
 test('attachment screenshots load with the token; other images are only linked', async (t) => {
   withDomParser(t)
   const attachment = 'https://dev.azure.com/org/_apis/wit/attachments/0f8fad5b-d9cb-469f-a165-70867728950e'
