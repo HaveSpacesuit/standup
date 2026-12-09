@@ -29,6 +29,7 @@ import svgGitMerge from '@stratakit/icons/git-merge.svg'
 import svgHourglass from '@stratakit/icons/hourglass.svg'
 import svgInspection from '@stratakit/icons/inspection.svg'
 import svgPlay from '@stratakit/icons/play.svg'
+import svgRefresh from '@stratakit/icons/refresh.svg'
 import svgSend from '@stratakit/icons/send.svg'
 import svgUser from '@stratakit/icons/user.svg'
 import svgUsers from '@stratakit/icons/users.svg'
@@ -135,6 +136,7 @@ type QueueOutcome = {
 type QueueValidation = (pr: TeamPullRequest, checks: readonly QueueableCheck[]) => Promise<QueueOutcome>
 type PublishDraft = (pr: TeamPullRequest) => Promise<void>
 type ChangeReviewWait = (pr: TeamPullRequest, waiting: boolean) => void
+type ReloadPullRequest = (pr: TeamPullRequest) => Promise<void>
 
 const subLineSx = { display: 'block', mt: 0.25, color: 'text.secondary', fontVariantNumeric: 'tabular-nums' } as const
 
@@ -168,11 +170,11 @@ const reviewWaitToggleSx = {
   },
 } as const
 
-// The Wait for more updates toggle shows while its row is hovered or focused, while pressed, and always without hover.
-const revealReviewWaitToggles = {
-  '& .review-wait-toggle': { opacity: 0, transition: 'opacity 120ms' },
-  '& tr:hover .review-wait-toggle, & tr:focus-within .review-wait-toggle, & .review-wait-toggle[aria-pressed="true"]': { opacity: 1 },
-  '@media (hover: none)': { '& .review-wait-toggle': { opacity: 1 } },
+// Row actions show on hover or focus, while active, and always without hover.
+const revealRowActions = {
+  '& .review-wait-toggle, & .pr-reload': { opacity: 0, transition: 'opacity 120ms' },
+  '& tr:hover .review-wait-toggle, & tr:focus-within .review-wait-toggle, & .review-wait-toggle[aria-pressed="true"], & tr:hover .pr-reload, & tr:focus-within .pr-reload, & tr[aria-busy="true"] .pr-reload': { opacity: 1 },
+  '@media (hover: none)': { '& .review-wait-toggle, & .pr-reload': { opacity: 1 } },
 } as const
 
 /** Author, Open for, Completion gates, and Next step: each keeps its minimum until the table is wide enough for its share. */
@@ -200,9 +202,27 @@ function openedAt(pr: TeamPullRequest): number {
   return Number.isNaN(time) ? Number.POSITIVE_INFINITY : time
 }
 
-function PullRequestCell({ pr, orgName, projectName }: { pr: TeamPullRequest; orgName: string; projectName: string }) {
+function PullRequestCell({ pr, orgName, projectName, reloading, reloadError, onReload }: {
+  pr: TeamPullRequest
+  orgName: string
+  projectName: string
+  reloading: boolean
+  reloadError: string | null
+  onReload: () => void
+}) {
   return (
     <TableCell component="th" scope="row" sx={{ fontWeight: 400 }}>
+      <IconButton
+        size="small"
+        className="pr-reload"
+        label={`Reload PR ${pr.id} from Azure DevOps`}
+        aria-busy={reloading || undefined}
+        disabled={reloading}
+        onClick={onReload}
+        sx={{ float: 'inline-end', ml: 0.75, my: -0.5 }}
+      >
+        <Icon href={svgRefresh} />
+      </IconButton>
       <Link href={pr.url} target="_blank" rel="noopener noreferrer" underline="hover" sx={{ fontWeight: 600, overflowWrap: 'anywhere' }}>
         {pr.title}
       </Link>
@@ -231,6 +251,7 @@ function PullRequestCell({ pr, orgName, projectName }: { pr: TeamPullRequest; or
           ))}
         </Box>
       ) : null}
+      {reloadError ? <Alert severity="error" role="alert" sx={{ mt: 1 }}>{reloadError}</Alert> : null}
     </TableCell>
   )
 }
@@ -573,6 +594,7 @@ const PullRequestRow = memo(function PullRequestRow({
   currentUserId,
   attentionFacet,
   reloading,
+  onReload,
   onQueue,
   onPublish,
   onLoadMergeStrategies,
@@ -584,8 +606,9 @@ const PullRequestRow = memo(function PullRequestRow({
   projectName: string
   currentUserId?: string
   attentionFacet: PullRequestAttentionFacet | null
-  /** Being read again after an action on it. */
+  /** Being read again manually or after an action on it. */
   reloading: boolean
+  onReload: ReloadPullRequest
   onQueue: QueueValidation
   onPublish: PublishDraft
   onLoadMergeStrategies: LoadMergeStrategies
@@ -593,6 +616,15 @@ const PullRequestRow = memo(function PullRequestRow({
   onReviewWait: ChangeReviewWait
 }) {
   const matches = attentionFacet ? hasAttentionFacet(pr, attentionFacet, { currentUserId }) : true
+  const [reloadError, setReloadError] = useState<string | null>(null)
+  const reload = async () => {
+    setReloadError(null)
+    try {
+      await onReload(pr)
+    } catch (reason) {
+      setReloadError(reason instanceof Error ? reason.message : 'Unable to reload this pull request.')
+    }
+  }
 
   return (
     <TableRow
@@ -600,7 +632,7 @@ const PullRequestRow = memo(function PullRequestRow({
       aria-busy={reloading || undefined}
       sx={{ '&:hover': { bgcolor: 'action.hover' }, '& > th, & > td': { verticalAlign: 'top' } }}
     >
-      <PullRequestCell pr={pr} orgName={orgName} projectName={projectName} />
+      <PullRequestCell pr={pr} orgName={orgName} projectName={projectName} reloading={reloading} reloadError={reloadError} onReload={() => void reload()} />
       <TableCell><PersonLabel person={pr.author} emptyLabel={UNKNOWN_AUTHOR_LABEL} /></TableCell>
       <AgeCell pr={pr} />
       <GatesCell pr={pr} />
@@ -729,16 +761,15 @@ export function PullRequestsPage({
     return leftOpened === rightOpened ? 0 : leftOpened < rightOpened ? -1 : 1
   }), [filteredItems])
 
-  // Rows being read again after an action on them, with how many reads each has in flight.
+  // Rows being read again, with how many reads each has in flight.
   const [reloadingRows, setReloadingRows] = useState<ReadonlyMap<string, number>>(() => new Map())
   const inboxTeamId = currentData?.teamId
-  /** Reads the PR again and swaps its row in, or takes it off once the inbox no longer lists it; the page reloads if that fails. */
-  const reloadRow = useCallback(async (pr: TeamPullRequest) => {
+  /** Reads only this PR, keeping the other rows in place even when the request fails. */
+  const readRow = useCallback<ReloadPullRequest>(async (pr) => {
     if (!queryEngine || !team || !inboxTeamId) {
-      refresh()
-      return
+      throw new Error('Pull request context is unavailable. Refresh the page before reloading this PR.')
     }
-    const key = rowKey(pr)
+    const key = `${scope}:${rowKey(pr)}`
     const requestScope = scope
     setReloadingRows((current) => new Map(current).set(key, (current.get(key) ?? 0) + 1))
     try {
@@ -746,8 +777,6 @@ export function PullRequestsPage({
       setLoaded((current) => current?.scope === requestScope
         ? { ...current, result: replaceTeamPullRequest(current.result, pr, row) }
         : current)
-    } catch {
-      refresh()
     } finally {
       setReloadingRows((current) => {
         const next = new Map(current)
@@ -757,7 +786,16 @@ export function PullRequestsPage({
         return next
       })
     }
-  }, [currentUserId, inboxTeamId, queryEngine, refresh, scope, team])
+  }, [currentUserId, inboxTeamId, queryEngine, scope, team])
+
+  // After a write, fall back to a full refresh rather than leave an unconfirmed action showing.
+  const reloadRow = useCallback<ReloadPullRequest>(async (pr) => {
+    try {
+      await readRow(pr)
+    } catch {
+      refresh()
+    }
+  }, [readRow, refresh])
 
   const queueValidation = useCallback<QueueValidation>(async (pr, checks) => {
     if (!queryEngine || !team) throw new Error('Select a team before queueing validation.')
@@ -905,7 +943,7 @@ export function PullRequestsPage({
               '@container pr-content (max-width: 48rem)': { flex: '0 0 auto' },
             }}
           >
-            <Table size="small" stickyHeader sx={{ minWidth: 1108, tableLayout: 'fixed', ...dimmedRowsSx, ...revealReviewWaitToggles }}>
+            <Table size="small" stickyHeader sx={{ minWidth: 1108, tableLayout: 'fixed', ...dimmedRowsSx, ...revealRowActions }}>
               <TableCell component="caption" sx={visuallyHiddenSx}>
                 Open pull requests, oldest first, with their author, time open and latest activity, completion gates, and next step.
                 Progress segments represent required checks, review, and readiness to complete.
@@ -938,7 +976,8 @@ export function PullRequestsPage({
                     projectName={team?.projectName ?? ''}
                     currentUserId={currentData?.currentUserId}
                     attentionFacet={attentionFacet}
-                    reloading={reloadingRows.has(rowKey(pr))}
+                    reloading={reloadingRows.has(`${scope}:${rowKey(pr)}`)}
+                    onReload={readRow}
                     onQueue={queueValidation}
                     onPublish={publishDraft}
                     onLoadMergeStrategies={loadMergeStrategies}

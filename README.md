@@ -95,6 +95,10 @@ follow-up rather than environment or pipeline problems, and it does not treat re
 failures as proof of a system outage. The standard sync status and
 refresh control reload the team scope; automatic refresh follows the global setting. All three PR views
 show snapshot and table skeletons during the initial load and each refresh instead of displaying stale rows.
+Each PR row also has a **Reload** button in its Pull request cell, shown on hover or keyboard focus
+(always on touch screens). It reloads only that PR's status, reviews, checks, activity, and linked work items;
+other rows stay untouched. A failed manual reload keeps the row and shows its error there; use the same
+button to retry. A PR that has merged, been abandoned, or otherwise left the inbox is removed.
 Queueing validation, publishing, or completing reloads only that PR's row, with a spinner in its
 **Next step** while it does, rather than the whole view; the row updates in place, or leaves the table once
 Azure DevOps no longer lists the PR (for example after it merges). If the row can't be read again, the view reloads.

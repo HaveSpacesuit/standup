@@ -4,7 +4,7 @@ import { after, test } from 'node:test'
 import { act, createElement } from 'react'
 import { JSDOM } from 'jsdom'
 import { createServer } from 'vite'
-import type { TeamPullRequestInboxResult } from '../src/ado/teamPullRequestInboxApi.ts'
+import type { TeamPullRequest, TeamPullRequestInboxResult } from '../src/ado/teamPullRequestInboxApi.ts'
 
 const dom = new JSDOM('<!doctype html><body></body>', { url: 'http://localhost/#pull-requests' })
 const { document } = dom.window
@@ -142,6 +142,109 @@ test('all PR views replace their data with skeletons until each inbox request se
   await act(async () => loads.at(-1)!.resolve({ ...inbox(5), items: [] }))
   assert.match(shown().textContent!, /No active pull requests assigned to you are waiting on your approval/)
   assert.equal(shown().querySelector('[role="alert"], table'), null)
+})
+
+for (const [viewIndex, view] of ['Team PRs', 'My PRs', 'To review'].entries()) {
+  test(`${view} reloads one PR in place without fetching or marking other rows busy`, async (t) => {
+    localStorage.clear()
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    t.after(async () => { await act(async () => root.unmount()); host.remove() })
+    const data = inbox(0)
+    data.items = data.items.map((pr) => ({
+      ...pr, author: { id: viewIndex === 1 ? 'me' : 'colleague' }, repositoryId: `repo-${pr.id}`,
+    }))
+    // PR IDs can repeat across repositories; only the chosen repository's row should change.
+    data.items[1] = { ...data.items[1], id: data.items[0].id }
+    let loads = 0
+    const reloads: Array<{ pr: TeamPullRequest; context: unknown; done: PromiseWithResolvers<TeamPullRequest | null> }> = []
+    await act(async () => root.render(createElement(Root, null, createElement(PullRequestsPage, {
+      queryEngine: {
+        getTeamPullRequestInbox: async () => { loads++; return data },
+        reloadTeamPullRequest: (_team: unknown, pr: TeamPullRequest, context: unknown) => {
+          const done = Promise.withResolvers<TeamPullRequest | null>()
+          reloads.push({ pr, context, done })
+          return done.promise
+        },
+      },
+      autoRefresh: { enabled: false, minutes: 15 }, rememberLastView: false, patConfigured: true,
+      teamOptions: [{ id: 't', displayName: 'Team', teamName: 'team', repoName: 'repo', projectName: 'project', orgName: 'org' }],
+      selectedTeamId: 't', onTeamChange: () => {}, teamManagementUrl: '', quickFilterInputRef: { current: null },
+    }))))
+    await act(async () => host.querySelectorAll<HTMLButtonElement>('[aria-label="Pull request view"] button')[viewIndex].click())
+    const rows = [...host.querySelectorAll('tbody tr')]
+    assert.equal(rows.length, 2)
+    const otherContent = rows[1].innerHTML
+    const reload = rows[0].querySelector<HTMLButtonElement>('button[aria-label="Reload PR 1 from Azure DevOps"]')!
+    await act(async () => reload.click())
+    assert.equal(reload.disabled, true)
+    assert.equal(reload.getAttribute('aria-busy'), 'true')
+    assert.equal(rows[0].getAttribute('aria-busy'), 'true')
+    assert.ok(rows[0].querySelector('[role="progressbar"][aria-label="Updating PR 1"]'))
+    assert.equal(rows[1].innerHTML, otherContent, 'the other row is unchanged, including busy state')
+    assert.equal(host.querySelector('section:not([hidden]) .MuiSkeleton-root'), null)
+    await act(async () => reload.click())
+    assert.equal(reloads.length, 1, 'repeated clicks while busy do not start another reload')
+    assert.equal(reloads[0].pr.repositoryId, 'repo-1')
+    assert.deepEqual(reloads[0].context, { teamId: 'team-id', currentUserId: 'me' })
+    await act(async () => reloads[0].done.resolve({
+      ...data.items[0], title: 'Updated PR', linkedWorkItems: [{ id: 99, title: 'New linked work' }],
+      summary: { ...data.items[0].summary, checks: {
+        state: 'failing', total: 1, passing: 0, pending: 0, failing: 1, failingNames: ['Refreshed check'],
+        checks: [{ name: 'Refreshed check', state: 'failing', optional: false }],
+      } },
+    }))
+    assert.equal(host.querySelector('tbody tr') === rows[0], true, 'the selected row stays mounted')
+    assert.equal(rows[0].querySelector('th > a')?.textContent, 'Updated PR')
+    assert.match(rows[0].textContent!, /New linked work/)
+    assert.match(rows[0].textContent!, /Refreshed check/)
+    assert.equal(reload.disabled, false)
+    assert.equal(rows[0].getAttribute('aria-busy'), null)
+    assert.equal(rows[1].innerHTML, otherContent)
+    assert.equal(loads, 1, 'no inbox refresh is requested')
+  })
+}
+
+test('a failed manual PR reload leaves every row intact, offers retry, and removes only a PR no longer listed', async (t) => {
+  localStorage.clear()
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  t.after(async () => { await act(async () => root.unmount()); host.remove() })
+  let loads = 0
+  const reloads: PromiseWithResolvers<TeamPullRequest | null>[] = []
+  await act(async () => root.render(createElement(Root, null, createElement(PullRequestsPage, {
+    queryEngine: {
+      getTeamPullRequestInbox: async () => { loads++; return inbox(0) },
+      reloadTeamPullRequest: () => {
+        const done = Promise.withResolvers<TeamPullRequest | null>()
+        reloads.push(done)
+        return done.promise
+      },
+    },
+    autoRefresh: { enabled: false, minutes: 15 }, rememberLastView: false, patConfigured: true,
+    teamOptions: [{ id: 't', displayName: 'Team', teamName: 'team', repoName: 'repo', projectName: 'project', orgName: 'org' }],
+    selectedTeamId: 't', onTeamChange: () => {}, teamManagementUrl: '', quickFilterInputRef: { current: null },
+  }))))
+  const [first, other] = [...host.querySelectorAll('tbody tr')]
+  const otherContent = other.innerHTML
+  const reload = first.querySelector<HTMLButtonElement>('button[aria-label="Reload PR 1 from Azure DevOps"]')!
+  await act(async () => reload.click())
+  await act(async () => reloads[0].reject(new Error('PR reload denied')))
+  assert.match(first.querySelector('[role="alert"]')!.textContent!, /PR reload denied/)
+  assert.equal(first.querySelector('th > a')?.textContent, 'me change 0')
+  assert.equal(first.getAttribute('aria-busy'), null)
+  assert.equal(reload.disabled, false)
+  assert.equal(other.innerHTML, otherContent)
+  assert.equal(loads, 1, 'failure does not trigger a full refresh')
+  await act(async () => reload.click())
+  assert.equal(first.querySelector('[role="alert"]'), null, 'retry clears the previous error')
+  await act(async () => reloads[1].resolve(null))
+  assert.equal(host.querySelectorAll('tbody tr').length, 1)
+  assert.equal(host.querySelector('tbody tr') === other, true)
+  assert.equal(other.innerHTML, otherContent)
+  assert.equal(loads, 1)
 })
 
 // React tracks an input's value, so typing has to go through the native setter for the change to be noticed.
