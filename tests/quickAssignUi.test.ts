@@ -42,15 +42,17 @@ const makeItem = (id: number, fields: Partial<WorkItemSummary> = {}): WorkItemSu
 })
 const engine = new AdoQueryEngine('nonfunctional-test-token')
 
-function Harness({ lens = 'people', emptyDeveloper = false, extraSprints = false, attention = false, previewSource }: {
+function Harness({ lens = 'people', emptyDeveloper = false, extraSprints = false, attention = false, previewSource, initialItems, showUnassigned = false }: {
   lens?: 'people' | 'sprint'
   emptyDeveloper?: boolean
   extraSprints?: boolean
   attention?: boolean
   previewSource?: WorkItemPreviewSource
+  initialItems?: WorkItemSummary[]
+  showUnassigned?: boolean
 }) {
   const [scopeKey, setScopeKey] = useState('scope')
-  const [items, setItems] = useState([...(emptyDeveloper ? [] : [makeItem(100, { assignedTo: developer })]), makeItem(1, { tags: attention ? ['release', 'E2E'] : [] }), makeItem(2, { workItemType: 'Bug', workItemIconUrl: 'https://example.test/icons/insect', effort: undefined, tags: attention ? ['Released'] : [] }),
+  const [items, setItems] = useState(initialItems ?? [...(emptyDeveloper ? [] : [makeItem(100, { assignedTo: developer })]), makeItem(1, { tags: attention ? ['release', 'E2E'] : [] }), makeItem(2, { workItemType: 'Bug', workItemIconUrl: 'https://example.test/icons/insect', effort: undefined, tags: attention ? ['Released'] : [] }),
     ...(extraSprints ? [
       makeItem(3, { iterationPath: 'Project\\S2', sprintName: 'S2' }),
       makeItem(4, { iterationPath: 'Project\\S3', sprintName: 'S3' }),
@@ -70,9 +72,9 @@ function Harness({ lens = 'people', emptyDeveloper = false, extraSprints = false
     createElement('button', { onClick: () => setItems((current) => current.filter((item) => item.id !== 2)) }, 'Remove candidate'),
     createElement(KanbanBoard, {
     quickAssign: controller, lens, patConfigured: true, isLoading: false, membersError: null, workItemsError: null, assigneesError: null,
-    members: [developer], selectedMemberFilter: 'Developer',
+    members: [developer], selectedMemberFilter: showUnassigned ? '' : 'Developer',
     // The person filter hides all unassigned candidates from the board, but not from Quick assign.
-    workItems: items.filter((item) => item.assignedTo?.uniqueName === developer.uniqueName),
+    workItems: showUnassigned ? items : items.filter((item) => item.assignedTo?.uniqueName === developer.uniqueName),
     currentIterationName: 'S1', changeHighlightsByItemId: {}, rolledOverItemIds: {}, teamIterations: iterations,
     workItemAssignees: Object.fromEntries(items.map((item) => [item.id, { kind: item.assignedTo ? 'team-member' : 'unassigned', label: item.assignedTo ? 'Developer' : 'Unassigned' }])),
   }))
@@ -119,6 +121,33 @@ test('quick assign displays current and next sprint labels beside their group he
   const headings = [...host.querySelectorAll('[role="radiogroup"] h4')]
   assert.deepEqual(headings.map((heading) => heading.textContent), ['S1Current sprint', 'S2Next sprint', 'S3'])
   assert.equal(host.querySelectorAll('input[type="radio"]').length, 4)
+})
+
+test('Unassigned cards share the quick-assignment order without hiding ineligible cards or reordering developer cards', async (t) => {
+  const initialItems = [
+    makeItem(1, { workItemType: 'Bug', effort: 4, severity: '1 - Critical', priority: 1 }),
+    makeItem(2, { workItemType: 'Bug', effort: 4, severity: '4 - Low', priority: 4, tags: ['attention needed'] }),
+    makeItem(3, { effort: 3 }),
+    makeItem(4, { workItemType: 'Bug', effort: 4, severity: '4 - Low', priority: 1, tags: ['ATTENTION NEEDED'] }),
+    makeItem(5, { effort: 13 }),
+    makeItem(6, { workItemType: 'Task', status: 'Active', state: 'Active' }),
+    makeItem(7, { effort: 0 }),
+    makeItem(8, { workItemType: 'Task' }),
+    makeItem(9, { iterationPath: 'Project\\S2', sprintName: 'A next sprint', effort: 21 }),
+    makeItem(102, { assignedTo: developer, effort: 13 }),
+    makeItem(101, { assignedTo: developer, effort: 1 }),
+  ]
+  const host = await render(t, { initialItems, showUnassigned: true })
+  for (const more of [...host.querySelectorAll('button')].filter((entry) => /^Show \d+ more$/.test(entry.textContent ?? ''))) {
+    await click(more)
+  }
+  const cardIds = () => [...host.querySelectorAll('[data-development-card]')].map((card) => Number(card.getAttribute('data-card-id')))
+  assert.deepEqual(cardIds(), [101, 102, 5, 3, 7, 4, 2, 1, 8, 9, 6])
+  await click(trigger(host))
+  const pickerIds = [...host.querySelectorAll('[role="radiogroup"] input')].map((input) => Number(input.getAttribute('value')))
+  assert.deepEqual(pickerIds, [5, 3, 4, 2, 1, 9])
+  assert.deepEqual(cardIds().filter((id) => pickerIds.includes(id)), pickerIds)
+  assert.doesNotMatch(host.querySelector('[role="radiogroup"]')!.textContent!, /Value|Priority order/)
 })
 
 test('inline queue ignores the board person filter, shows only compact metadata, assigns explicitly, closes, and restores focus', async (t) => {

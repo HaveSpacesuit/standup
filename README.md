@@ -1141,8 +1141,11 @@ are still offered); board person and text filters do not restrict this list.
 Sprints are ordered oldest first, with undated/unrecognized sprints last. Headers mark the
 current sprint and the team's earliest future sprint as **Current sprint** and **Next sprint**.
 Within each sprint,
-PBIs come first by effort descending and creation date ascending; Bugs follow by the Backlog
-value ranking. Rows use the cards' type icons, bold IDs, and numeric effort badges, without
+PBIs come first by effort descending and creation date ascending, then Bugs with the exact
+`attention needed` tag (case-insensitive), then Bugs without that tag. Each Bug group follows
+the Backlog value ranking, highest first. The Developers view's **Unassigned** row uses the same
+sprint and priority ordering within each status column; other item types follow PBIs and Bugs.
+Rows use the cards' type icons, bold IDs, and numeric effort badges, without
 dates or value scores. Matching team Attention tags appear as badges on already-eligible rows;
 they do not add candidates, change ordering, or relax assignment rules. Assignment changes only Assigned To:
 state and sprint stay unchanged. After a successful assignment the picker closes, focus returns to

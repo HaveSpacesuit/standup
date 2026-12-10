@@ -3,6 +3,7 @@ import { DEFAULT_TAG_RULES, resolveMatchingTagRules, shouldHideByTagRules, type 
 import { applyTagRulesToItem } from './boardFilters'
 import { compareRankedBacklogBugs, rankBacklogBug } from './backlogValue'
 import { findNextIteration } from './backlogSprint'
+import { matchingAttentionTags } from './attentionTags'
 
 export function isQuickAssignable(item: WorkItemSummary, tagRules: TagRule[] = DEFAULT_TAG_RULES): boolean {
   const type = item.workItemType?.trim().toLowerCase()
@@ -30,11 +31,18 @@ export function getQuickAssignGroups(
   iterations: readonly TeamIterationOption[],
   tagRules: TagRule[] = DEFAULT_TAG_RULES,
 ): QuickAssignGroup[] {
+  return getUnassignedWorkItemGroups(items.filter((item) => isQuickAssignable(item, tagRules)), iterations)
+}
+
+/** Shares the picker's sprint and priority order without filtering out other Unassigned-row cards. */
+export function getUnassignedWorkItemGroups(
+  items: readonly WorkItemSummary[],
+  iterations: readonly TeamIterationOption[],
+): QuickAssignGroup[] {
   const iterationByPath = new Map(iterations.map((iteration) => [normalize(iteration.path), iteration]))
   const next = findNextIteration(iterations)
   const groups = new Map<string, QuickAssignGroup>()
   for (const item of items) {
-    if (!isQuickAssignable(item, tagRules)) continue
     const key = normalize(item.iterationPath ?? '')
     const iteration = iterationByPath.get(key)
     const group = groups.get(key) ?? {
@@ -49,8 +57,16 @@ export function getQuickAssignGroups(
   }
   const bugs = new Map(items.filter((item) => item.workItemType?.trim().toLowerCase() === 'bug')
     .map((item) => [item.id, rankBacklogBug({ ...item, workItemUrl: item.workItemUrl ?? '' })]))
+  const priorityGroup = (item: WorkItemSummary) => {
+    const type = normalize(item.workItemType ?? '')
+    if (type === 'product backlog item') return 0
+    if (type === 'bug') return matchingAttentionTags(item, ['attention needed']).length ? 1 : 2
+    return 3
+  }
   for (const group of groups.values()) {
     group.items.sort((a, b) => {
+      const priority = priorityGroup(a) - priorityGroup(b)
+      if (priority) return priority
       const aBug = bugs.get(a.id)
       const bBug = bugs.get(b.id)
       if (aBug && bBug) return compareRankedBacklogBugs(aBug, bBug)

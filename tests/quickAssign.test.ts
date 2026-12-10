@@ -61,6 +61,22 @@ test('PBI missing dates sort last and bug ties use Backlog severity, age, then I
   assert.deepEqual(ids(bugs), [[4, 5, 6]])
 })
 
+test('within a sprint PBIs precede attention-needed bugs, then other bugs, with value descending in each bug group', () => {
+  const bug = (id: number, fields: Partial<WorkItemSummary> = {}) => item(id, {
+    workItemType: 'Bug', effort: 4, severity: '4 - Low', priority: 4, ...fields,
+  })
+  const items = [
+    bug(31, { severity: '1 - Critical', priority: 1, tags: ['attention needed later'] }),
+    bug(22, { tags: [' Attention Needed '] }),
+    item(12, { effort: 8, tags: ['attention needed'] }),
+    bug(32, { severity: '1 - Critical', priority: 1, effort: 8, tags: ['attention-needed'] }),
+    bug(21, { tags: ['other', 'ATTENTION NEEDED'], priority: 1 }),
+    item(11, { effort: 13 }),
+    bug(33),
+  ]
+  assert.deepEqual(ids(items), [[11, 12, 21, 22, 31, 32, 33]])
+})
+
 test('current and earliest future sprint headers are labeled by full path, not name or group order', () => {
   const iterations: TeamIterationOption[] = [
     { ...iteration('Project\\S3', '2026-05-01'), timeFrame: 'future' },

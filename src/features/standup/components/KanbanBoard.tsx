@@ -45,6 +45,7 @@ import {
 import { StandupPresenterBar } from './StandupPresenterBar'
 import { getStandupOrder, isStandupSpeakerRow, resolveStandupSpeakers, type StandupOrderMode } from './standupOrder'
 import type { QuickAssignController } from '../hooks/useQuickAssign'
+import { getUnassignedWorkItemGroups } from '../utils/quickAssign'
 
 const LOADING_LAYOUT = getBoardLayout(true)
 const NO_JOURNEYS: Record<number, SprintJourney> = {}
@@ -385,12 +386,16 @@ export const KanbanBoard = memo(function KanbanBoard({
       }
     }
 
-    for (const cellItems of Object.values(initial)) {
-      cellItems.sort(sortWorkItemsBySprintAndId)
+    for (const [cellKey, cellItems] of Object.entries(initial)) {
+      if (!isSprintLens && cellKey.startsWith('__unassigned__:')) {
+        initial[cellKey] = getUnassignedWorkItemGroups(cellItems, teamIterations ?? []).flatMap((group) => group.items)
+      } else {
+        cellItems.sort(sortWorkItemsBySprintAndId)
+      }
     }
 
     return initial
-  }, [currentIterationName, departuresByItemId, isSprintLens, layout.blockedRail, qaStandupData.itemsByRow, rows, rowLookup, shownItems, shownScope, workItemAssignees])
+  }, [currentIterationName, departuresByItemId, isSprintLens, layout.blockedRail, qaStandupData.itemsByRow, rows, rowLookup, shownItems, shownScope, teamIterations, workItemAssignees])
 
   const visibleRows = useMemo(
     // Members options hide people, so they leave sprint lanes alone.
