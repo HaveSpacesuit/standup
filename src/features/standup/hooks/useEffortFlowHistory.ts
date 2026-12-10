@@ -6,6 +6,7 @@ import { EFFORT_FIELD_NAMES, parseEffort } from '../../../ado/workItemsApi'
 import { formatDateKey, parseDateOnly } from '../utils/dateOnly'
 import { STATUS_COLUMNS, type StatusColumn } from '../utils/statusColumnStyles'
 import { calculateSprintForecast, type SprintForecast } from '../utils/sprintForecast'
+import type { SprintAvailability } from '../utils/sprintAvailability'
 import { buildSprintJourney, getSprintDeparture, type SprintDeparture, type SprintJourney } from '../utils/sprintJourney'
 import type { SprintScopeState } from './useSprintScopeChanges'
 
@@ -20,6 +21,10 @@ type UseEffortFlowHistoryArgs = {
   iterationWindow: IterationWindowInfo
   /** Sprint-start membership; when omitted, every current item is treated as committed at start. */
   sprintScope?: SprintScopeState
+  /** Days off to account for in the forecast; when omitted, every weekday counts in full. */
+  availability?: SprintAvailability
+  /** Holds the forecast back while days off are still being read, so it doesn't change right after it appears. */
+  availabilityLoading?: boolean
 }
 
 type UseEffortFlowHistoryResult = {
@@ -153,6 +158,8 @@ export function useEffortFlowHistory({
   historyWorkItems: boardHistoryWorkItems = workItems,
   iterationWindow,
   sprintScope,
+  availability,
+  availabilityLoading = false,
 }: UseEffortFlowHistoryArgs): UseEffortFlowHistoryResult {
   const removedWorkItems = sprintScope?.status === 'ready' ? sprintScope.removedItems : EMPTY_ITEMS
   const historyWorkItems = useMemo(() => {
@@ -237,7 +244,7 @@ export function useEffortFlowHistory({
     if (sprintScope?.status === 'unavailable') {
       return { status: 'unavailable', reason: 'Sprint membership at sprint start could not be loaded. Refresh to retry.' }
     }
-    if (sprintScope?.status === 'loading' || isLoading || !historyIsCurrent) {
+    if (sprintScope?.status === 'loading' || availabilityLoading || isLoading || !historyIsCurrent) {
       return { status: 'loading' }
     }
     const startItemIds = sprintScope?.status === 'ready' ? sprintScope.startItemIds : null
@@ -296,9 +303,10 @@ export function useEffortFlowHistory({
       current: currentTotals,
       addedEffort,
       removedEffort,
+      availability,
       now,
     })
-  }, [workItems, adoQueryEngine, isLoading, historyIsCurrent, historySnapshot, iterationWindow, timelinesByItemId, sprintScope, removedWorkItems])
+  }, [workItems, adoQueryEngine, availability, availabilityLoading, isLoading, historyIsCurrent, historySnapshot, iterationWindow, timelinesByItemId, sprintScope, removedWorkItems])
 
   const points = useMemo<EffortFlowPoint[]>(() => {
     const start = parseDateOnly(iterationWindow.current?.startDate)

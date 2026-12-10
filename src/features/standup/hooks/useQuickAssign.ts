@@ -6,12 +6,15 @@ import type { TeamProfile } from '../../../appSettings'
 import type { TagRule } from '../../../ado/workItemStatus'
 import { workItemUrlFor } from '../../../ado/workItemPatch'
 import { getQuickAssignGroups, isQuickAssignable } from '../utils/quickAssign'
+import type { QuickAssignAdvice } from '../utils/quickAssignAdvice'
 import { toErrorMessage } from './queryErrors'
 import type { WorkItemPreviewSource } from './useWorkItemPreview'
 
 export type QuickAssignController = {
   attentionTags?: readonly string[]
   previewSource?: WorkItemPreviewSource | null
+  /** What the sprint's recovery plan says about handing the lane with this key more work; absent outside an active sprint. */
+  advise?: (memberKey: string) => QuickAssignAdvice | null
   getWorkItemUrl: (id: number) => string
   groups: ReturnType<typeof getQuickAssignGroups>
   developer: IdentityRef | null
@@ -25,7 +28,7 @@ export type QuickAssignController = {
 }
 
 export function useQuickAssign({
-  engine, team, items, iterations, tagRules, scopeKey, onAssigned, onRefresh, attentionTags, previewSource,
+  engine, team, items, iterations, tagRules, scopeKey, onAssigned, onRefresh, attentionTags, previewSource, advise,
 }: {
   engine: AdoQueryEngine | null
   team: TeamProfile
@@ -37,6 +40,7 @@ export function useQuickAssign({
   onRefresh: () => void
   attentionTags?: readonly string[]
   previewSource?: WorkItemPreviewSource | null
+  advise?: QuickAssignController['advise']
 }): QuickAssignController {
   const scope = useMemo(() => ({ engine, team, scopeKey, tagRules }), [engine, team, scopeKey, tagRules])
   const activeScope = useRef(scope)
@@ -53,6 +57,7 @@ export function useQuickAssign({
     ...current,
     attentionTags,
     previewSource,
+    advise,
     getWorkItemUrl: (id) => workItemUrlFor(team, id),
     groups,
     open: (developer) => {

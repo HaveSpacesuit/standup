@@ -26,13 +26,14 @@ export const ADO_AUTH_ERROR_MESSAGE =
   'Azure DevOps rejected the personal access token. It is likely expired, revoked, or missing the required scopes. Open Settings to enter a new PAT.'
 
 /** What a failed write was doing, which words its explanation. */
-export type AdoWriteAction = 'edit' | 'assignment' | 'requeue' | 'publish' | 'complete'
+export type AdoWriteAction = 'edit' | 'assignment' | 'requeue' | 'publish' | 'complete' | 'comment'
 
 /** Pull request writes, which need the Code scope rather than Work Items. */
 const CODE_WRITES: Partial<Record<AdoWriteAction, { task: string; permission: string }>> = {
   requeue: { task: 'queue a validation', permission: 'permission to queue builds' },
   publish: { task: 'publish a draft', permission: 'permission to contribute to pull requests' },
   complete: { task: 'complete a pull request', permission: 'permission to contribute to the target branch' },
+  comment: { task: 'comment on a pull request', permission: 'permission to contribute to pull requests' },
 }
 
 function writeErrorMessage(status: number, action: AdoWriteAction): string {
@@ -44,7 +45,9 @@ function writeErrorMessage(status: number, action: AdoWriteAction): string {
         ? ['publish request', 'Publish', 'The draft was not published.']
         : action === 'complete'
           ? ['completion', 'Complete', 'The PR was not completed.']
-          : ['change', 'Editing work items', 'Nothing was changed.']
+          : action === 'comment'
+            ? ['comment', 'Mentioning a reviewer', 'No comment was posted.']
+            : ['change', 'Editing work items', 'Nothing was changed.']
   const codeWrite = CODE_WRITES[action]
   // Writes follow a successful read with the same PAT, so a 401 here almost always means missing write scope, not expiry.
   if (status === 401) {

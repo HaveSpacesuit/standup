@@ -8,10 +8,12 @@ import type { IdentityRef } from './identity'
 import type { TagRule } from './workItemStatus'
 import { WorkItemAssigneeResolver } from './assigneeResolver'
 import { fetchIterationWindowInfo, fetchTeamIterations } from './teamIterationsApi'
+import { fetchSprintDaysOff } from './sprintDaysOffApi'
 import { fetchTeamMembers } from './teamMembersApi'
 import { fetchPullRequestCard, fetchUnlinkedActivePullRequestItems } from './teamPullRequestsApi'
 import { fetchTeamSubjectDescriptor } from './teamSettingsApi'
 import {
+  addPullRequestComment,
   completePullRequest,
   fetchAllowedMergeStrategies,
   fetchTeamPullRequest,
@@ -38,7 +40,7 @@ import {
   type SprintScopeChanges,
 } from './workItemsApi'
 import { fetchProjectWorkItemTypeInfo, type ProjectWorkItemState, type ProjectWorkItemTypeInfo } from './workItemTypesApi'
-import type { BacklogBug, ClosedBug, CurrentIterationInfo, IterationWindowInfo, LinkedPullRequests, ResolvedWorkItemAssignee, TeamIterationOption, TeamMember, TeamMemberLookup, WorkItemPullRequestSummary, WorkItemSummary, WorkItemUpdate, WorkItemUpdatesResponse } from './types'
+import type { BacklogBug, ClosedBug, CurrentIterationInfo, IterationInfo, IterationWindowInfo, LinkedPullRequests, ResolvedWorkItemAssignee, SprintDaysOff, TeamIterationOption, TeamMember, TeamMemberLookup, WorkItemPullRequestSummary, WorkItemSummary, WorkItemUpdate, WorkItemUpdatesResponse } from './types'
 import type { QualityAssuranceRawData } from './workItemsApi'
 import { applyTriagePatch, fetchTriageItems, readTriageFilledText } from './triageApi'
 import type { TriageResult, WorkItemPreview } from './types'
@@ -67,7 +69,7 @@ import { parseAttentionTags } from '../features/standup/utils/attentionTags'
 import { fetchSavedQuery, fetchSavedQueryLinks, fetchSavedQueryNames, fetchSavedQueryResults, searchSavedQueries } from './savedQueriesApi'
 import type { SavedQueryNames, SavedQueryResults, SavedQuerySearchResult, SavedQuerySummary, SavedQueryWorkItemLink } from './savedQueriesApi'
 
-export type { BacklogBug, ClosedBug, CurrentIterationInfo, IterationWindowInfo, TeamIterationOption, TeamMember, WorkItemSummary, WorkItemPullRequestSummary, ResolvedWorkItemAssignee, WorkItemUpdate } from './types'
+export type { BacklogBug, ClosedBug, CurrentIterationInfo, IterationWindowInfo, SprintDaysOff, TeamIterationOption, TeamMember, WorkItemSummary, WorkItemPullRequestSummary, ResolvedWorkItemAssignee, WorkItemUpdate } from './types'
 export type {
   PullRequestCompletion,
   PullRequestCompletionOptions,
@@ -186,6 +188,7 @@ export class AdoQueryEngine {
   private readonly teamSubjectDescriptorCache = new Map<string, Promise<string | null>>()
   private readonly projectWorkItemStatesCache = new Map<string, Promise<ProjectWorkItemTypeInfo>>()
   private readonly teamIterationsCache = new Map<string, Promise<TeamIterationOption[]>>()
+  private readonly sprintDaysOffCache = new Map<string, Promise<SprintDaysOff>>()
   private readonly workItemUpdatesCache = new Map<string, Promise<WorkItemUpdate[]>>()
   private readonly workItemPreviewCache = new Map<string, Promise<WorkItemPreview>>()
   private readonly attachmentCache = new Map<string, Promise<Blob>>()
@@ -263,6 +266,15 @@ export class AdoQueryEngine {
   ): Promise<TeamIterationOption[]> {
     const cacheKey = team.id
     return this.getOrLoadCached(this.teamIterationsCache, cacheKey, () => fetchTeamIterations(this.client, team))
+  }
+
+  async getSprintDaysOff(
+    team: Pick<TeamProfile, 'id' | 'orgName' | 'projectName' | 'teamName' | 'iterationPath'>,
+    iteration: Pick<IterationInfo, 'id' | 'startDate' | 'finishDate'>,
+    _signal?: AbortSignal,
+  ): Promise<SprintDaysOff> {
+    const cacheKey = `${team.id}:${iteration.id ?? ''}`
+    return this.getOrLoadCached(this.sprintDaysOffCache, cacheKey, () => fetchSprintDaysOff(this.client, team, iteration))
   }
 
   async getTeamMembers(
@@ -392,12 +404,14 @@ export class AdoQueryEngine {
           this.unlinkedPullRequestItemsCache.delete(key)
         }
       }
+      clearTeamEntries(this.sprintDaysOffCache, teamId)
       this.clearTeamPullRequestInbox(teamId)
       return
     }
 
     this.teamWorkItemsCache.clear()
     this.sprintScopeChangesCache.clear()
+    this.sprintDaysOffCache.clear()
     this.unlinkedPullRequestItemsCache.clear()
     this.teamPullRequestInboxCache.clear()
   }
@@ -1007,6 +1021,16 @@ export class AdoQueryEngine {
     signal?: AbortSignal,
   ): Promise<PullRequestCompletion> {
     return completePullRequest(this.client, team, pullRequest, options, signal)
+  }
+
+  /** Posts a comment on the PR as a new thread. It changes nothing the cached inbox shows, so no reload is needed. */
+  async addPullRequestComment(
+    team: Pick<TeamProfile, 'orgName' | 'projectName'>,
+    pullRequest: Pick<TeamPullRequest, 'id' | 'repositoryId'>,
+    content: string,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    await addPullRequestComment(this.client, team, pullRequest, content, signal)
   }
 
   private clearTeamPullRequestInbox(teamId: string): void {

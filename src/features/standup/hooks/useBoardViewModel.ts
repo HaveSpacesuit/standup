@@ -34,6 +34,13 @@ import type { ProjectWorkItemState } from '../../../ado/queryEngine'
 import type { AssignmentOptions } from '../utils/assignmentOptions'
 import type { SprintDeparture, SprintJourney } from '../utils/sprintJourney'
 import type { SprintForecast } from '../utils/sprintForecast'
+import { createSprintAvailability, type SprintAvailability } from '../utils/sprintAvailability'
+import { getQuickAssignAdvice } from '../utils/quickAssignAdvice'
+import { getAssignmentMemberRows } from '../utils/assignmentMembers'
+import { useSprintDaysOff, type SprintDaysOffState } from './useSprintDaysOff'
+import { useSprintRecovery } from './useSprintRecovery'
+import { useSprintRecoveryActions, type SprintRecoveryActions } from './useSprintRecoveryActions'
+import type { SprintRecovery } from '../utils/sprintRecoveryInput'
 import type { TriageResult } from '../../../ado/types'
 import { createDefaultTriageOptions, getTriageQueryOptions, hasTriageRules, type TriageQueryOptions, type TriageSettings } from '../utils/triageOptions'
 import { useTriageItems } from './useTriageItems'
@@ -106,6 +113,15 @@ type UseBoardViewModelResult = {
   effortFlowPoints: EffortFlowPoint[]
   effortFlowLoading: boolean
   sprintForecast: SprintForecast
+  /** Days off set on the sprint's capacity page, counted in the forecast; undefined until read or when unreadable. */
+  sprintAvailability: SprintAvailability | undefined
+  sprintDaysOff: SprintDaysOffState
+  /** Who has room and what could get the sprint back on track; null outside an active sprint or while days off load. */
+  sprintRecovery: SprintRecovery | null
+  /** What the recovery panel does with those ideas: snoozes, assignments, moves and pull request actions. */
+  sprintRecoveryActions: SprintRecoveryActions
+  /** True when the Development filters narrow the board, which the forecast follows and the recovery plan doesn't. */
+  forecastFiltered: boolean
   journeysByItemId: Record<number, SprintJourney>
   /** Sprint-start membership and the items since removed from the sprint. */
   sprintScope: SprintScopeState
@@ -471,6 +487,20 @@ export function useBoardViewModel({
     reloadNonce: developmentReloadNonce,
   })
 
+  const sprintDaysOff = useSprintDaysOff({
+    adoQueryEngine: scopedQueryEngine,
+    team: effectiveTeam,
+    iteration: iterationWindow.current,
+    reloadNonce: developmentReloadNonce,
+  })
+  // Availability is measured across the people whose lanes are shown, so a member filter narrows it.
+  const sprintAvailability = useMemo(
+    () => sprintDaysOff.status === 'ready'
+      ? createSprintAvailability(sprintDaysOff.daysOff, getAssignmentMemberRows(members, selectedMemberFilter).map((row) => row.memberIdentity))
+      : undefined,
+    [members, selectedMemberFilter, sprintDaysOff],
+  )
+
   const { points: effortFlowPoints, isLoading: effortFlowLoading, journeysByItemId, departuresByItemId, sprintForecast } = useEffortFlowHistory({
     adoQueryEngine: scopedQueryEngine,
     team: historyHighlightTeam,
@@ -479,6 +509,8 @@ export function useBoardViewModel({
     historyWorkItems: visibleBoardItems,
     iterationWindow,
     sprintScope,
+    availability: sprintAvailability,
+    availabilityLoading: sprintDaysOff.status === 'loading',
   })
 
   const rolledOverItemIds = useIterationRolloverFlags({
@@ -487,6 +519,23 @@ export function useBoardViewModel({
     workItems: visibleBoardItems,
     iterationWindow,
     teamIterations,
+  })
+
+  const assignmentOptionsForTeam = assignmentOptionsByTeam?.[effectiveTeam.id]
+  const sprintRecovery = useSprintRecovery({
+    members,
+    items: boardItems,
+    workItemAssignees,
+    changeHighlightsByItemId,
+    changeDetailsByItemId,
+    visibility: {
+      hideUsersWithNoActivity: assignmentOptionsForTeam?.hideUsersWithNoActivity === true,
+      hideUsersWithOnlyStaleDoneWork: assignmentOptionsForTeam?.hideUsersWithOnlyStaleDoneWork === true,
+    },
+    sprint: iterationWindow.current,
+    teamIterations,
+    tagRules: boardTagRules,
+    daysOff: sprintDaysOff,
   })
 
   const refreshCurrentView = (refreshMetadata: boolean) => {
@@ -559,6 +608,7 @@ export function useBoardViewModel({
     // The engine already wrote the assignment into its cached lists, so the board updates in place without a reload.
     onAssigned: updateWorkItem,
     onRefresh: () => refreshCurrentView(false),
+    advise: sprintRecovery ? (memberKey) => getQuickAssignAdvice(sprintRecovery, memberKey) : undefined,
   })
   const sprintCloseout = useSprintCloseout({
     engine: scopedQueryEngine,
@@ -572,6 +622,15 @@ export function useBoardViewModel({
     active: activeView === 'development',
     onFinished: () => refreshCurrentView(false),
   })
+  const sprintRecoveryActions = useSprintRecoveryActions({
+    engine: scopedQueryEngine,
+    team: effectiveTeam,
+    recovery: sprintRecovery,
+    sprint: iterationWindow.current,
+    nextSprint: iterationWindow.next,
+    onRefresh: () => refreshCurrentView(false),
+  })
+  const forecastFiltered = Boolean(quickFilterInput.trim() || selectedMemberFilter)
 
   const knownTags = useMemo(
     () => normalizeTags([
@@ -684,6 +743,11 @@ export function useBoardViewModel({
     effortFlowPoints,
     effortFlowLoading,
     sprintForecast,
+    sprintAvailability,
+    sprintDaysOff,
+    sprintRecovery,
+    sprintRecoveryActions,
+    forecastFiltered,
     journeysByItemId,
     sprintScope,
     departuresByItemId,

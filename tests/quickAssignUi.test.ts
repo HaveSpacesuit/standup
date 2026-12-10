@@ -6,6 +6,7 @@ import { JSDOM } from 'jsdom'
 import { createServer } from 'vite'
 import type { WorkItemPreview, WorkItemSummary } from '../src/ado/types.ts'
 import type { WorkItemPreviewSource } from '../src/features/standup/hooks/useWorkItemPreview.ts'
+import type { QuickAssignAdvice } from '../src/features/standup/utils/quickAssignAdvice.ts'
 
 const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' })
 for (const name of ['localStorage', 'sessionStorage'] as const) {
@@ -42,7 +43,7 @@ const makeItem = (id: number, fields: Partial<WorkItemSummary> = {}): WorkItemSu
 })
 const engine = new AdoQueryEngine('nonfunctional-test-token')
 
-function Harness({ lens = 'people', emptyDeveloper = false, extraSprints = false, attention = false, previewSource, initialItems, showUnassigned = false }: {
+function Harness({ lens = 'people', emptyDeveloper = false, extraSprints = false, attention = false, previewSource, initialItems, showUnassigned = false, advise }: {
   lens?: 'people' | 'sprint'
   emptyDeveloper?: boolean
   extraSprints?: boolean
@@ -50,6 +51,7 @@ function Harness({ lens = 'people', emptyDeveloper = false, extraSprints = false
   previewSource?: WorkItemPreviewSource
   initialItems?: WorkItemSummary[]
   showUnassigned?: boolean
+  advise?: (memberKey: string) => QuickAssignAdvice | null
 }) {
   const [scopeKey, setScopeKey] = useState('scope')
   const [items, setItems] = useState(initialItems ?? [...(emptyDeveloper ? [] : [makeItem(100, { assignedTo: developer })]), makeItem(1, { tags: attention ? ['release', 'E2E'] : [] }), makeItem(2, { workItemType: 'Bug', workItemIconUrl: 'https://example.test/icons/insect', effort: undefined, tags: attention ? ['Released'] : [] }),
@@ -60,6 +62,7 @@ function Harness({ lens = 'people', emptyDeveloper = false, extraSprints = false
   ])
   const controller = useQuickAssign({
     previewSource,
+    advise,
     attentionTags: attention ? ['E2E', 'Release'] : [],
     engine, team, items, iterations, tagRules: DEFAULT_TAG_RULES, scopeKey,
     onAssigned: (updated: WorkItemSummary) => setItems((current) => current.map((item) => item.id === updated.id ? updated : item)),
@@ -219,6 +222,72 @@ for (const [name, patch] of patchFailures) {
     assert.equal(host.textContent!.includes('assigned to Developer.'), false)
   })
 }
+
+const adviceItems = () => [
+  makeItem(1, { effort: 8, priority: 1 }),
+  makeItem(2, { workItemType: 'Bug', effort: 5, priority: 3 }),
+  makeItem(3, { effort: 13, priority: 2 }),
+]
+const makeAdvice = (overrides: Partial<QuickAssignAdvice> = {}): QuickAssignAdvice => ({
+  firstName: 'Dev', state: 'has room for more', daysOff: null, suggestedIds: [1],
+  fits: new Map([[1, true], [2, true], [3, false]]), ...overrides,
+})
+
+test('advice names the person’s load and days off, suggests fitting work first, and marks priority and fit on each row', async (t) => {
+  const asked: string[] = []
+  const host = await render(t, {
+    initialItems: adviceItems(),
+    advise: (key: string) => { asked.push(key); return makeAdvice({ daysOff: 'Out Thu' }) },
+  })
+  await click(trigger(host))
+
+  assert.equal(asked.includes('developer'), true, 'advice is asked for the board row’s lane')
+  assert.match(host.querySelector('section[aria-label="Quick assign to Developer"]')!.textContent!, /Dev has room for more\. Out Thu, already counted\./)
+  const suggested = host.querySelector('section[aria-label="Suggested for Dev"]')!
+  assert.deepEqual([...suggested.querySelectorAll('input')].map((input) => input.getAttribute('value')), ['1'])
+  assert.match(suggested.textContent!, /Priority 1.*Fits/)
+
+  const sprintGroup = host.querySelector('section[aria-label="Sprint S1"]')!
+  const rowText = (id: number) => sprintGroup.querySelector(`input[value="${id}"]`)!.closest('label')!.textContent!
+  assert.match(rowText(3), /Priority 2.*Wouldn’t fit/)
+  assert.match(rowText(2), /Fits/)
+  assert.doesNotMatch(rowText(2), /Priority/, 'only priorities 1 and 2 are called out')
+  assert.match(host.textContent!, /Fits means it keeps Dev’s open work at or under an even share/)
+})
+
+test('a suggested item can be chosen and assigned like any other', async (t) => {
+  let writes = 0
+  t.mock.method(globalThis, 'fetch', async (_url: unknown, init: RequestInit) => {
+    if (init.method === 'PATCH') writes++
+    return new Response(JSON.stringify({ id: 1, rev: 7, fields: {
+      'System.Title': 'Candidate 1', 'System.WorkItemType': 'Product Backlog Item', 'System.State': 'Approved',
+      'System.IterationPath': 'Project\\S1', 'System.AreaPath': 'Project\\Team',
+      ...(init.method === 'PATCH' ? { 'System.AssignedTo': developer } : {}),
+    } }), { headers: { 'Content-Type': 'application/json' } })
+  })
+  const host = await render(t, { initialItems: adviceItems(), advise: () => makeAdvice() })
+  await click(trigger(host))
+  assert.equal(button(host, 'Assign to Developer').disabled, true)
+  await click(host.querySelector('section[aria-label="Suggested for Dev"] input[value="1"]')!)
+  assert.equal(button(host, 'Assign to Developer').disabled, false)
+  await click(button(host, 'Assign to Developer'))
+  assert.equal(writes, 1)
+})
+
+test('without advice, or when the plan has no suggestion, Quick assign looks as it always did', async (t) => {
+  const plain = await render(t, { initialItems: adviceItems() })
+  await click(trigger(plain))
+  assert.equal(plain.querySelector('section[aria-label^="Suggested for"]'), null)
+  assert.doesNotMatch(plain.textContent!, /Priority|Fits|Wouldn’t fit|already counted/)
+
+  const noSuggestion = await render(t, {
+    initialItems: adviceItems(),
+    advise: () => makeAdvice({ state: 'has a full plate', suggestedIds: [], fits: new Map([[1, false]]) }),
+  })
+  await click(noSuggestion.querySelector('[aria-label="Quick assign to Developer"]')!)
+  assert.equal(noSuggestion.querySelector('section[aria-label^="Suggested for"]'), null)
+  assert.match(noSuggestion.textContent!, /Dev has a full plate\./)
+})
 
 test('Sprint view has no Quick assign action', async (t) => {
   const host = await render(t, { lens: 'sprint' })

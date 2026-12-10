@@ -5,7 +5,8 @@ import type { ReadySprintForecast } from '../src/features/standup/utils/sprintFo
 
 const server = await createServer({ configFile: false, server: { middlewareMode: true, ws: false } })
 after(() => server.close())
-const { describeForecastColumns, roundToSum } = await server.ssrLoadModule('/src/features/standup/utils/sprintForecastView.ts')
+const { describeDaysOff, describeForecastBars, describeForecastScope, describeForecastStatus } =
+  await server.ssrLoadModule('/src/features/standup/utils/sprintForecastView.ts')
 
 const snapshot = (complete: number, inProgress: number, notStarted: number) =>
   ({ complete, inProgress, notStarted, total: complete + inProgress + notStarted })
@@ -20,54 +21,47 @@ const forecast = (overrides: Partial<ReadySprintForecast> = {}): ReadySprintFore
   ...overrides,
 })
 
-test('roundToSum hands spare units to the largest fractions so parts add up to the target', () => {
-  assert.deepEqual(roundToSum([33.34, 33.33, 33.33], 100), [34, 33, 33])
-  assert.deepEqual(roundToSum([10, 20, 70], 100), [10, 20, 70])
-  assert.deepEqual(roundToSum([0.5, 0.5], 1), [1, 0])
-  assert.deepEqual(roundToSum([0, 0, 0], 0), [0, 0, 0])
+test('the days-off note counts developer days, stays quiet when none are set, and admits when they could not be read', () => {
+  assert.equal(describeDaysOff(1), '1 developer day off ahead is counted in the projection.')
+  assert.equal(describeDaysOff(4.5), '4.5 developer days off ahead are counted in the projection.')
+  assert.equal(describeDaysOff(0), null)
+  assert.match(describeDaysOff(undefined), /couldn’t be read/)
 })
 
-test('percentages in every column add up to exactly 100', () => {
-  for (const columns of [
-    describeForecastColumns(forecast()),
-    describeForecastColumns(forecast({ start: snapshot(1, 1, 1), current: snapshot(1, 1, 1), projected: snapshot(1, 1, 1) })),
-    describeForecastColumns(forecast({ current: snapshot(0.3, 0.3, 0.4), projected: snapshot(7, 11, 13) })),
-  ]) {
-    for (const column of columns) {
-      const percents = Object.values(column.segments).map((segment: { percent: number }) => segment.percent)
-      assert.equal(percents.reduce((sum: number, percent: number) => sum + percent, 0), 100, column.key)
-    }
-  }
-})
-
-test('describes start, now and projected end against each column\'s own total', () => {
-  const [start, current, projected] = describeForecastColumns(forecast())
+test('bars share one scale, so a shrunken scope is visibly shorter than the commitment', () => {
+  const [start, current, projected] = describeForecastBars(forecast())
   assert.deepEqual([start.key, current.key, projected.key], ['start', 'current', 'projected'])
-  assert.equal(start.total, 764)
-  assert.equal(start.segments.complete.percent, 3)
-  assert.equal(start.segments.inProgress.percent, 29)
-  assert.equal(start.segments.notStarted.percent, 68)
-  // 560 of today's 684, not of the 764 committed at start.
-  assert.equal(current.total, 684)
-  assert.equal(current.segments.complete.percent, 82)
+  const widthOf = (bar: { segments: { width: number }[] }) => bar.segments.reduce((sum, segment) => sum + segment.width, 0)
+  assert.equal(widthOf(start), 1)
+  assert.ok(Math.abs(widthOf(current) - 684 / 764) < 1e-9)
+  assert.deepEqual(current.segments.map((segment: { key: string }) => segment.key), ['complete', 'inProgress', 'notStarted'])
 })
 
-test('projected effort is shown in whole numbers that add up to the total; actuals are untouched', () => {
-  const [, current, projected] = describeForecastColumns(forecast({ current: snapshot(560.5, 116, 7.5) }))
-  assert.equal(current.segments.complete.effort, 560.5)
-  const shown = Object.values(projected.segments).map((segment: { effort: number }) => segment.effort)
-  assert.ok(shown.every((effort: number) => Number.isInteger(effort)))
-  assert.equal(shown.reduce((sum: number, effort: number) => sum + effort, 0), Math.round(projected.total))
+test('the projected bar shows only the whole-number Done estimate', () => {
+  const [, , projected] = describeForecastBars(forecast())
+  assert.equal(projected.total, 657)
+  assert.deepEqual(projected.segments.map((segment: { key: string }) => segment.key), ['complete'])
+  assert.equal(projected.description, 'Projected: 657 pts of 684 pts done by sprint end.')
 })
 
-test('an empty column has no shares to show', () => {
+test('empty segments are left out and an empty sprint draws nothing', () => {
   const empty = snapshot(0, 0, 0)
-  const columns = describeForecastColumns(forecast({ start: empty, current: empty, projected: empty }))
-  for (const column of columns) {
-    assert.equal(column.total, 0)
-    for (const segment of Object.values(column.segments) as { percent: number; share: number }[]) {
-      assert.equal(segment.percent, 0)
-      assert.equal(segment.share, 0)
-    }
+  for (const bar of describeForecastBars(forecast({ start: empty, current: empty, projected: empty }))) {
+    assert.deepEqual(bar.segments, [])
   }
+})
+
+test('status words follow the chip thresholds', () => {
+  assert.equal(describeForecastStatus(forecast({ projected: snapshot(90, 10, 0) })), 'On track')
+  assert.equal(describeForecastStatus(forecast({ projected: snapshot(70, 30, 0) })), 'Slightly behind')
+  assert.equal(describeForecastStatus(forecast({ projected: snapshot(69, 31, 0) })), 'At risk')
+})
+
+test('the scope sentence adds pace only when elapsed days are known, and the days-off note when there is one', () => {
+  assert.equal(describeForecastScope(forecast()), '684 pts in scope = 764 committed + 176 added − 256 moved out. Days off couldn’t be read from the sprint, so every working day counts in full.')
+  assert.equal(
+    describeForecastScope(forecast({ elapsedWorkingDays: 7, daysOffAhead: 2 })),
+    '684 pts in scope = 764 committed + 176 added − 256 moved out. Pace so far: 540 pts done in 7 working days. 2 developer days off ahead are counted in the projection.',
+  )
+  assert.doesNotMatch(describeForecastScope(forecast({ elapsedWorkingDays: 7, daysOffAhead: 0 })), /days off/i)
 })

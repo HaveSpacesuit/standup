@@ -15,6 +15,7 @@ import { KanbanBoard } from '../components/KanbanBoard'
 import { HiddenTagsDialog } from '../components/HiddenTagsDialog'
 import { PatMissingNotice } from '../components/PatMissingNotice'
 import { SprintRibbon } from '../components/SprintRibbon'
+import { SprintRecoveryPanel } from '../components/SprintRecoveryPanel'
 import { SprintCloseoutBanner, SprintCloseoutDialog, SprintCloseoutNoticeToast } from '../components/SprintCloseoutDialog'
 import { SprintReplayBar, type SprintReplayStatus } from '../components/SprintReplayBar'
 import { StandupToolbar } from '../components/StandupToolbar'
@@ -25,11 +26,14 @@ import { useCardFlip } from '../hooks/useCardFlip'
 import type { EffortFlowPoint } from '../hooks/useEffortFlowHistory'
 import { useRememberedView } from '../hooks/useRememberedView'
 import { useSprintReplay } from '../hooks/useSprintReplay'
+import type { SprintRecoveryActions } from '../hooks/useSprintRecoveryActions'
 import type { SprintScopeState } from '../hooks/useSprintScopeChanges'
 import type { CardHighlightOptions } from '../utils/cardHighlightOptions'
 import type { AssignmentSprintFilter } from '../utils/assignmentOptions'
 import type { QualityAssuranceBucket } from '../utils/qualityAssuranceBuckets'
-import type { SprintForecast } from '../utils/sprintForecast'
+import type { ReadySprintForecast, SprintForecast } from '../utils/sprintForecast'
+import { countVisibleIdeas } from '../utils/sprintRecovery'
+import type { SprintRecovery } from '../utils/sprintRecoveryInput'
 import type { SprintDeparture, SprintJourney } from '../utils/sprintJourney'
 import { getCurrentSprintEffortTotals } from '../utils/sprintEffortTotals'
 import { formatReplayDate, getSprintReplayTimeline } from '../utils/sprintReplay'
@@ -74,6 +78,8 @@ type TeamAssignmentsPageProps = {
   effortFlowPoints: EffortFlowPoint[]
   effortFlowLoading: boolean
   sprintForecast: SprintForecast
+  /** Who has room and what could get the sprint back on track; null outside an active sprint. */
+  sprintRecovery: SprintRecovery | null
   workItemAssignees: Record<number, ResolvedWorkItemAssignee>
   iterationWindow: IterationWindowInfo
   iterationLoading: boolean
@@ -109,6 +115,10 @@ type TeamAssignmentsPageProps = {
   journeysByItemId: Record<number, SprintJourney>
   /** Sprint-start membership, which splits the Sprint view into committed, added, and removed lanes. */
   sprintScope?: SprintScopeState
+  /** Writes behind the recovery panel's suggestions. Without it the panel isn't offered. */
+  sprintRecoveryActions?: SprintRecoveryActions
+  /** True when the forecast follows the quick filter or the member filter. */
+  forecastFiltered?: boolean
   departuresByItemId?: Record<number, SprintDeparture>
   rolledOverItemIds: Record<number, boolean>
   /** Open on the view used last (Developers or Sprint) instead of Developers. */
@@ -148,6 +158,7 @@ export function TeamAssignmentsPage({
   effortFlowPoints,
   effortFlowLoading,
   sprintForecast,
+  sprintRecovery,
   workItemAssignees,
   iterationWindow,
   iterationLoading,
@@ -182,6 +193,8 @@ export function TeamAssignmentsPage({
   teamIterationsError,
   journeysByItemId,
   sprintScope,
+  sprintRecoveryActions,
+  forecastFiltered = false,
   departuresByItemId,
   rolledOverItemIds,
   rememberLastView = false,
@@ -191,6 +204,15 @@ export function TeamAssignmentsPage({
   const isSprintView = lens === 'sprint'
   const [standupActive, setStandupActive] = useState(false)
   const [expandRequest, setExpandRequest] = useState<{ rowKeys: readonly string[]; nonce: number } | null>(null)
+  const [revealRequest, setRevealRequest] = useState<{ itemIds: readonly number[]; nonce: number } | null>(null)
+  const [recoveryOpen, setRecoveryOpen] = useState(false)
+  // The panel keeps the last forecast through a reload, so a dialog open in it isn't torn down by a background refresh.
+  const [heldForecast, setHeldForecast] = useState<ReadySprintForecast | null>(null)
+  if (sprintForecast.status === 'ready' && sprintForecast !== heldForecast) setHeldForecast(sprintForecast)
+  const revealItems = useCallback((itemIds: readonly number[]) => {
+    setRevealRequest((previous) => ({ itemIds, nonce: (previous?.nonce ?? 0) + 1 }))
+  }, [])
+  const closeRecovery = useCallback(() => setRecoveryOpen(false), [])
   const hasConfiguredTeams = teamOptions.length > 0
   const standupLive = standupActive && !isSprintView && !teamIterationsError
   const sprintEffortTotals = useMemo(
@@ -229,6 +251,9 @@ export function TeamAssignmentsPage({
     setStandupActive(false)
     resetReplay()
     setExpandRequest(null)
+    setRevealRequest(null)
+    setRecoveryOpen(false)
+    setHeldForecast(null)
     onTeamChange(value)
   }
 
@@ -241,6 +266,13 @@ export function TeamAssignmentsPage({
     if (sprintCloseout?.apply()) showMovedItems()
   }
   const teamName = teamOptions.find((team) => team.id === selectedTeamId)?.displayName ?? ''
+  const recoverySprint = iterationWindow.current
+  const recoveryForecast = sprintForecast.status === 'ready' ? sprintForecast : sprintForecast.status === 'loading' ? heldForecast : null
+  const recoveryAvailable = Boolean(
+    sprintRecoveryActions && sprintRecovery && recoverySprint && recoveryForecast && !teamIterationsError && !membersError && !workItemsError && !assigneesError,
+  )
+  const recoveryTrimUsable = !sprintRecovery?.plan.tooEarly && iterationWindow.next !== null
+  const recoveryIdeaCount = sprintRecoveryActions ? countVisibleIdeas(sprintRecoveryActions.ideas, recoveryTrimUsable) : 0
   const closeoutNudge = sprintCloseout?.nudge
   const lastCloseout = sprintCloseout?.lastCloseout ?? null
 
@@ -297,6 +329,9 @@ export function TeamAssignmentsPage({
               onOpen: () => sprintCloseout.open(closeoutNudge.sprint.path),
               onHide: () => sprintCloseout.hideNudge(closeoutNudge.sprint.path),
             } : null}
+            recoveryIdeas={recoveryAvailable && !recoveryOpen && recoveryIdeaCount > 0
+              ? { count: recoveryIdeaCount, onOpen: () => setRecoveryOpen(true) }
+              : null}
           />
           {isSprintView && replayTimeline && !teamIterationsError ? (
             <SprintReplayBar
@@ -366,47 +401,63 @@ export function TeamAssignmentsPage({
           {isSprintView && sprintCloseout && lastCloseout && !teamIterationsError ? (
             <SprintCloseoutBanner controller={sprintCloseout} record={lastCloseout} onShowMoved={showMovedItems} />
           ) : null}
-          <Box ref={boardRef} sx={{ flex: 1, minHeight: 0 }}>
-            {teamIterationsError ? null : (
-              // The cards' View button reads from the quick-assign preview's source: it is the team's development source.
-              <WorkItemDetailsProvider source={quickAssign?.previewSource ?? null} scope={selectedTeamId}>
-                <KanbanBoard
-                  quickAssign={quickAssign}
-                  // Each lens keeps its own collapse and expansion state.
-                  key={lens}
-                  lens={lens}
-                  patConfigured={patConfigured}
-                  isLoading={isTeamDataLoading}
-                  membersError={membersError}
-                  workItemsError={workItemsError}
-                  assigneesError={assigneesError}
-                  members={members}
-                  selectedMemberFilter={selectedMemberFilter}
-                  hideUsersWithNoActivity={hideUsersWithNoActivity}
-                  hideUsersWithOnlyStaleDoneWork={hideUsersWithOnlyStaleDoneWork}
-                  workItems={workItems}
-                  currentIterationName={currentIterationName}
-                  changeHighlightsByItemId={changeHighlightsByItemId}
-                  changeDetailsByItemId={changeDetailsByItemId}
-                  compactCards={compactCards}
-                  rolledOverItemIds={rolledOverItemIds}
-                  workItemAssignees={workItemAssignees}
-                  standupActive={standupLive}
-                  includeQaTestersInStandup={includeQaTestersInStandup}
-                  qaBuckets={qaBuckets}
-                  qaTesters={qaTesters}
-                  onStandupEnd={endStandup}
-                  journeysByItemId={journeysByItemId}
-                  sprintScope={sprintScope}
-                  departuresByItemId={departuresByItemId}
-                  iterationWindow={iterationWindow}
-                  teamIterations={teamIterations}
-                  effortFlowPoints={effortFlowPoints}
-                  replayAt={replay.pastDay?.at ?? null}
-                  expandRequest={isSprintView ? expandRequest : null}
-                />
-              </WorkItemDetailsProvider>
-            )}
+          <Box sx={{ flex: 1, minHeight: 0, display: 'flex' }}>
+            <Box ref={boardRef} sx={{ flex: 1, minHeight: 0, minWidth: 0 }}>
+              {teamIterationsError ? null : (
+                // The cards' View button reads from the quick-assign preview's source: it is the team's development source.
+                <WorkItemDetailsProvider source={quickAssign?.previewSource ?? null} scope={selectedTeamId}>
+                  <KanbanBoard
+                    quickAssign={quickAssign}
+                    // Each lens keeps its own collapse and expansion state.
+                    key={lens}
+                    lens={lens}
+                    patConfigured={patConfigured}
+                    isLoading={isTeamDataLoading}
+                    membersError={membersError}
+                    workItemsError={workItemsError}
+                    assigneesError={assigneesError}
+                    members={members}
+                    selectedMemberFilter={selectedMemberFilter}
+                    hideUsersWithNoActivity={hideUsersWithNoActivity}
+                    hideUsersWithOnlyStaleDoneWork={hideUsersWithOnlyStaleDoneWork}
+                    workItems={workItems}
+                    currentIterationName={currentIterationName}
+                    changeHighlightsByItemId={changeHighlightsByItemId}
+                    changeDetailsByItemId={changeDetailsByItemId}
+                    compactCards={compactCards}
+                    rolledOverItemIds={rolledOverItemIds}
+                    workItemAssignees={workItemAssignees}
+                    standupActive={standupLive}
+                    includeQaTestersInStandup={includeQaTestersInStandup}
+                    qaBuckets={qaBuckets}
+                    qaTesters={qaTesters}
+                    onStandupEnd={endStandup}
+                    journeysByItemId={journeysByItemId}
+                    sprintScope={sprintScope}
+                    departuresByItemId={departuresByItemId}
+                    iterationWindow={iterationWindow}
+                    teamIterations={teamIterations}
+                    effortFlowPoints={effortFlowPoints}
+                    replayAt={replay.pastDay?.at ?? null}
+                    laneAvailability={sprintRecovery?.lanes}
+                    expandRequest={isSprintView ? expandRequest : null}
+                    revealRequest={revealRequest}
+                  />
+                </WorkItemDetailsProvider>
+              )}
+            </Box>
+            {recoveryOpen && recoveryAvailable && sprintRecovery && sprintRecoveryActions && recoverySprint && recoveryForecast ? (
+              <SprintRecoveryPanel
+                recovery={sprintRecovery}
+                actions={sprintRecoveryActions}
+                forecast={recoveryForecast}
+                sprint={recoverySprint}
+                scope={sprintScope}
+                forecastFiltered={forecastFiltered}
+                onReveal={revealItems}
+                onClose={closeRecovery}
+              />
+            ) : null}
           </Box>
 
           <HiddenTagsDialog

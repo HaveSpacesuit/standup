@@ -13,6 +13,8 @@ export type TeamMember = {
 }
 
 export type IterationInfo = {
+  /** The iteration's ID, which the sprint's capacity and days-off endpoints are addressed by. */
+  id?: string
   name: string
   fullName: string
   startDate?: string
@@ -29,12 +31,23 @@ export type IterationWindowInfo = {
 export type IterationTimeFrame = 'past' | 'current' | 'future'
 
 export type TeamIterationOption = {
+  id?: string
   name: string
   /** Full iteration path, e.g. "beconnect\\PW Web\\2026 11" — matches System.IterationPath. */
   path: string
   timeFrame: IterationTimeFrame
   startDate?: string
   finishDate?: string
+}
+
+/**
+ * Who is out during a sprint, from its capacity page. Each day is a "YYYY-MM-DD" weekday inside the sprint.
+ * Capacity per day is deliberately not read: every developer is assumed to have the same capacity.
+ */
+export type SprintDaysOff = {
+  /** Days the whole team is off. */
+  teamDays: string[]
+  members: Array<{ identity: IdentityRef & { id?: string }; days: string[] }>
 }
 
 export type WorkItemPullRequestSummary = {

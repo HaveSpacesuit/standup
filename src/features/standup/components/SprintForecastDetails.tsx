@@ -1,15 +1,17 @@
-import { Box, Table, TableBody, TableCell, TableHead, TableRow, Typography } from '@mui/material'
+import { Box, Typography } from '@mui/material'
 import type { Theme } from '@mui/material/styles'
 import type { ReadySprintForecast } from '../utils/sprintForecast'
 import {
-  describeForecastColumns,
+  describeForecastBars,
+  describeForecastScope,
+  describeForecastStatus,
   FORECAST_SEGMENTS,
-  type ForecastColumnView,
+  getProjectedPercent,
+  type ForecastBarView,
   type ForecastSegmentKey,
 } from '../utils/sprintForecastView'
 
 const formatEffort = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 })
-const formatSigned = (value: number, sign: '+' | '−') => `${sign}${formatEffort.format(value)}`
 const tabular = { fontVariantNumeric: 'tabular-nums' } as const
 
 // CSS-variable palette, so colors follow the active color scheme.
@@ -23,164 +25,65 @@ function segmentColor(theme: Theme, key: ForecastSegmentKey): string {
     case 'inProgress':
       return palette.info.main
     case 'notStarted':
-      return `color-mix(in srgb, ${palette.text.secondary} 28%, ${palette.background.paper})`
+      return `color-mix(in srgb, ${palette.text.secondary} 55%, ${palette.background.paper})`
   }
 }
 
-function Swatch({ segment }: { segment: ForecastSegmentKey }) {
+function ForecastBar({ bar }: { bar: ForecastBarView }) {
   return (
-    <Box
-      component="span"
-      aria-hidden
-      sx={(theme) => ({
-        display: 'inline-block',
-        width: 10,
-        height: 10,
-        mr: 1,
-        borderRadius: '2px',
-        bgcolor: segmentColor(theme, segment),
-      })}
-    />
-  )
-}
-
-// The projected column is hatched so a forecast never reads as a measurement.
-function StackedBar({ column }: { column: ForecastColumnView }) {
-  const isProjected = column.key === 'projected'
-  return (
-    <Box
-      aria-hidden
-      sx={(theme) => ({
-        display: 'flex',
-        flexDirection: 'column',
-        width: 56,
-        height: 72,
-        mx: 'auto',
-        borderRadius: 1,
-        overflow: 'hidden',
-        bgcolor: paletteOf(theme).action.hover,
-      })}
-    >
-      {FORECAST_SEGMENTS.map(({ key }) => {
-        const { effort, share } = column.segments[key]
-        if (effort <= 0) return null
-        return (
-          <Box
-            key={key}
-            sx={(theme) => {
-              const paper = paletteOf(theme).background.paper
-              return {
-                flex: `${share} 1 0`,
-                minHeight: 3,
-                borderTop: 1,
-                borderColor: paper,
-                bgcolor: segmentColor(theme, key),
-                ...(isProjected && {
-                  backgroundImage: `repeating-linear-gradient(135deg, transparent 0 4px, color-mix(in srgb, ${paper} 40%, transparent) 4px 6px)`,
-                }),
-              }
-            }}
-          />
-        )
-      })}
-    </Box>
-  )
-}
-
-function ShareCell({ percent, effort, hasEffort, strong }: {
-  percent: number
-  effort: number
-  hasEffort: boolean
-  strong?: boolean
-}) {
-  return (
-    <TableCell align="center">
-      <Typography component="span" variant="body-md" sx={{ ...tabular, fontWeight: strong ? 700 : 600 }}>
-        {hasEffort ? `${percent}%` : '–'}
+    <>
+      <Typography component="span" variant="body-sm" color="text.secondary">{bar.label}</Typography>
+      <Box
+        role="img"
+        aria-label={bar.description}
+        sx={(theme) => ({
+          display: 'flex',
+          height: 10,
+          borderRadius: 5,
+          overflow: 'hidden',
+          bgcolor: paletteOf(theme).action.hover,
+        })}
+      >
+        {bar.segments.map(({ key, width }) => (
+          <Box key={key} sx={(theme) => ({ width: `${width * 100}%`, bgcolor: segmentColor(theme, key) })} />
+        ))}
+      </Box>
+      <Typography component="span" variant="body-sm" sx={{ ...tabular, fontWeight: 600, textAlign: 'right' }}>
+        {formatEffort.format(bar.total)} pts
       </Typography>
-      <Typography component="span" variant="caption-sm" color="text.secondary" sx={{ ...tabular, ml: 0.75 }}>
-        {formatEffort.format(effort)}
-      </Typography>
-    </TableCell>
+    </>
   )
 }
 
 export function SprintForecastDetails({ forecast }: { forecast: ReadySprintForecast }) {
-  const columns = describeForecastColumns(forecast)
-
   return (
-    <>
-      <Typography variant="body-sm" color="text.secondary" sx={{ mb: 0.5 }}>
-        Effort by status. Each column totals 100% of its own scope.
-      </Typography>
-      <Table size="small" aria-label="Sprint effort forecast" sx={{ '& th, & td': { px: 1, py: 0.5 } }}>
-        <TableHead>
-          <TableRow>
-            <TableCell sx={{ width: '28%' }}>
-              <Box component="span" sx={{ position: 'absolute', width: '1px', height: '1px', overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>
-                Status
-              </Box>
-            </TableCell>
-            {columns.map((column) => (
-              <TableCell key={column.key} component="th" scope="col" align="center" sx={{ verticalAlign: 'bottom' }}>
-                <StackedBar column={column} />
-                <Typography component="span" variant="body-sm" sx={{ display: 'block', mt: 0.75, fontWeight: 600 }}>
-                  {column.label}
-                </Typography>
-                <Typography component="span" variant="caption-sm" color="text.secondary" sx={{ display: 'block' }}>
-                  {column.detail}
-                </Typography>
-              </TableCell>
-            ))}
-          </TableRow>
-        </TableHead>
-        <TableBody>
-          {FORECAST_SEGMENTS.map(({ key, label, detail }) => (
-            <TableRow key={key}>
-              <TableCell component="th" scope="row">
-                <Swatch segment={key} />
-                {label}
-                <Typography component="span" variant="caption-sm" color="text.secondary" sx={{ display: 'block', ml: 2.25 }}>
-                  {detail}
-                </Typography>
-              </TableCell>
-              {columns.map((column) => (
-                <ShareCell
-                  key={column.key}
-                  percent={column.segments[key].percent}
-                  effort={column.segments[key].effort}
-                  hasEffort={column.total > 0}
-                  strong={key === 'complete'}
-                />
-              ))}
-            </TableRow>
-          ))}
-          <TableRow sx={{ '& th, & td': { borderTop: 1, borderColor: 'divider' } }}>
-            <TableCell component="th" scope="row" sx={{ fontWeight: 600 }}>Total effort</TableCell>
-            {columns.map((column) => (
-              <ShareCell key={column.key} percent={100} effort={column.total} hasEffort={column.total > 0} />
-            ))}
-          </TableRow>
-        </TableBody>
-      </Table>
-
-      <Box
-        component="dl"
-        aria-label="Scope since sprint start"
-        sx={{ display: 'flex', justifyContent: 'space-between', gap: 1, m: 0, mt: 1.5, px: 1 }}
-      >
-        {[
-          { label: 'Committed at start', value: formatEffort.format(forecast.start.total) },
-          { label: 'Added since', value: formatSigned(forecast.addedEffort, '+') },
-          { label: 'Removed since', value: formatSigned(forecast.removedEffort, '−') },
-          { label: 'In sprint now', value: `= ${formatEffort.format(forecast.current.total)}` },
-        ].map(({ label, value }) => (
-          <div key={label}>
-            <Typography component="dt" variant="caption-sm" color="text.secondary">{label}</Typography>
-            <Typography component="dd" variant="body-md" sx={{ ...tabular, m: 0, fontWeight: 600 }}>{value}</Typography>
-          </div>
+    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.25 }}>
+      <Box sx={{ display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', columnGap: 1 }}>
+        <Typography variant="headline-sm" render={<span />} sx={{ ...tabular, fontWeight: 700 }}>
+          {getProjectedPercent(forecast)}%
+        </Typography>
+        <Typography component="span" variant="body-sm" color="text.secondary">
+          of scope projected to finish · {describeForecastStatus(forecast)}
+        </Typography>
+      </Box>
+      <Box sx={{ display: 'grid', gridTemplateColumns: 'auto 1fr auto', alignItems: 'center', columnGap: 1, rowGap: 1 }}>
+        {describeForecastBars(forecast).map((bar) => <ForecastBar key={bar.key} bar={bar} />)}
+      </Box>
+      <Box component="ul" aria-label="Effort now" sx={{ display: 'flex', flexWrap: 'wrap', columnGap: 1.5, m: 0, p: 0, listStyle: 'none' }}>
+        {FORECAST_SEGMENTS.map(({ key, label }) => (
+          <Typography key={key} component="li" variant="caption-md" color="text.secondary" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75 }}>
+            <Box
+              component="span"
+              aria-hidden
+              sx={(theme) => ({ width: 8, height: 8, borderRadius: '50%', bgcolor: segmentColor(theme, key) })}
+            />
+            {label} <Box component="span" sx={tabular}>{formatEffort.format(forecast.current[key])}</Box>
+          </Typography>
         ))}
       </Box>
-    </>
+      <Typography variant="caption-md" color="text.secondary">
+        {describeForecastScope(forecast)}
+      </Typography>
+    </Box>
   )
 }

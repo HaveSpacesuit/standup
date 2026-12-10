@@ -1,5 +1,5 @@
 import { Box, Typography } from '@mui/material'
-import { memo, useMemo, useState, type ReactNode } from 'react'
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { IdentityRef } from '../../../ado/identity'
 import { toIdentityKeys } from '../../../ado/identity'
 import type {
@@ -34,7 +34,7 @@ import type { SprintDeparture, SprintJourney } from '../utils/sprintJourney'
 import { getReplayFlowPoints, getSprintReplayBoard } from '../utils/sprintReplay'
 import type { SprintScopeState } from '../hooks/useSprintScopeChanges'
 import type { QualityAssuranceBucket } from '../utils/qualityAssuranceBuckets'
-import { AttentionBar } from './AttentionBar'
+import { AttentionBar, type AttentionBarFacet } from './AttentionBar'
 import {
   getBoardAttention,
   getHighlightedItemIds,
@@ -42,6 +42,14 @@ import {
   SPRINT_ATTENTION_FACETS,
   type AttentionFacetKey,
 } from './boardAttention'
+import {
+  getLaneAvailabilityNotes,
+  isLaneFacetKey,
+  LANE_FACETS,
+  laneMatchesFacet,
+  type LaneFacetKey,
+} from './laneAvailability'
+import type { SprintRecoveryLane } from '../utils/sprintRecoveryInput'
 import { StandupPresenterBar } from './StandupPresenterBar'
 import { getStandupOrder, isStandupSpeakerRow, resolveStandupSpeakers, type StandupOrderMode } from './standupOrder'
 import type { QuickAssignController } from '../hooks/useQuickAssign'
@@ -52,6 +60,11 @@ const NO_JOURNEYS: Record<number, SprintJourney> = {}
 const NO_HIGHLIGHTS: Record<number, ChangeHighlightState> = {}
 const NO_QA_BUCKETS: QualityAssuranceBucket[] = []
 const NO_QA_TESTERS: TeamMember[] = []
+const REVEAL_OUTLINE_MS = 2400
+
+/** Card facets pick out cards; lane facets pick out developers, from the sprint's recovery plan. */
+type BoardFacetKey = AttentionFacetKey | LaneFacetKey
+const PEOPLE_FACETS_WITH_LANES: readonly AttentionBarFacet<BoardFacetKey>[] = [...PEOPLE_ATTENTION_FACETS, ...LANE_FACETS]
 
 /** Developers lays the board out by developer; Sprint lays the same cards out by sprint. */
 export type BoardLens = 'people' | 'sprint'
@@ -94,8 +107,18 @@ type KanbanBoardProps = {
    * stood then. Null or unset shows today.
    */
   replayAt?: number | null
+  /**
+   * Developers lens only: each developer's neutral availability facts and how their queue compares with the team's,
+   * keyed by lane. Unset when the sprint has no plan, which leaves the lane labels and lane facets out.
+   */
+  laneAvailability?: ReadonlyMap<string, SprintRecoveryLane>
   /** Sprint lens only: expands these lanes once for each new nonce, as after a sprint close-out. */
   expandRequest?: { rowKeys: readonly string[]; nonce: number } | null
+  /**
+   * Scrolls to these cards and outlines them briefly for each new nonce, opening any lane, column or Show more that hides
+   * them. Cards the board's filters leave out can't be shown.
+   */
+  revealRequest?: { itemIds: readonly number[]; nonce: number } | null
   includeQaTestersInStandup?: boolean
   qaBuckets?: QualityAssuranceBucket[]
   /** The team's QA testers, resolved from QA options or inferred from QA activity. */
@@ -130,7 +153,9 @@ export const KanbanBoard = memo(function KanbanBoard({
   teamIterations,
   effortFlowPoints,
   replayAt = null,
+  laneAvailability,
   expandRequest = null,
+  revealRequest = null,
   includeQaTestersInStandup = false,
   qaBuckets = NO_QA_BUCKETS,
   qaTesters = NO_QA_TESTERS,
@@ -139,10 +164,17 @@ export const KanbanBoard = memo(function KanbanBoard({
   const replayingAt = isSprintLens ? replayAt : null
   const [expandedCells, setExpandedCells] = useState<Record<string, boolean>>({})
   const [collapsedColumns, setCollapsedColumns] = useState<ReadonlySet<StatusColumn>>(() => new Set())
-  const [attentionFacet, setAttentionFacet] = useState<AttentionFacetKey | null>(null)
+  const [selectedFacet, setSelectedFacet] = useState<BoardFacetKey | null>(null)
+  const lanePlan = isSprintLens ? undefined : laneAvailability
+  // A lane facet needs the plan behind it, so it lapses if the plan goes away.
+  const attentionFacet = isLaneFacetKey(selectedFacet) && !lanePlan ? null : selectedFacet
+  const laneFacet = isLaneFacetKey(attentionFacet) ? attentionFacet : null
+  const cardFacet = isLaneFacetKey(attentionFacet) ? null : attentionFacet
   // Explicit choices only; lanes without one fall back to their defaultCollapsed.
   const [collapseOverrides, setCollapseOverrides] = useState<Record<string, boolean>>({})
   const [appliedExpandNonce, setAppliedExpandNonce] = useState<number | null>(null)
+  const [appliedRevealNonce, setAppliedRevealNonce] = useState<number | null>(null)
+  const boardRef = useRef<HTMLDivElement>(null)
   if (isSprintLens && expandRequest && expandRequest.nonce !== appliedExpandNonce) {
     setAppliedExpandNonce(expandRequest.nonce)
     setCollapseOverrides((current) => ({ ...current, ...Object.fromEntries(expandRequest.rowKeys.map((key) => [key, false])) }))
@@ -422,9 +454,37 @@ export const KanbanBoard = memo(function KanbanBoard({
 
   // A past day's board is for looking back, so Needs attention steps aside.
   const highlightedItemIds = useMemo(
-    () => (replayBoard ? null : getHighlightedItemIds(attention, attentionFacet)),
-    [attention, attentionFacet, replayBoard],
+    () => (replayBoard ? null : getHighlightedItemIds(attention, cardFacet)),
+    [attention, cardFacet, replayBoard],
   )
+
+  // Lane facets count developers: the live person lanes on show.
+  const personRows = useMemo(() => liveRows.filter((row) => row.memberIdentity), [liveRows])
+  const laneFacetCounts = useMemo((): Record<LaneFacetKey, number> => ({
+    room: personRows.filter((row) => laneMatchesFacet(lanePlan?.get(row.key)?.label ?? null, 'room')).length,
+    full: personRows.filter((row) => laneMatchesFacet(lanePlan?.get(row.key)?.label ?? null, 'full')).length,
+  }), [lanePlan, personRows])
+  const highlightedLaneKeys = useMemo(
+    () => laneFacet ? new Set(personRows.filter((row) => laneMatchesFacet(lanePlan?.get(row.key)?.label ?? null, laneFacet)).map((row) => row.key)) : null,
+    [lanePlan, laneFacet, personRows],
+  )
+
+  // The lane labels are always on; a lane facet adds highlight and dim, and Can take work shows Quick assign where it applies.
+  const gridRows = useMemo(() => {
+    if (!lanePlan) {
+      return visibleRows
+    }
+
+    return visibleRows.map((row): BoardRowData => {
+      const isPerson = row.memberIdentity !== undefined && !row.isQaTester && !row.ghost
+      const availability = isPerson ? getLaneAvailabilityNotes(lanePlan.get(row.key)) : []
+      const matches = highlightedLaneKeys?.has(row.key) === true
+      const emphasis = highlightedLaneKeys ? (matches ? 'match' : 'dim') : undefined
+      return availability.length === 0 && !emphasis
+        ? row
+        : { ...row, availability, emphasis, revealQuickAssign: laneFacet === 'room' && matches }
+    })
+  }, [highlightedLaneKeys, laneFacet, lanePlan, visibleRows])
 
   const hasStandupSpeakers = visibleRows.some(isStandupSpeakerRow)
   // The order is fixed when standup starts, so refreshed data can't reshuffle people mid-meeting.
@@ -481,6 +541,52 @@ export const KanbanBoard = memo(function KanbanBoard({
   const setAllRowsCollapsed = (collapsed: boolean) => {
     setCollapseOverrides(Object.fromEntries(visibleRows.map((row) => [row.key, collapsed])))
   }
+
+  // Opens whatever hides each requested card: its lane, a collapsed column and a cell's Show more.
+  if (revealRequest && revealRequest.nonce !== appliedRevealNonce) {
+    setAppliedRevealNonce(revealRequest.nonce)
+    const wanted = new Set(revealRequest.itemIds)
+    const cellKeys = Object.entries(cardsByCell).filter(([, cellItems]) => cellItems.some((item) => wanted.has(item.id))).map(([cellKey]) => cellKey)
+    if (cellKeys.length > 0) {
+      const separators = cellKeys.map((cellKey) => cellKey.lastIndexOf(':'))
+      setCollapseOverrides((current) => ({ ...current, ...Object.fromEntries(cellKeys.map((cellKey, index) => [cellKey.slice(0, separators[index]), false])) }))
+      setExpandedCells((current) => ({ ...current, ...Object.fromEntries(cellKeys.map((cellKey) => [cellKey, true])) }))
+      if (collapsedColumns.size > 0) setCollapsedColumns(new Set())
+    }
+  }
+  useEffect(() => {
+    if (!revealRequest) return
+    const board = boardRef.current
+    if (!board) return
+    const cards = revealRequest.itemIds.flatMap((id) => {
+      const card = board.querySelector<HTMLElement>(`[data-card-id="${id}"]`)
+      return card ? [card] : []
+    })
+    if (cards.length === 0) return
+    const scroller = cards[0]
+    if (typeof scroller.scrollIntoView === 'function') scroller.scrollIntoView({ block: 'center', inline: 'nearest' })
+    // A plain outline with no animation, so reduced motion needs no special case.
+    const marked = cards.map((card) => ({ card, outline: card.style.outline, offset: card.style.outlineOffset }))
+    for (const { card } of marked) {
+      card.style.outline = '2px solid var(--stratakit-color-border-accent-strong)'
+      card.style.outlineOffset = '2px'
+    }
+    const timer = window.setTimeout(() => {
+      for (const { card, outline, offset } of marked) {
+        card.style.outline = outline
+        card.style.outlineOffset = offset
+      }
+    }, REVEAL_OUTLINE_MS)
+    return () => {
+      window.clearTimeout(timer)
+      for (const { card, outline, offset } of marked) {
+        card.style.outline = outline
+        card.style.outlineOffset = offset
+      }
+    }
+    // Only a new request reveals; later renders of the same request leave the board alone.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [revealRequest?.nonce])
 
   const goToSpeaker = (index: number) => {
     if (index === speakerIndex) {
@@ -551,19 +657,19 @@ export const KanbanBoard = memo(function KanbanBoard({
       <Box sx={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
         {replayBoard ? null : (
           <AttentionBar
-            facetCounts={attention.facetCounts}
-            totalItems={attention.totalCards}
+            facetCounts={{ ...attention.facetCounts, ...laneFacetCounts }}
+            totalItems={laneFacet ? personRows.length : attention.totalCards}
             activeFacet={attentionFacet}
-            highlightedCount={highlightedItemIds?.size ?? 0}
-            onChange={setAttentionFacet}
-            facets={isSprintLens ? SPRINT_ATTENTION_FACETS : PEOPLE_ATTENTION_FACETS}
+            highlightedCount={laneFacet ? highlightedLaneKeys?.size ?? 0 : highlightedItemIds?.size ?? 0}
+            onChange={setSelectedFacet}
+            facets={isSprintLens ? SPRINT_ATTENTION_FACETS : lanePlan ? PEOPLE_FACETS_WITH_LANES : PEOPLE_ATTENTION_FACETS}
           />
         )}
         <Box sx={{ flex: '1 1 auto', minHeight: 0 }}>
           <KanbanBoardGrid
             quickAssign={isSprintLens ? undefined : quickAssign}
             layout={layout}
-            rows={visibleRows}
+            rows={gridRows}
             cardsByCell={cardsByCell}
             expandedCells={expandedCells}
             currentIterationName={currentIterationName}
@@ -602,7 +708,7 @@ export const KanbanBoard = memo(function KanbanBoard({
   }
 
   return (
-    <Box sx={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
+    <Box ref={boardRef} sx={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
       {standupActive ? (
         <StandupPresenterBar
           speakers={standupSpeakers}

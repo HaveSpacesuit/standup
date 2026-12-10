@@ -33,6 +33,9 @@ const BADGE_COLORS: Record<AttentionTone, 'error' | 'warning' | 'info' | 'succes
 const COLLAPSED_PIP_LIMIT = 8
 /** Ghost lanes hold cards that have left, so their load bar and pips recede. */
 const GHOST_OPACITY = 0.45
+/** What a lane head holds recedes this far when a lane-level facet leaves its lane out. */
+const DIMMED_HEAD_OPACITY = 0.35
+const MATCHED_LANE_SHADOW = 'inset 3px 0 0 var(--stratakit-color-border-accent-strong)'
 
 function toneIconColor(tone: AttentionTone | 'neutral'): string {
   return `var(--stratakit-color-icon-${tone}-base)`
@@ -134,7 +137,10 @@ export function LaneHead({
   // Cards in a ghost lane have left the board, so they raise no attention flags here.
   const headFlags = row.ghost ? [] : flags.slice(0, LANE_HEAD_FLAG_LIMIT)
   const notes = row.notes ?? []
-
+  const availability = row.ghost ? [] : row.availability ?? []
+  const dimmed = row.emphasis === 'dim' && !presenting
+  const matched = row.emphasis === 'match' && !presenting
+  const headShadow = presenting ? presentingFrameShadow({ left: true }) : matched ? MATCHED_LANE_SHADOW : undefined
   const identity = (
     <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0, flex: '1 1 auto' }}>
       {onToggleCollapsed ? (
@@ -201,6 +207,7 @@ export function LaneHead({
       data-lane={row.key}
       data-lane-collapsed={collapsed ? '' : undefined}
       data-lane-presenting={presenting ? '' : undefined}
+      data-lane-emphasis={row.emphasis}
       {...(drop ? { [DROP_LANE_ATTRIBUTE]: row.key } : undefined)}
       sx={{
         position: 'sticky',
@@ -214,15 +221,15 @@ export function LaneHead({
         bgcolor: presenting
           ? 'color-mix(in srgb, var(--stratakit-color-bg-accent-base) 8%, var(--stratakit-color-bg-page-base))'
           : 'background.paper',
-        boxShadow: presenting ? presentingFrameShadow({ left: true }) : undefined,
+        boxShadow: headShadow,
         display: 'flex',
         alignItems: collapsed ? 'center' : 'flex-start',
         minWidth: 0,
-        ...getDropCellSx(drop?.state, presenting ? presentingFrameShadow({ left: true }) : undefined),
+        ...getDropCellSx(drop?.state, headShadow),
       }}
     >
       {collapsed ? (
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0, flex: '1 1 auto' }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0, flex: '1 1 auto', opacity: dimmed ? DIMMED_HEAD_OPACITY : undefined }}>
           {identity}
           <LaneLoadBar segments={load} label={loadLabel} collapsed ghost={row.ghost} />
         </Box>
@@ -237,6 +244,8 @@ export function LaneHead({
             gap: 0.75,
             minWidth: 0,
             flex: '1 1 auto',
+            // The lane head stays opaque, since cards scroll under it; only what it holds recedes.
+            opacity: dimmed ? DIMMED_HEAD_OPACITY : undefined,
           }}
         >
           {identity}
@@ -274,6 +283,19 @@ export function LaneHead({
                       </>
                     )}
                   />
+                </li>
+              ))}
+            </Box>
+          ) : null}
+          {availability.length > 0 ? (
+            <Box
+              component="ul"
+              aria-label="Availability"
+              sx={{ listStyle: 'none', m: 0, p: 0, display: 'flex', flexWrap: 'wrap', gap: 0.5 }}
+            >
+              {availability.map((note) => (
+                <li key={note.key} data-lane-availability={note.key}>
+                  <LaneNoteBadge note={note} />
                 </li>
               ))}
             </Box>

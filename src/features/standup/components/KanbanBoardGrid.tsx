@@ -50,6 +50,8 @@ import { QuickAssignCell } from './QuickAssignCell'
 const NO_SIGNALS: ReadonlyMap<number, ReadonlySet<AttentionFacetKey>> = new Map()
 const NO_COLLAPSED_ROWS: ReadonlySet<string> = new Set()
 const NO_COLLAPSED_COLUMNS: ReadonlySet<StatusColumn> = new Set()
+/** How far cells recede when they do not match the facet in focus. */
+const DIMMED_OPACITY = 0.35
 
 /** A lane-level fact shown as a badge in the lane head, such as how much scope was added. */
 export type LaneNote = {
@@ -82,6 +84,12 @@ export type BoardRowData = {
   ghost?: boolean
   /** Lane facts shown after the attention flags. */
   notes?: LaneNote[]
+  /** Neutral facts about the developer, such as "Has room" or "Out Thu–Fri". */
+  availability?: LaneNote[]
+  /** A lane-level Needs attention facet is on: matching lanes stand out and the rest recede. */
+  emphasis?: 'match' | 'dim'
+  /** Shows the lane's Quick assign button without hovering, as the Can take work facet offers it. */
+  revealQuickAssign?: boolean
   /** What dropping a card on the lane changes, or why it can't take cards; lanes without it take none. */
   drop?: LaneDrop
 }
@@ -544,6 +552,8 @@ export function KanbanBoardGrid({
                 const presenting = row.key === presentingRowKey
                 const collapsed = presentingRowKey ? !presenting : collapsedRowKeys.has(row.key)
                 const toggleCollapsed = onToggleRowCollapsed ? () => onToggleRowCollapsed(row.key) : undefined
+                // The speaker's lane stays in full view whatever facet is on.
+                const laneDimmed = row.emphasis === 'dim' && !presenting
 
                 return (
                 <Box key={row.key} sx={{ display: 'contents' }}>
@@ -583,7 +593,7 @@ export function KanbanBoardGrid({
                           minWidth: 0,
                           px: 0.5,
                           py: 0.75,
-                          opacity: highlightedCount === 0 ? 0.35 : undefined,
+                          opacity: laneDimmed ? DIMMED_OPACITY : highlightedCount === 0 ? DIMMED_OPACITY : undefined,
                           ...getDropCellSx(dropTarget?.state, frame),
                         }}
                       >
@@ -625,7 +635,7 @@ export function KanbanBoardGrid({
                           display: 'flex',
                           alignItems: 'center',
                           cursor: toggleCollapsed ? 'pointer' : undefined,
-                          opacity: highlightedCount === 0 ? 0.35 : undefined,
+                          opacity: laneDimmed || highlightedCount === 0 ? DIMMED_OPACITY : undefined,
                           ...getDropCellSx(dropTarget?.state),
                         }}
                       >
@@ -667,9 +677,10 @@ export function KanbanBoardGrid({
                         minWidth: 0,
                         display: status === 'New' && quickAssign ? 'flex' : undefined,
                         flexDirection: status === 'New' && quickAssign ? 'column' : undefined,
-                        '& .quick-assign-trigger': { opacity: 0, pointerEvents: 'none' },
+                        '& .quick-assign-trigger': row.revealQuickAssign ? { opacity: 1, pointerEvents: 'auto' } : { opacity: 0, pointerEvents: 'none' },
                         '&:hover .quick-assign-trigger, &:focus-within .quick-assign-trigger': { opacity: 1, pointerEvents: 'auto' },
                         '@media (hover: none)': { '& .quick-assign-trigger': { opacity: 1, pointerEvents: 'auto' } },
+                        opacity: laneDimmed ? DIMMED_OPACITY : undefined,
                         ...getDropCellSx(dropTarget?.state, frame),
                       }}
                     >
@@ -735,7 +746,7 @@ export function KanbanBoardGrid({
                         </Button>
                       ) : null}
                       {status === 'New' && quickAssign && row.memberIdentity && !row.isQaTester && !row.ghost ? (
-                        <QuickAssignCell developer={row.memberIdentity} controller={quickAssign} />
+                        <QuickAssignCell developer={row.memberIdentity} memberKey={row.key} controller={quickAssign} />
                       ) : null}
                       {renderSlots(dropTarget)}
                     </Box>

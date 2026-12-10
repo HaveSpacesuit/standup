@@ -828,3 +828,34 @@ export async function completePullRequest(
     ? `Azure DevOps could not complete PR ${pullRequest.id}: ${reason}`
     : `Azure DevOps did not complete PR ${pullRequest.id}. Check it in Azure DevOps.`)
 }
+
+/**
+ * Posts a comment as a new thread on the PR, as the signed-in user. Mentions in the content are written the way Azure
+ * DevOps stores them, `@<identity ID>`.
+ */
+export async function addPullRequestComment(
+  client: AdoRequestClient,
+  team: Pick<TeamProfile, 'orgName' | 'projectName'>,
+  pullRequest: Pick<TeamPullRequest, 'id' | 'repositoryId'>,
+  content: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  if (!pullRequest.repositoryId) throw new Error('Azure DevOps did not return this PR\'s repository. Refresh and try again.')
+  const text = content.trim()
+  if (!text) throw new Error('Write a comment before posting it.')
+  try {
+    await client.request<unknown>({
+      method: 'POST',
+      orgName: team.orgName,
+      path: `/${encodeURIComponent(team.projectName)}/_apis/git/repositories/${encodeURIComponent(pullRequest.repositoryId)}/pullrequests/${pullRequest.id}/threads`,
+      params: { 'api-version': API_VERSION },
+      // The same thread a person starts by typing a comment, so it behaves like one.
+      body: { comments: [{ parentCommentId: 0, content: text, commentType: 'text' }], status: 'active' },
+      contentType: 'application/json',
+      signal,
+    })
+  } catch (error) {
+    if (error instanceof AdoWriteError) throw error.as('comment')
+    throw error
+  }
+}

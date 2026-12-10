@@ -17,7 +17,7 @@ import { getStatusColumnColor, STATUS_COLUMNS } from '../utils/statusColumnStyle
 import { AppTooltip } from './AppTooltip'
 import { visuallyHiddenSx } from './developmentCardDisplay'
 import { EffortFlowChart } from './EffortFlowChart'
-import { SprintForecastChip } from './SprintForecastChip'
+import { SprintForecastChip, type RecoveryIdeasLink } from './SprintForecastChip'
 
 type SprintRibbonProps = {
   iterationWindow: IterationWindowInfo
@@ -31,6 +31,8 @@ type SprintRibbonProps = {
   colorScheme: 'light' | 'dark'
   /** A reminder to close out a sprint that is ending or just ended; it takes the flow chart's place. */
   closeoutNudge?: SprintCloseoutNudgeProps | null
+  /** An entry to the recovery panel, shown in the forecast popover while the sprint is At risk. */
+  recoveryIdeas?: RecoveryIdeasLink | null
 }
 
 export type SprintCloseoutNudgeProps = {
@@ -252,6 +254,7 @@ export function SprintRibbon({
   sprintForecast,
   colorScheme,
   closeoutNudge = null,
+  recoveryIdeas = null,
 }: SprintRibbonProps) {
   const [isChartDialogOpen, setIsChartDialogOpen] = useState(false)
 
@@ -288,7 +291,7 @@ export function SprintRibbon({
       <RibbonDivider />
       <SprintEffortSummary totals={effortTotals} />
       <Box sx={{ flexShrink: 0, display: 'flex' }}>
-        <SprintForecastChip forecast={sprintForecast} />
+        <SprintForecastChip forecast={sprintForecast} recoveryIdeas={recoveryIdeas} sprintName={current?.name} progress={progress} />
       </Box>
       {closeoutNudge ? null : (
         <>

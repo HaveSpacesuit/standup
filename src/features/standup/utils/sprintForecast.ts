@@ -1,4 +1,5 @@
 import { parseDateOnly } from './dateOnly'
+import type { SprintAvailability } from './sprintAvailability'
 import type { StatusColumn } from './statusColumnStyles'
 
 export type SprintEffortTotals = Record<StatusColumn, number>
@@ -26,6 +27,10 @@ export type ReadySprintForecast = {
   addedEffort: number
   /** Sprint-start effort of items that have since left the sprint. */
   removedEffort: number
+  /** Developer days off still ahead that the projection counts, which is zero when none are set. Absent when days off weren't available. */
+  daysOffAhead?: number
+  /** Whole working days elapsed so far, not counting today until it ends. */
+  elapsedWorkingDays?: number
 }
 
 export type SprintForecast =
@@ -33,13 +38,14 @@ export type SprintForecast =
   | { status: 'unavailable'; reason: string }
   | ReadySprintForecast
 
-function workingDaysBetween(start: Date, finish: Date): number {
+/** Working days between two moments; with `workingShare`, each weekday counts only as much as that share of the team is working. */
+function workingDaysBetween(start: Date, finish: Date, workingShare?: (day: Date) => number): number {
   let total = 0
   for (let day = new Date(start.getFullYear(), start.getMonth(), start.getDate()); day < finish;) {
     const next = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1)
     if (day.getDay() !== 0 && day.getDay() !== 6) {
       const overlap = Math.min(finish.getTime(), next.getTime()) - Math.max(start.getTime(), day.getTime())
-      total += Math.max(0, overlap) / (next.getTime() - day.getTime())
+      total += (workingShare ? workingShare(day) : 1) * Math.max(0, overlap) / (next.getTime() - day.getTime())
     }
     day = next
   }
@@ -53,6 +59,7 @@ export function calculateSprintForecast({
   current,
   addedEffort = 0,
   removedEffort = 0,
+  availability,
   now = new Date(),
 }: {
   startDate?: string
@@ -61,6 +68,8 @@ export function calculateSprintForecast({
   current: SprintEffortTotals
   addedEffort?: number
   removedEffort?: number
+  /** Days off: pace is measured, and projected, per developer day instead of per calendar working day. */
+  availability?: SprintAvailability
   now?: Date
 }): SprintForecast {
   const firstDay = parseDateOnly(startDate)
@@ -74,11 +83,14 @@ export function calculateSprintForecast({
     return { status: 'unavailable', reason: 'The sprint has not started yet.' }
   }
   const asOf = new Date(Math.min(now.getTime(), end.getTime()))
-  const elapsed = workingDaysBetween(firstDay, asOf)
+  const elapsed = workingDaysBetween(firstDay, asOf, availability?.workingShare)
   if (elapsed < 1) {
     return { status: 'unavailable', reason: 'Not enough history: at least one working day must elapse.' }
   }
-  const remaining = workingDaysBetween(asOf, end)
+  const remaining = workingDaysBetween(asOf, end, availability?.workingShare)
+  const daysOffAhead = availability
+    ? Math.max(0, Math.round((workingDaysBetween(asOf, end) - remaining) * availability.memberCount * 100) / 100)
+    : 0
   if ([...Object.values(start), ...Object.values(current), addedEffort, removedEffort].some((value) => !Number.isFinite(value) || value < 0)) {
     return { status: 'unavailable', reason: 'Sprint effort data is invalid.' }
   }
@@ -106,7 +118,19 @@ export function calculateSprintForecast({
     projected: { complete, inProgress: left - notStarted, notStarted, total: latest.total },
     addedEffort,
     removedEffort,
+    elapsedWorkingDays: Math.floor(workingDaysBetween(firstDay, asOf) + 1e-9),
+    ...(availability ? { daysOffAhead } : {}),
   }
+}
+
+/**
+ * The projected share of scope that finishes if this much effort left the sprint. Only work that isn't Done can leave, so
+ * completion and its pace stay as they are and only the scope they are measured against shrinks.
+ */
+export function projectShareWithout(forecast: ReadySprintForecast, effort: number): number {
+  const leavable = forecast.current.total - forecast.current.complete
+  const total = forecast.current.total - Math.min(Math.max(effort, 0), Math.max(leavable, 0))
+  return total <= 0 ? 1 : Math.min(total, forecast.projected.complete) / total
 }
 
 /** Projected completion at or above this share of today's scope reads as on track. */

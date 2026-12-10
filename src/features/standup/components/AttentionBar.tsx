@@ -9,8 +9,10 @@ import { ATTENTION_TONE_COLORS, type AttentionTone } from './boardAttention'
 export type AttentionBarFacet<Key extends string> = {
   key: Key
   label: string
-  tone: AttentionTone
+  tone: AttentionTone | 'neutral'
   description: string
+  /** Overrides the bar's item noun for this facet, such as "developers" for a facet that picks out people. */
+  itemNoun?: readonly [string, string]
 }
 
 type AttentionBarProps<Key extends string> = {
@@ -31,6 +33,8 @@ type AttentionBarProps<Key extends string> = {
 
 const CARD_NOUN = ['card', 'cards'] as const
 
+const NEUTRAL_DOT_COLOR = 'var(--stratakit-color-icon-neutral-secondary)'
+
 const PRESSED_CHIP_STYLE = {
   backgroundColor: 'var(--stratakit-color-bg-accent-muted)',
   borderColor: 'var(--stratakit-color-border-accent-strong)',
@@ -49,8 +53,9 @@ export function AttentionBar<Key extends string>({
   label = 'Needs attention',
 }: AttentionBarProps<Key>) {
   const labelId = useId()
-  const activeLabel = facets.find((facet) => facet.key === activeFacet)?.label
-  const formatItems = (count: number) => `${count} ${count === 1 ? itemNoun[0] : itemNoun[1]}`
+  const activeFacetDef = facets.find((facet) => facet.key === activeFacet)
+  const activeLabel = activeFacetDef?.label
+  const formatItems = (count: number, noun: readonly [string, string] = itemNoun) => `${count} ${count === 1 ? noun[0] : noun[1]}`
 
   return (
     <Box
@@ -102,7 +107,7 @@ export function AttentionBar<Key extends string>({
                 slotProps={{
                   label: {
                     'aria-pressed': pressed,
-                    'aria-label': `${facet.label}, ${counting ? 'still counting' : formatItems(count)}`,
+                    'aria-label': `${facet.label}, ${counting ? 'still counting' : formatItems(count, facet.itemNoun)}`,
                   },
                 }}
                 label={(
@@ -115,7 +120,7 @@ export function AttentionBar<Key extends string>({
                         height: 8,
                         borderRadius: '50%',
                         flex: '0 0 auto',
-                        bgcolor: ATTENTION_TONE_COLORS[facet.tone],
+                        bgcolor: facet.tone === 'neutral' ? NEUTRAL_DOT_COLOR : ATTENTION_TONE_COLORS[facet.tone],
                         opacity: disabled ? 0.4 : 1,
                       }}
                     />
@@ -143,7 +148,7 @@ export function AttentionBar<Key extends string>({
         variant="body-sm"
         sx={{ ml: 'auto', color: 'text.secondary', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}
       >
-        {activeFacet ? `${highlightedCount} of ${formatItems(totalItems)} highlighted · ${activeLabel}` : ''}
+        {activeFacet ? `${highlightedCount} of ${formatItems(totalItems, activeFacetDef?.itemNoun)} highlighted · ${activeLabel}` : ''}
       </Typography>
     </Box>
   )

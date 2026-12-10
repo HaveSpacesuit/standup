@@ -3,25 +3,20 @@ import type { AdoRequestClient } from './httpClient'
 import type { CurrentIterationInfo, IterationInfo, IterationTimeFrame, IterationWindowInfo, TeamIterationOption } from './types'
 import { parseIsoDate } from './adoShared'
 
+type RawIteration = {
+  id?: string
+  name?: string
+  path?: string
+  attributes?: {
+    startDate?: string
+    finishDate?: string
+    timeFrame?: string
+  }
+}
+
 type TeamIterationsResponse = {
-  values?: Array<{
-    name?: string
-    path?: string
-    attributes?: {
-      startDate?: string
-      finishDate?: string
-      timeFrame?: string
-    }
-  }>
-  value?: Array<{
-    name?: string
-    path?: string
-    attributes?: {
-      startDate?: string
-      finishDate?: string
-      timeFrame?: string
-    }
-  }>
+  values?: RawIteration[]
+  value?: RawIteration[]
 }
 
 type TeamReferenceResponse = {
@@ -58,18 +53,7 @@ function resolveIterationName(iteration: { name?: string; path?: string } | unde
   return segments[segments.length - 1] ?? null
 }
 
-function resolveCurrentIterationInfo(
-  iteration:
-    | {
-        name?: string
-        path?: string
-        attributes?: {
-          startDate?: string
-          finishDate?: string
-        }
-      }
-    | undefined,
-): CurrentIterationInfo | null {
+function resolveCurrentIterationInfo(iteration: RawIteration | undefined): CurrentIterationInfo | null {
   const name = resolveIterationName(iteration)
   if (!name) {
     return null
@@ -80,7 +64,10 @@ function resolveCurrentIterationInfo(
   const startDate = iteration?.attributes?.startDate?.trim() || undefined
   const finishDate = iteration?.attributes?.finishDate?.trim() || undefined
 
+  const id = iteration?.id?.trim()
+
   return {
+    ...(id ? { id } : {}),
     name,
     fullName,
     startDate,
@@ -89,14 +76,7 @@ function resolveCurrentIterationInfo(
 }
 
 function resolveNextIterationInfo(
-  iterations: Array<{
-    name?: string
-    path?: string
-    attributes?: {
-      startDate?: string
-      finishDate?: string
-    }
-  }>,
+  iterations: RawIteration[],
   currentIteration: CurrentIterationInfo | null,
 ): IterationInfo | null {
   if (iterations.length === 0) {
@@ -137,19 +117,11 @@ function resolveNextIterationInfo(
   return upcomingFromNow[0]?.iteration ?? null
 }
 
-function resolveIterations(response: TeamIterationsResponse): Array<{
-  name?: string
-  path?: string
-  attributes?: {
-    startDate?: string
-    finishDate?: string
-    timeFrame?: string
-  }
-}> {
+function resolveIterations(response: TeamIterationsResponse): RawIteration[] {
   return response.values ?? response.value ?? []
 }
 
-async function fetchTeamId(
+export async function fetchTeamId(
   client: AdoRequestClient,
   team: Pick<TeamProfile, 'orgName' | 'projectName' | 'teamName' | 'iterationPath'>,
   signal?: AbortSignal,
@@ -253,7 +225,10 @@ export async function fetchTeamIterations(
       return []
     }
 
+    const id = iteration.id?.trim()
+
     return [{
+      ...(id ? { id } : {}),
       name,
       path,
       timeFrame: normalizeTimeFrame(iteration.attributes?.timeFrame),

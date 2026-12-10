@@ -155,18 +155,18 @@ export type CardAttentionInput = {
   journey?: SprintJourney
 }
 
-function getOpenPullRequests(item: WorkItemSummary): WorkItemPullRequestSummary[] {
+export function getOpenPullRequests(item: WorkItemSummary): WorkItemPullRequestSummary[] {
   const pullRequests = item.kind === 'pull-request'
     ? (item.pullRequest ? [item.pullRequest] : [])
     : (item.activePullRequests ?? [])
   return pullRequests.filter((pullRequest) => !isPullRequestClosed(pullRequest))
 }
 
-function hasFailingRequiredCheck(pullRequest: WorkItemPullRequestSummary): boolean {
+export function hasFailingRequiredCheck(pullRequest: WorkItemPullRequestSummary): boolean {
   return pullRequest.checks?.checks.some((check) => !check.optional && check.state === 'failing') ?? false
 }
 
-function needsApproval(pullRequest: WorkItemPullRequestSummary): boolean {
+export function needsApproval(pullRequest: WorkItemPullRequestSummary): boolean {
   if (pullRequest.reviewState === 'rejected' || pullRequest.reviewState === 'waiting-for-author') {
     return false
   }

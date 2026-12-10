@@ -25,6 +25,7 @@ after(() => server.close())
 const { Root } = await server.ssrLoadModule('@stratakit/mui')
 const attention = await server.ssrLoadModule('/src/features/standup/components/boardAttention.ts')
 const { AttentionBar } = await server.ssrLoadModule('/src/features/standup/components/AttentionBar.tsx')
+const laneAvailability = await server.ssrLoadModule('/src/features/standup/components/laneAvailability.ts')
 const { KanbanBoardGrid } = await server.ssrLoadModule('/src/features/standup/components/KanbanBoardGrid.tsx')
 const { getBoardLayout } = await server.ssrLoadModule('/src/features/standup/utils/boardLayout.ts')
 
@@ -318,4 +319,75 @@ test('without a selected facet, cards have no emphasis and headers show plain co
     const heading = [...document.querySelectorAll('h2')].find((element) => element.textContent === 'Active')
     assert.equal(heading?.nextElementSibling?.textContent, '1')
   })
+})
+
+const { getLaneAvailabilityNotes, isLaneFacetKey, LANE_FACETS, laneMatchesFacet } = laneAvailability
+
+test('Can take work covers wrapping up and has room, and Full plate stands alone', () => {
+  const labels = ['wrapping-up', 'has-room', 'full-plate', null]
+  assert.deepEqual(labels.map((label) => laneMatchesFacet(label, 'room')), [true, true, false, false])
+  assert.deepEqual(labels.map((label) => laneMatchesFacet(label, 'full')), [false, false, true, false])
+  assert.deepEqual(['room', 'full', 'blocked', null].map(isLaneFacetKey), [true, true, false, false])
+})
+
+test('a lane says when its developer is out, then how their queue compares', () => {
+  assert.deepEqual(getLaneAvailabilityNotes(undefined), [])
+  assert.deepEqual(getLaneAvailabilityNotes({ key: 'alex', label: null, daysOff: null }), [])
+  assert.deepEqual(
+    getLaneAvailabilityNotes({ key: 'alex', label: 'has-room', daysOff: 'Out Thu–Fri' }).map((note: { key: string; label: string; tone: string }) => [note.key, note.label, note.tone]),
+    [['days-off', 'Out Thu–Fri', 'neutral'], ['has-room', 'Has room', 'positive']],
+  )
+  assert.deepEqual(
+    getLaneAvailabilityNotes({ key: 'alex', label: 'full-plate', daysOff: null }).map((note: { label: string; tone: string }) => [note.label, note.tone]),
+    [['Full plate', 'neutral']],
+  )
+})
+
+test('lane facets count developers in the bar', () => {
+  const html = renderBar({
+    facets: [...attention.PEOPLE_ATTENTION_FACETS, ...LANE_FACETS],
+    facetCounts: { ...zeroCounts, room: 2, full: 0 },
+    totalItems: 5,
+    activeFacet: 'room',
+    highlightedCount: 2,
+  })
+
+  withDocument(html, (document) => {
+    assert.equal(document.querySelector('[data-attention-facet="room"] [aria-pressed]')?.getAttribute('aria-label'), 'Can take work, 2 developers')
+    assert.equal(document.querySelector('[data-attention-facet="full"] [aria-pressed]')?.getAttribute('aria-label'), 'Full plate, 0 developers')
+    assert.equal(document.querySelector('[data-attention-facet="blocked"] [aria-pressed]')?.getAttribute('aria-label'), 'Blocked, 0 cards')
+    assert.equal(document.querySelector('[role="status"]')?.textContent, '2 of 5 developers highlighted · Can take work')
+  })
+})
+
+test('availability always shows under a developer’s name, and a lane facet leaves other lanes dimmed', () => {
+  const heads = (html: string) => withDocument(html, (document) => [...document.querySelectorAll('[data-lane]')].map((head) => ({
+    lane: head.getAttribute('data-lane'),
+    emphasis: head.getAttribute('data-lane-emphasis'),
+    notes: [...head.querySelectorAll('ul[aria-label="Availability"] li')].map((note) => note.textContent?.split(':')[0]),
+  })))
+
+  assert.deepEqual(heads(renderGrid({
+    rows: [
+      { key: 'alex', label: 'Alex Example', availability: getLaneAvailabilityNotes({ key: 'alex', label: 'has-room', daysOff: 'Out Thu' }) },
+      { key: 'billy', label: 'Billy Chen', availability: getLaneAvailabilityNotes({ key: 'billy', label: 'full-plate', daysOff: null }) },
+      { key: '__unassigned__', label: 'Unassigned', isUnassigned: true },
+    ],
+  })), [
+    { lane: 'alex', emphasis: null, notes: ['Out Thu', 'Has room'] },
+    { lane: 'billy', emphasis: null, notes: ['Full plate'] },
+    { lane: '__unassigned__', emphasis: null, notes: [] },
+  ])
+
+  assert.deepEqual(heads(renderGrid({
+    rows: [
+      { key: 'alex', label: 'Alex Example', emphasis: 'match', availability: getLaneAvailabilityNotes({ key: 'alex', label: 'has-room', daysOff: null }) },
+      { key: 'billy', label: 'Billy Chen', emphasis: 'dim', availability: getLaneAvailabilityNotes({ key: 'billy', label: 'full-plate', daysOff: null }) },
+      { key: '__unassigned__', label: 'Unassigned', isUnassigned: true, emphasis: 'dim' },
+    ],
+  })).map((head: { lane: string; emphasis: string | null }) => [head.lane, head.emphasis]), [
+    ['alex', 'match'],
+    ['billy', 'dim'],
+    ['__unassigned__', 'dim'],
+  ])
 })

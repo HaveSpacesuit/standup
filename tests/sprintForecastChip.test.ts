@@ -41,9 +41,11 @@ const ready: SprintForecast = {
   projected: { complete: 54, inProgress: 30, notStarted: 16, total: 100 },
   addedEffort: 25,
   removedEffort: 25,
+  elapsedWorkingDays: 7,
 }
 
-async function setup(t: TestContext, forecast: SprintForecast) {
+async function setup(t: TestContext, forecast: SprintForecast, recoveryIdeas?: { count: number; onOpen: () => void } | null) {
+  const progress = { status: 'active', day: 8, totalDays: 15, daysLeft: 8 } as const
   const host = dom.window.document.createElement('div')
   dom.window.document.body.append(host)
   const root = createRoot(host)
@@ -51,13 +53,13 @@ async function setup(t: TestContext, forecast: SprintForecast) {
     await act(async () => root.unmount())
     host.remove()
   })
-  await act(async () => root.render(createElement(Root, null, createElement(SprintForecastChip, { forecast }))))
+  await act(async () => root.render(createElement(Root, null, createElement(SprintForecastChip, { forecast, recoveryIdeas, sprintName: 'Sprint 18', progress }))))
   const trigger = host.querySelector('button')!
   assert.ok(trigger)
   return trigger
 }
 
-test('focus opens an accessible forecast table without moving focus; Escape dismisses it', async (t) => {
+test('focus opens an accessible forecast summary without moving focus; Escape dismisses it', async (t) => {
   const trigger = await setup(t, ready)
   assert.equal(trigger.getAttribute('aria-label'), 'At risk · 54% projected. Sprint forecast')
   assert.equal(trigger.getAttribute('aria-expanded'), 'false')
@@ -69,27 +71,52 @@ test('focus opens an accessible forecast table without moving focus; Escape dism
   const dialog = dom.window.document.querySelector('[role="dialog"]')!
   assert.ok(dialog)
   assert.equal(dialog.id, trigger.getAttribute('aria-controls'))
-  assert.equal(dom.window.document.getElementById(dialog.getAttribute('aria-labelledby')!)?.textContent, 'Current sprint forecast')
-  assert.equal(dialog.querySelector('table')?.getAttribute('aria-label'), 'Sprint effort forecast')
-  assert.deepEqual([...dialog.querySelectorAll('thead th')].map((cell) => cell.textContent), [
-    'Status', 'Startas committed', 'Nowtoday', 'Projected endat current pace',
+  assert.equal(dom.window.document.getElementById(dialog.getAttribute('aria-labelledby')!)?.textContent, 'Sprint 18 forecast')
+  assert.match(dialog.textContent!, /Day 8 of 15/)
+  assert.match(dialog.textContent!, /54%of scope projected to finish · At risk/)
+  assert.deepEqual([...dialog.querySelectorAll('[role="img"]')].map((bar) => bar.getAttribute('aria-label')), [
+    'Start: 100 pts committed. 10 done, 30 in progress, 60 not started.',
+    'Now: 100 pts in scope. 30 done, 30 in progress, 40 not started.',
+    'Projected: 54 pts of 100 pts done by sprint end.',
   ])
-  // Rows are exclusive buckets (listed in work-flow order), so each column adds up to its Total effort row.
-  assert.deepEqual([...dialog.querySelectorAll('tbody tr')].map((row) =>
-    [...row.querySelectorAll('th, td')].map((cell) => cell.textContent),
-  ), [
-    ['Not startedBlocked, New', '60%60', '40%40', '16%16'],
-    ['In progressActive, Review', '30%30', '30%30', '30%30'],
-    ['CompleteDone', '10%10', '30%30', '54%54'],
-    ['Total effort', '100%100', '100%100', '100%100'],
-  ])
-  assert.deepEqual([...dialog.querySelectorAll('dl > div')].map((item) => item.textContent), [
-    'Committed at start100', 'Added since+25', 'Removed since−25', 'In sprint now= 100',
-  ])
-  assert.match(dialog.textContent!, /not a delivery guarantee/)
+  assert.deepEqual([...dialog.querySelectorAll('li')].map((item) => item.textContent), ['Done 30', 'In progress 30', 'Not started 40'])
+  assert.match(dialog.textContent!, /100 pts in scope = 100 committed \+ 25 added − 25 moved out\. Pace so far: 20 pts done in 7 working days\./)
+  assert.equal(dialog.querySelector('table'), null)
   await act(async () => trigger.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
   assert.equal(trigger.getAttribute('aria-expanded'), 'false')
   assert.equal(dom.window.document.activeElement, trigger)
+})
+
+test('At risk forecast offers the recovery ideas link, which closes the popover and opens the panel', async (t) => {
+  let opened = 0
+  const trigger = await setup(t, ready, { count: 5, onOpen: () => { opened += 1 } })
+  await act(async () => trigger.click())
+  const link = [...dom.window.document.querySelectorAll('[role="dialog"] button')]
+    .find((button) => button.textContent?.includes('ideas to get back on track'))!
+  assert.ok(link)
+  assert.equal(link.textContent, '5 ideas to get back on track')
+  await act(async () => (link as HTMLElement).click())
+  assert.equal(opened, 1)
+  assert.equal(trigger.getAttribute('aria-expanded'), 'false')
+})
+
+test('recovery ideas link uses the singular for one idea', async (t) => {
+  const trigger = await setup(t, ready, { count: 1, onOpen: () => {} })
+  await act(async () => trigger.click())
+  assert.match(dom.window.document.querySelector('[role="dialog"]')!.textContent!, /1 idea to get back on track/)
+})
+
+test('recovery ideas link is hidden when the sprint is not At risk', async (t) => {
+  const onTrack: SprintForecast = { ...ready, projected: { complete: 95, inProgress: 5, notStarted: 0, total: 100 } }
+  const trigger = await setup(t, onTrack, { count: 5, onOpen: () => {} })
+  await act(async () => trigger.click())
+  assert.equal(dom.window.document.querySelector('[role="dialog"]')!.textContent!.includes('get back on track'), false)
+})
+
+test('recovery ideas link is hidden when no link is provided', async (t) => {
+  const trigger = await setup(t, ready, null)
+  await act(async () => trigger.click())
+  assert.equal(dom.window.document.querySelector('[role="dialog"]')!.textContent!.includes('get back on track'), false)
 })
 
 for (const forecast of [

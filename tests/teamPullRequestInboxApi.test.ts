@@ -4,7 +4,7 @@ import { createServer } from 'vite'
 
 const server = await createServer({ configFile: false, server: { middlewareMode: true, ws: false } })
 after(() => server.close())
-const { completePullRequest, fetchAllowedMergeStrategies, fetchTeamPullRequest, fetchTeamPullRequestInbox, publishDraftPullRequest, replaceTeamPullRequest, requeueExpiredPullRequestBuild } = await server.ssrLoadModule('/src/ado/teamPullRequestInboxApi.ts')
+const { addPullRequestComment, completePullRequest, fetchAllowedMergeStrategies, fetchTeamPullRequest, fetchTeamPullRequestInbox, publishDraftPullRequest, replaceTeamPullRequest, requeueExpiredPullRequestBuild } = await server.ssrLoadModule('/src/ado/teamPullRequestInboxApi.ts')
 const { AdoWriteError } = await server.ssrLoadModule('/src/ado/httpClient.ts')
 const { isReadyForCurrentUser } = await server.ssrLoadModule('/src/features/standup/utils/teamPullRequestViews.ts')
 const { AdoQueryEngine } = await server.ssrLoadModule('/src/ado/queryEngine.ts')
@@ -863,6 +863,37 @@ test('complete failures explain the Code read/write PAT requirement or a stale o
       && /newer push, a merge conflict, or a branch policy/.test(error.message)
       && /The PR was not completed\./.test(error.message),
   )
+})
+
+test('comment POSTs a new active thread with the text, and explains the Code read/write PAT requirement when refused', async () => {
+  const { client, calls } = patchClient({})
+  await addPullRequestComment(client, team, { id: 42, repositoryId: 'repo-id' }, '  @abc-123, this PR is waiting on a review.  ')
+  assert.deepEqual(calls.map(({ method, path, params, body, contentType }) => ({ method, path, params, body, contentType })), [{
+    method: 'POST',
+    path: '/project/_apis/git/repositories/repo-id/pullrequests/42/threads',
+    params: { 'api-version': '7.1' },
+    body: { comments: [{ parentCommentId: 0, content: '@abc-123, this PR is waiting on a review.', commentType: 'text' }], status: 'active' },
+    contentType: 'application/json',
+  }])
+
+  for (const unsent of [
+    { pullRequest: { id: 42, repositoryId: '' }, content: 'Hello', message: /repository/ },
+    { pullRequest: { id: 42, repositoryId: 'repo-id' }, content: '   ', message: /Write a comment/ },
+  ]) {
+    const none = patchClient({})
+    await assert.rejects(addPullRequestComment(none.client, team, unsent.pullRequest, unsent.content), unsent.message)
+    assert.equal(none.calls.length, 0)
+  }
+
+  for (const status of [401, 403]) {
+    await assert.rejects(
+      addPullRequestComment(patchClient(new AdoWriteError(status)).client, team, { id: 42, repositoryId: 'repo-id' }, 'Hello'),
+      (error: unknown) => error instanceof AdoWriteError
+        && error.action === 'comment'
+        && /Code \(Read & write\)/.test(error.message)
+        && /No comment was posted\./.test(error.message),
+    )
+  }
 })
 
 function policyClient(policies: unknown[]) {
