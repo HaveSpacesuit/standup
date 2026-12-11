@@ -44,6 +44,7 @@ const filed: TriageItem = {
 const tagged: TriageItem = {
   id: 2, title: 'Tagged later', workItemType: 'Product Backlog Item', state: 'Approved', inInitialState: false, effort: 3,
   createdAt: at(4, 20), createdBy: person('Ana'), tags: ['Triage', 'UI'], reasons: ['Tag: Triage'], workItemUrl: url(2),
+  parent: { id: 99, title: 'Parent feature', workItemUrl: url(99), unavailable: false },
   history: { tagsAdded: { triage: { at: at(4, 29, 15), by: person('Ben') } } },
 }
 const moved: TriageItem = {
@@ -205,7 +206,7 @@ test('each card says how the item arrived, why it is listed, what it is waiting 
       .filter((part) => part.getAttribute('aria-hidden') !== 'true')
       .map((part) => squash(part.textContent))
     assert.deepEqual(meta(1), ['Filed 1h ago by Ana', 'Triage tag'])
-    assert.deepEqual(meta(2), ['Tagged “Triage” yesterday by Ben', 'created Apr 20', 'Triage tag', 'Approved'],
+    assert.deepEqual(meta(2), ['Tagged “Triage” yesterday by Ben', 'created Apr 20', 'Triage tag', 'Approved', '99: Parent feature'],
       'an item tagged later says when it was created, and a state other than the first is shown')
     assert.deepEqual(meta(3), ['Moved to New Monday by Cy', 'created Apr 1', 'New bug', '3 working days in triage'],
       'the first state is not repeated, and age counts from entering triage')
@@ -221,6 +222,18 @@ test('each card says how the item arrived, why it is listed, what it is waiting 
     assert.deepEqual([...card(3).querySelectorAll('ul[aria-label="Readiness checks"] li')].map((check) => check.textContent), ['?Severity: missing'])
     assert.match(card(3).textContent!, /Clears when you move it out of New\./)
     assert.match(squash(card(1).querySelector('.card-fields')!.textContent), /S2 · High/)
+  } finally { dom.window.close() }
+})
+
+test('a parentless PBI shows the recommended parent in the Inbox checklist and stops flagging it once linked', () => {
+  const orphan = { ...tagged, parent: undefined }
+  const dom = renderInbox({ items: [orphan, { ...tagged, id: 22 }] })
+  try {
+    const doc = dom.window.document
+    const orphanCard = doc.querySelector('[data-triage-card="2"]')!
+    assert.match(orphanCard.querySelector('ul[aria-label="Readiness checks"]')!.textContent!, /Parent \(recommended\): missing/)
+    assert.equal(orphanCard.classList.contains('ready'), false)
+    assert.match(doc.querySelector('[data-triage-card="22"]')!.textContent!, /Ready to clear/)
   } finally { dom.window.close() }
 })
 

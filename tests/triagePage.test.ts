@@ -172,7 +172,7 @@ test('empty Severity, Impact and Effort are flagged when the type checks them, o
 
 test('Readiness lists what each item still needs, or says it is ready to clear', () => {
   const readyBug = { ...item, filledText: { reproSteps: true } }
-  const readyStory = { ...emptyStory, effort: 3, filledText: { acceptanceCriteria: true, description: false } }
+  const readyStory = { ...emptyStory, parent: item.parent, effort: 3, filledText: { acceptanceCriteria: true, description: false } }
   const task = { ...emptyStory, id: 45, workItemType: 'Task' }
   const dom = renderDocument({ result: { items: [readyBug, emptyBug, emptyStory, readyStory], warnings: [] } })
   try {
@@ -181,7 +181,7 @@ test('Readiness lists what each item still needs, or says it is ready to clear',
     assert.equal(rows[0].Readiness.textContent, 'Ready to clear')
     assert.ok(rows[0].Readiness.querySelector('svg'), 'the ready chip has the success icon')
     assert.deepEqual(missing(rows[1].Readiness), ['Severity', 'Impact', 'Effort', 'Repro steps'])
-    assert.deepEqual(missing(rows[2].Readiness), ['Effort', 'Acceptance criteria'], 'other types use their own list')
+    assert.deepEqual(missing(rows[2].Readiness), ['Effort', 'Acceptance criteria', 'Parent (recommended)'], 'PBIs also recommend a parent')
     assert.equal(rows[3].Readiness.textContent, 'Ready to clear')
   } finally { dom.window.close() }
 
@@ -204,6 +204,29 @@ test('Readiness lists what each item still needs, or says it is ready to clear',
     assert.deepEqual(headersOf(table), COLUMN_HEADERS.filter((header) => header !== 'Readiness'), 'no checks hides the column')
     assert.equal(table.querySelectorAll('col').length, COLUMN_HEADERS.length - 1)
   } finally { hidden.window.close() }
+})
+
+test('only PBIs flag a missing parent, including when other type fields pass; a known parent needs no readable details', () => {
+  const pbi = { ...emptyStory, effort: 3, filledText: { acceptanceCriteria: true } }
+  assert.deepEqual(getTriageReadiness(pbi, readinessChecks).missing, ['Parent (recommended)'])
+  for (const workItemType of ['Bug', 'Task', 'Feature']) {
+    assert.equal(getTriageReadiness({ ...pbi, workItemType }, readinessChecks).checks.some(({ check }) => check === 'parent'), false)
+  }
+  assert.equal(getTriageReadiness({ ...pbi, workItemType: ' product backlog ITEM ' }, readinessChecks).ready, false)
+  const linked = { ...pbi, parent: { id: 99, workItemUrl: '', unavailable: true } }
+  assert.equal(getTriageReadiness(linked, readinessChecks).ready, true)
+  assert.deepEqual(getTriageReadiness(pbi, noChecks).checks, [], 'hiding readiness still hides all checks')
+  const resolveSprint = createBacklogSprintResolver([])
+  assert.deepEqual(filterTriageItems([pbi, linked], 'parent (recommended)', resolveSprint, readinessChecks), [pbi])
+
+  const dom = renderDocument({ result: { items: [pbi], warnings: [] } }, editingWith(true))
+  try {
+    const cells = cellsOf(dom.window.document.querySelector('tbody tr')!)
+    assert.match(cells.Readiness.textContent!, /Parent \(recommended\)/)
+    const stateButton = cells.State.querySelector('button')!
+    assert.ok(stateButton, 'state editing remains available with a missing parent')
+    assert.equal(stateButton.hasAttribute('disabled'), false)
+  } finally { dom.window.close() }
 })
 
 test('a cleared item says Cleared under Readiness, leaving Why empty, or under Why while Readiness is hidden', () => {

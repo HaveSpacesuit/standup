@@ -350,6 +350,32 @@ test('a saved link change shows the item’s new parent, titled once known, whil
   assert.equal(byId(patch(loaded, 1, null), 2), byId(loaded, 2), 'other items are untouched')
 })
 
+test('PBI parent readiness follows link edits without preventing the item from clearing triage', async () => {
+  const { client } = clientFor([raw(1, { 'System.WorkItemType': 'Product Backlog Item' })])
+  const loaded = await fetchTriageItems(client, team, options, {
+    ...metadata, workItemTypes: [...metadata.workItemTypes, 'Product Backlog Item'],
+    statesByType: { ...metadata.statesByType, 'product backlog item': metadata.statesByType.bug },
+  })
+  const checks = { bug: [], other: ['effort'] }
+  const missing = (result: TriageResult) => getTriageReadiness(result.items[0], checks).missing
+  assert.ok(missing(loaded).includes('Parent (recommended)'))
+  const patch = (result: TriageResult, parent: { id: number } | null) => {
+    const item = result.items[0]
+    return applyTriagePatch(result, { id: item.id, workItemUrl: item.workItemUrl, fields: getWorkItemFields(item), parent })
+  }
+  const linked = patch(loaded, { id: 99 })
+  assert.equal(missing(linked).includes('Parent (recommended)'), false)
+  const unlinked = patch(linked, null)
+  assert.ok(missing(unlinked).includes('Parent (recommended)'))
+  const item = unlinked.items[0]
+  const cleared = applyTriagePatch(unlinked, {
+    id: item.id, workItemUrl: item.workItemUrl, fields: { ...getWorkItemFields(item), tags: [], state: 'Approved' },
+  })
+  assert.equal(cleared.items[0].state, 'Approved', 'a parentless PBI can change state')
+  assert.deepEqual(cleared.items[0].reasons, [], 'readiness does not keep a PBI in triage')
+  assert.deepEqual(getListedTriageResult(cleared).items, [])
+})
+
 test('query engine isolates normalized cache keys by team, scope and options, invalidates and retries failures', async (t) => {
   let queries = 0
   let fail = false

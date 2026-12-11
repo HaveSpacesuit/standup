@@ -41,7 +41,7 @@ function isFilled(item: TriageItem, check: TriageCheck): boolean {
 }
 
 export type TriageReadiness = {
-  checks: Array<{ check: TriageCheck; label: string; filled: boolean }>
+  checks: Array<{ check: TriageCheck | 'parent'; label: string; filled: boolean }>
   /** The labels of the checks still empty, in the checks' order. */
   missing: string[]
   /** Every check for the item's type passes; true when its type has none. */
@@ -49,7 +49,10 @@ export type TriageReadiness = {
 }
 
 export function getTriageReadiness(item: TriageItem, checks: TriageReadinessChecks): TriageReadiness {
-  const results = getTriageChecksFor(item, checks).map((check) => ({ check, label: TRIAGE_CHECK_LABELS[check], filled: isFilled(item, check) }))
+  const results: TriageReadiness['checks'] = getTriageChecksFor(item, checks).map((check) => ({ check, label: TRIAGE_CHECK_LABELS[check], filled: isFilled(item, check) }))
+  if (hasTriageChecks(checks) && item.workItemType.trim().toLowerCase() === 'product backlog item') {
+    results.push({ check: 'parent', label: 'Parent (recommended)', filled: Boolean(item.parent) })
+  }
   const missing = results.filter((result) => !result.filled).map((result) => result.label)
   return { checks: results, missing, ready: missing.length === 0 }
 }

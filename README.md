@@ -495,6 +495,9 @@ areas), separate from Backlog's bug ranking and sprint planning.
   Effort and Acceptance criteria). Choose from Severity, Impact, Effort, Repro steps, Acceptance
   criteria, and Description. Leave both empty to hide the Readiness column. Like the age flag, the
   checks only redraw the table.
+  While readiness checks are shown, PBIs also flag a missing **Parent (recommended)**, so they are
+  less likely to get lost in Azure DevOps. A known parent ID counts even when its details are unavailable.
+  All readiness checks are advisory: a missing parent never blocks a state change or clearing triage.
 - **Similar items** chooses what each item's title is compared with besides the rest of the queue,
   which is always compared: **Open bugs** and **Bugs closed in the last** 180 days (1–365), both on by
   default. A source turned off is not loaded. The saved days are kept while closed bugs are off.

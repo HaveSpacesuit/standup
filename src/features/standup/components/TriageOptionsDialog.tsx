@@ -150,7 +150,8 @@ export function TriageOptionsDialog({ options, onSave, onClose, iterations, iter
                 Readiness checks
               </Typography>
               <Typography variant="body-sm" color="text.secondary">
-                Fields to fill in before an item is ready to clear. Leave both empty to hide the Readiness column.
+                Fields to fill in before an item is ready to clear. PBIs also check for a parent (recommended).
+                These checks never prevent state changes or clearing triage. Leave both empty to hide the Readiness column.
               </Typography>
             </Box>
             <ReadinessField label="Required on bugs" value={bugChecks} onChange={setBugChecks} />
