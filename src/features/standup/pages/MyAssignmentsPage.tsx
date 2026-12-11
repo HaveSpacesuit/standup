@@ -13,6 +13,7 @@ import {
   Typography,
 } from '@mui/material'
 import { Icon } from '@stratakit/mui'
+import svgChat from '@stratakit/icons/chat.svg'
 import svgCloudSync from '@stratakit/icons/cloud-sync.svg'
 import svgUser from '@stratakit/icons/user.svg'
 import { getTeamProfileLabel } from '../../../appSettings'
@@ -24,6 +25,7 @@ import { AssignmentsTable } from '../components/AssignmentsTable'
 import { PageToolbar } from '../components/PageToolbar'
 import { PatMissingNotice } from '../components/PatMissingNotice'
 import { QuickFilterField } from '../components/QuickFilterField'
+import { StandupNotesDialog } from '../components/StandupNotesDialog'
 import { SyncStatus } from '../components/SyncStatus'
 import { TeamConfigurationEmptyState } from '../components/TeamConfigurationEmptyState'
 import { TeamToolbarControls, type TeamOption } from '../components/TeamToolbarControls'
@@ -194,6 +196,7 @@ export function MyAssignmentsPage({
   const { pins, pendingMoves } = usePinnedGroups(rows, grouping, teamDataSyncedAt, isTeamDataLoading)
   const filtering = filter.trim() !== ''
   const [changedOnly, setChangedOnly] = useState(false)
+  const [notesOpen, setNotesOpen] = useState(false)
   const visit = useAssignmentVisit(selectedTeamId)
   // Item histories load after the board does; until they have, nothing is known to have changed, and saying so would mislead.
   const changesKnown = rows.length === 0 || rows.some((row) => changeDetailsByItemId[row.item.id] !== undefined)
@@ -365,6 +368,15 @@ export function MyAssignmentsPage({
               ))}
             </ToggleButtonGroup>
           </Box>
+          <Button
+            size="small"
+            startIcon={<Icon href={svgChat} />}
+            disabled={!canList || rows.length === 0}
+            onClick={() => setNotesOpen(true)}
+            sx={{ whiteSpace: 'nowrap' }}
+          >
+            Standup notes
+          </Button>
           <TeamToolbarControls
             teamOptions={teamOptions}
             selectedTeamId={selectedTeamId}
@@ -380,6 +392,16 @@ export function MyAssignmentsPage({
         </Box>
       </PageToolbar>
       {content}
+      {notesOpen && viewer ? (
+        <StandupNotesDialog
+          rows={rows}
+          detailsByItemId={changeDetailsByItemId}
+          viewer={viewer}
+          members={members}
+          currentIterationName={currentIterationName}
+          onClose={() => setNotesOpen(false)}
+        />
+      ) : null}
     </Box>
   )
 }

@@ -299,6 +299,13 @@ export function getCardChangeForStep(detail: CardChangeDetail | undefined, cardS
   return { ...detail, reason: 'Tester assigned' }
 }
 
+/** Why a blocked item is blocked: what its blocked tag says, or its blocked state, or that nobody said. */
+export function getItemBlockedReason(item: Pick<WorkItemSummary, 'tags' | 'state'>): string {
+  const tagReason = getBlockedReason(findBlockedTag(item.tags) ?? '')
+  const stateReason = item.state && isDefaultColumnState('Blocked', item.state) ? item.state.trim() : ''
+  return tagReason || stateReason || 'no reason given'
+}
+
 /** A card-level step for work items whose next move does not depend on a PR. */
 export function getCardNextStep(item: WorkItemSummary, rowMember?: IdentityRef | null): NextStep | null {
   if (item.kind === 'pull-request') {
@@ -306,9 +313,7 @@ export function getCardNextStep(item: WorkItemSummary, rowMember?: IdentityRef |
   }
 
   if (item.status === 'Blocked') {
-    const tagReason = getBlockedReason(findBlockedTag(item.tags) ?? '')
-    const stateReason = item.state && isDefaultColumnState('Blocked', item.state) ? item.state.trim() : ''
-    return { tone: 'critical', iconHref: svgLock, text: `Blocked · ${tagReason || stateReason || 'no reason given'}` }
+    return { tone: 'critical', iconHref: svgLock, text: `Blocked · ${getItemBlockedReason(item)}` }
   }
 
   const state = normalizeStateName(item.state)
