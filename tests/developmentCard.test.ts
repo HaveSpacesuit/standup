@@ -822,16 +822,24 @@ test('an in-testing card says its tester was assigned on the card, compact line,
   assert.match(details, /Last changeTester assigned · 16h ago/)
 })
 
-test('a compact title reserves the full effort badge height without unclamping its text', () => {
-  for (const effort of [0, 8, 40]) {
-    const html = render({ item: { ...baseItem, effort }, compact: true })
-    assert.match(html, /min-height:18px;[^{}]*-webkit-line-clamp:1/)
-    assert.match(textOf(html), new RegExp(`Effort ${effort}`))
-  }
+test('full and compact titles reserve badge and avatar height even when the title fits on one line', () => {
+  for (const compact of [false, true]) {
+    const clamp = compact ? 1 : 2
+    for (const effort of [0, 8, 40]) {
+      const html = render({ item: { ...baseItem, title: 'Short title', effort }, compact })
+      assert.match(html, new RegExp(`min-height:18px;[^{}]*-webkit-line-clamp:${clamp}`))
+      assert.match(textOf(html), new RegExp(`Effort ${effort}`))
+    }
 
-  const withoutEffort = render({ item: { ...baseItem, effort: undefined }, compact: true })
-  assert.doesNotMatch(withoutEffort, /min-height:18px;[^{}]*-webkit-line-clamp:1/)
-  assert.match(withoutEffort, /-webkit-line-clamp:1/)
+    const item = { ...baseItem, title: 'Short title', effort: undefined }
+    const avatarOnly = render({ item, compact, owner: { displayName: 'Alex' } })
+    assert.match(avatarOnly, /data-card-owner/)
+    assert.match(avatarOnly, new RegExp(`min-height:18px;[^{}]*-webkit-line-clamp:${clamp}`))
+
+    const withoutAside = render({ item, compact })
+    assert.doesNotMatch(withoutAside, new RegExp(`min-height:18px;[^{}]*-webkit-line-clamp:${clamp}`))
+    assert.match(withoutAside, new RegExp(`-webkit-line-clamp:${clamp}`))
+  }
 })
 
 test('the regular card is unaffected by the compact layout', () => {

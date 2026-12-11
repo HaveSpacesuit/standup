@@ -139,8 +139,8 @@ function CardTitle({ item, model, owner = null, lines, showTitleTooltip = false,
       sx={{
         lineHeight: 1.25,
         wordBreak: 'break-word',
-        // A single clamped text line can be shorter than the floated effort badge.
-        minHeight: lines === 1 && hasAside ? EFFORT_BADGE_HEIGHT : undefined,
+        // Even a two-line clamp can contain just one line, shorter than the badge or avatar.
+        minHeight: hasAside ? EFFORT_BADGE_HEIGHT : undefined,
         ...(lines
           ? { display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: lines, overflow: 'hidden' }
           : {}),
