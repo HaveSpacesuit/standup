@@ -481,6 +481,7 @@ export function AppNavigationRail({
               style={{inlineSize: 'unset'}}
             />
           </NavigationRail.ListItem>
+          <Divider style={{ margin: '8px 0' }} />
           <NavigationRail.ListItem>
             <NavigationRail.Anchor
               href="#development"
