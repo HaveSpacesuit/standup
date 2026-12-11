@@ -1,4 +1,4 @@
-import { memo, useId, useState } from 'react'
+import { memo, useId, useMemo, useState, type ReactNode } from 'react'
 import { Box, Button, CircularProgress, IconButton, Menu, MenuItem, Paper, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from '@mui/material'
 import type { SxProps, Theme } from '@mui/material/styles'
 import { Icon } from '@stratakit/mui'
@@ -6,17 +6,23 @@ import svgChevronDown from '@stratakit/icons/chevron-down.svg'
 import svgChevronRight from '@stratakit/icons/chevron-right.svg'
 import svgInfo from '@stratakit/icons/info.svg'
 import type { TeamProfile } from '../../../appSettings'
+import type { TeamPullRequest } from '../../../ado/queryEngine'
+import type { EditableWorkItemField } from '../../../ado/workItemUpdateApi'
 import { workItemUrlFor } from '../../../ado/workItemPatch'
+import type { AssignmentPullRequestActions } from '../hooks/useAssignmentPullRequests'
+import { getAssignmentPullRequests, getPullRequestKey } from '../utils/assignmentPullRequests'
 import { formatEffortPoints } from '../utils/sprintEffortTotals'
 import type { BacklogSprint, BacklogSprintResolver } from '../utils/backlogSprint'
 import { DONE_WINDOWS, type AssignmentGroup, type AssignmentGroupKey, type AssignmentRow, type DoneWindow } from '../utils/myAssignments'
+import { getEditableFields } from '../utils/workItemEditing'
 import { AppTooltip as Tooltip } from './AppTooltip'
+import { AssignmentPullRequestRow } from './AssignmentPullRequestRow'
 import { DevelopmentCardStep } from './DevelopmentCardStep'
-import { DevelopmentPullRequestRow } from './DevelopmentPullRequestRow'
 import { RolloverSprintIndicator } from './RolloverSprintIndicator'
 import { StableTableBody } from './StableTableBody'
+import { EditableFieldButton, EditTagsButton, WorkItemActions } from './WorkItemActions'
 import { EffortBadge, WorkItemTypeIcon } from './WorkItemCardParts'
-import { NotSet, SprintLabel, StateLabel } from './WorkItemFields'
+import { MissingValue, NotSet, SprintLabel, StateLabel } from './WorkItemFields'
 import { WorkItemTitle } from './WorkItemTitle'
 import { formatShortAge, TERTIARY_TEXT_COLOR, visuallyHiddenSx } from './developmentCardDisplay'
 import {
@@ -29,7 +35,11 @@ import {
   getHandoffTrail,
   type HandoffStage,
 } from './myAssignmentsDisplay'
+import { getEditableRowProps, useWorkItemEditing } from './workItemEditingContext'
+import { revealPreviewToggles } from './workItemPreviewDisplay'
 import { METER_TRACK_COLOR, stickyHeadCellSx, workItemTitleCellSx } from './workItemTableDisplay'
+
+const NOT_RELOADING: ReadonlySet<string> = new Set()
 
 const COLUMNS = [
   { label: 'Work item' },
@@ -131,25 +141,72 @@ type AssignmentRowViewProps = {
   team: Pick<TeamProfile, 'orgName' | 'projectName'>
   currentIterationName: string | null
   sprint: BacklogSprint
+  /** The inbox's pull requests that link to the item. */
+  inboxPullRequests?: readonly TeamPullRequest[]
+  /** The item is on the board and the viewer's: its fields can be changed and its pull requests acted on. */
+  editable: boolean
+  /** The group the row moves to at the next refresh, when an edit has changed where it belongs. */
+  pendingMove?: AssignmentGroupKey
+  currentUserId?: string
+  pullRequestActions?: AssignmentPullRequestActions
+  reloadingPullRequests?: ReadonlySet<string>
 }
 
-const AssignmentRowView = memo(function AssignmentRowView({ row, team, currentIterationName, sprint }: AssignmentRowViewProps) {
+const titleRowSx: SxProps<Theme> = {
+  display: 'flex',
+  alignItems: 'flex-start',
+  gap: 1,
+  '& > :not(.row-tools)': { minWidth: 0 },
+  '& > .row-tools': { ml: 'auto', my: -0.5, flex: 'none', display: 'inline-flex' },
+}
+
+const AssignmentRowView = memo(function AssignmentRowView({
+  row,
+  team,
+  currentIterationName,
+  sprint,
+  inboxPullRequests,
+  editable,
+  pendingMove,
+  currentUserId,
+  pullRequestActions,
+  reloadingPullRequests = NOT_RELOADING,
+}: AssignmentRowViewProps) {
   const { item, openPullRequests, carriedOverFrom } = row
+  const editing = useWorkItemEditing()
+  const workItemUrl = item.workItemUrl ?? workItemUrlFor(team, item.id)
+  const editableItem = useMemo(() => ({ ...item, workItemUrl }), [item, workItemUrl])
+  const editableFields = editable ? getEditableFields(editableItem) : []
   const step = getAssignmentCardStep(row, currentIterationName)
   const trail = getHandoffTrail(row)
   const age = formatShortAge(item.recentActivityAt)
-  const repositories = new Set(openPullRequests.map((pullRequest) => pullRequest.repositoryName))
+  const pullRequests = useMemo(() => getAssignmentPullRequests(openPullRequests, inboxPullRequests), [openPullRequests, inboxPullRequests])
+  const repositories = new Set(pullRequests.map(({ summary }) => summary.repositoryName))
+  const field = (name: EditableWorkItemField, children: ReactNode) => (
+    editable ? <EditableFieldButton item={editableItem} field={name}>{children}</EditableFieldButton> : children
+  )
 
   return (
-    <TableRow data-assignment-id={item.id} data-handed-off={row.handedOff || undefined}>
+    <TableRow data-assignment-id={item.id} data-handed-off={row.handedOff || undefined} {...(editable ? getEditableRowProps(editing, editableItem) : {})}>
       <TableCell sx={workItemTitleCellSx}>
-        <WorkItemTitle
-          item={{ id: item.id, title: item.title, tags: item.tags, workItemUrl: item.workItemUrl ?? workItemUrlFor(team, item.id) }}
-          icon={<WorkItemTypeIcon item={item} />}
-        />
+        <Box sx={titleRowSx}>
+          <WorkItemTitle
+            item={editable ? editableItem : { id: item.id, title: item.title, tags: item.tags, workItemUrl }}
+            icon={<WorkItemTypeIcon item={item} />}
+            editableTags={editable}
+            tagsAction={editable ? <EditTagsButton item={editableItem} /> : undefined}
+          />
+          {editable ? <Box className="row-tools"><WorkItemActions item={editableItem} /></Box> : null}
+        </Box>
+        {pendingMove ? (
+          <Typography variant="caption-md" sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mt: 0.5, color: TERTIARY_TEXT_COLOR }}>
+            <Icon href={svgInfo} alt="" />
+            Moves to {ASSIGNMENT_GROUP_META[pendingMove].label} on refresh
+          </Typography>
+        ) : null}
       </TableCell>
       <TableCell>
-        <StateLabel state={item.state} />
+        {field('state', <StateLabel state={item.state} />)}
         {age ? (
           <Typography variant="caption-md" sx={{ display: 'block', color: TERTIARY_TEXT_COLOR }}>
             {age === 'now' ? 'Updated just now' : `Updated ${age} ago`}
@@ -157,10 +214,12 @@ const AssignmentRowView = memo(function AssignmentRowView({ row, team, currentIt
         ) : null}
       </TableCell>
       <TableCell align="right">
-        {typeof item.effort === 'number' ? <EffortBadge effort={item.effort} /> : <NotSet />}
+        {field('effort', typeof item.effort === 'number'
+          ? <EffortBadge effort={item.effort} />
+          : editableFields.includes('effort') ? <MissingValue tip="Effort is not set yet." /> : <NotSet />)}
       </TableCell>
       <TableCell sx={{ whiteSpace: 'nowrap' }}>
-        <SprintLabel sprint={sprint} iterationPath={item.iterationPath} />
+        {field('iterationPath', <SprintLabel sprint={sprint} iterationPath={item.iterationPath} />)}
         {carriedOverFrom ? (
           <Typography variant="caption-md" sx={{ display: 'flex', alignItems: 'center', gap: 0.25, color: TERTIARY_TEXT_COLOR }}>
             <RolloverSprintIndicator />
@@ -172,9 +231,19 @@ const AssignmentRowView = memo(function AssignmentRowView({ row, team, currentIt
         <Box sx={{ display: 'grid', gap: 0.75, minWidth: 0 }}>
           {step ? <Box sx={{ '& > *': { mt: 0 } }}><DevelopmentCardStep step={step} /></Box> : null}
           {trail ? <HandoffTrail stages={trail} /> : null}
-          {openPullRequests.map((pullRequest) => (
-            <DevelopmentPullRequestRow key={pullRequest.id} pullRequest={pullRequest} showRepository={repositories.size > 1} />
-          ))}
+          {pullRequests.map((pullRequest) => {
+            const key = getPullRequestKey(pullRequest.summary)
+            return (
+              <AssignmentPullRequestRow
+                key={key}
+                pullRequest={pullRequest}
+                showRepository={repositories.size > 1}
+                currentUserId={currentUserId}
+                actions={editable ? pullRequestActions : undefined}
+                reloading={reloadingPullRequests.has(key)}
+              />
+            )
+          })}
         </Box>
       </TableCell>
     </TableRow>
@@ -314,7 +383,21 @@ function DoneStatusRow({ done, empty }: { done: DoneWindowControl; empty: boolea
 }
 
 /** The grouped, collapsible list of the viewer's items. */
-export function AssignmentsTable({ groups, team, currentIterationName, resolveSprint, allClear, done, filtering = false }: {
+export function AssignmentsTable({
+  groups,
+  team,
+  currentIterationName,
+  resolveSprint,
+  allClear,
+  done,
+  filtering = false,
+  inboxPullRequests,
+  editableIds,
+  pendingMoves,
+  currentUserId,
+  pullRequestActions,
+  reloadingPullRequests,
+}: {
   groups: readonly AssignmentGroup[]
   team: Pick<TeamProfile, 'orgName' | 'projectName'>
   currentIterationName: string | null
@@ -325,6 +408,15 @@ export function AssignmentsTable({ groups, team, currentIterationName, resolveSp
   done?: DoneWindowControl
   /** True while a quick filter narrows the rows, when an empty Done group has nothing to say. */
   filtering?: boolean
+  /** The inbox's pull requests by the work items they link to. */
+  inboxPullRequests?: ReadonlyMap<number, readonly TeamPullRequest[]>
+  /** The items the viewer can edit and act on; the rest, such as items handed off, are read-only. */
+  editableIds: ReadonlySet<number>
+  /** The group each edited row moves to at the next refresh. */
+  pendingMoves?: ReadonlyMap<number, AssignmentGroupKey>
+  currentUserId?: string
+  pullRequestActions?: AssignmentPullRequestActions
+  reloadingPullRequests?: ReadonlySet<string>
 }) {
   const [collapsed, setCollapsed] = useState<ReadonlySet<AssignmentGroupKey>>(() => new Set())
   const toggle = (key: AssignmentGroupKey) => setCollapsed((current) => {
@@ -370,7 +462,7 @@ export function AssignmentsTable({ groups, team, currentIterationName, resolveSp
           }
 
           return (
-            <TableBody key={group.key} component={StableTableBody}>
+            <TableBody key={group.key} component={StableTableBody} sx={revealPreviewToggles('& > tr')}>
               <AssignmentGroupHeader group={group} collapsed={isCollapsed} onToggle={toggle} done={doneControl} />
               {isCollapsed ? null : clear ? (
                 <TableRow hover={false}>
@@ -383,6 +475,12 @@ export function AssignmentsTable({ groups, team, currentIterationName, resolveSp
                   team={team}
                   currentIterationName={currentIterationName}
                   sprint={resolveSprint(row.item.iterationPath)}
+                  inboxPullRequests={inboxPullRequests?.get(row.item.id)}
+                  editable={editableIds.has(row.item.id)}
+                  pendingMove={pendingMoves?.get(row.item.id)}
+                  currentUserId={currentUserId}
+                  pullRequestActions={pullRequestActions}
+                  reloadingPullRequests={reloadingPullRequests}
                 />
               ))}
               {isCollapsed || !doneControl ? null : <DoneStatusRow done={doneControl} empty={group.rows.length === 0} />}

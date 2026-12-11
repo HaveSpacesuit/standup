@@ -1,9 +1,11 @@
 import Box from '@mui/material/Box'
+import CircularProgress from '@mui/material/CircularProgress'
 import { Icon } from '@stratakit/mui'
 import type { ReactNode } from 'react'
 import { AdoAvatar } from './AdoAvatar'
 import { AppTooltip } from './AppTooltip'
 import { getToneColor, visuallyHiddenSx, type NextStep, type StepOwner } from './developmentCardDisplay'
+import { rowSpinnerSx } from './rowSpinnerSx'
 
 const ownerChipSx = {
   display: 'inline-flex',
@@ -56,7 +58,7 @@ function StepOwnerChip({ owner }: { owner: StepOwner }) {
 }
 
 /** One short line saying what has to happen next and, when known, who it is waiting on. */
-export function DevelopmentCardStep({ step, trailing }: { step: NextStep; trailing?: ReactNode }) {
+export function DevelopmentCardStep({ step, trailing, busyLabel }: { step: NextStep; trailing?: ReactNode; busyLabel?: string }) {
   const emphasized = step.tone !== 'neutral'
 
   return (
@@ -75,7 +77,7 @@ export function DevelopmentCardStep({ step, trailing }: { step: NextStep; traili
       }}
     >
       <Box component="span" sx={{ display: 'inline-flex', flex: '0 0 auto' }}>
-        <Icon href={step.iconHref} />
+        {busyLabel ? <CircularProgress size={16} aria-label={busyLabel} sx={rowSpinnerSx} /> : <Icon href={step.iconHref} />}
       </Box>
       <AppTooltip title={step.tooltip && step.tooltip !== step.text ? `${step.text}\n${step.tooltip}` : step.text}>
         <Box

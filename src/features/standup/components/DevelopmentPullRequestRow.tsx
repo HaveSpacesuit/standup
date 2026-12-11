@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { Box } from '@mui/material'
 import { Icon } from '@stratakit/mui'
 import svgGitBranch from '@stratakit/icons/git-branch.svg'
@@ -12,6 +13,7 @@ import {
   getPullRequestNextStep,
   getToneColor,
   TERTIARY_TEXT_COLOR,
+  type NextStep,
 } from './developmentCardDisplay'
 
 type DevelopmentPullRequestRowProps = {
@@ -20,10 +22,18 @@ type DevelopmentPullRequestRowProps = {
   showHeading?: boolean
   /** Names the repository when a work item has PRs in more than one place. */
   showRepository?: boolean
+  /** The step to show in place of the one the pull request's own state gives. */
+  step?: NextStep
+  /** Marks the pull request as an unpublished draft. */
+  draft?: boolean
+  /** Names the pull request as being updated, shown in place of its step's icon. */
+  updatingLabel?: string
+  /** Quick actions, shown under the step. */
+  actions?: ReactNode
 }
 
-export function DevelopmentPullRequestRow({ pullRequest, showHeading = true, showRepository = false }: DevelopmentPullRequestRowProps) {
-  const step = getPullRequestNextStep(pullRequest)
+export function DevelopmentPullRequestRow({ pullRequest, showHeading = true, showRepository = false, step: stepOverride, draft = false, updatingLabel, actions }: DevelopmentPullRequestRowProps) {
+  const step = stepOverride ?? getPullRequestNextStep(pullRequest)
   const approvals = getApprovalSummary(pullRequest)
   const closedLabel = getClosedPullRequestLabel(pullRequest)
   const repository = showRepository ? pullRequest.repositoryName : undefined
@@ -56,6 +66,23 @@ export function DevelopmentPullRequestRow({ pullRequest, showHeading = true, sho
               {pullRequest.id}
             </Box>
           </AppTooltip>
+        ) : null}
+
+        {draft ? (
+          <Box
+            component="span"
+            sx={{
+              flex: '0 0 auto',
+              px: 0.75,
+              borderRadius: 999,
+              border: '1px solid var(--stratakit-color-border-neutral-base)',
+              fontSize: 10,
+              lineHeight: '14px',
+              color: 'text.secondary',
+            }}
+          >
+            Draft
+          </Box>
         ) : null}
 
         {repository ? (
@@ -94,7 +121,8 @@ export function DevelopmentPullRequestRow({ pullRequest, showHeading = true, sho
         )}
       </Box>
 
-      {step ? <DevelopmentCardStep step={step} /> : null}
+      {step ? <DevelopmentCardStep step={step} busyLabel={updatingLabel} /> : null}
+      {actions}
     </Box>
   )
 }

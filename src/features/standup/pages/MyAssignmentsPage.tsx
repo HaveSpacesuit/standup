@@ -28,8 +28,11 @@ import { SyncStatus } from '../components/SyncStatus'
 import { TeamConfigurationEmptyState } from '../components/TeamConfigurationEmptyState'
 import { TeamToolbarControls, type TeamOption } from '../components/TeamToolbarControls'
 import { useCurrentUser } from '../hooks/useCurrentUser'
+import { useAssignmentPullRequests } from '../hooks/useAssignmentPullRequests'
 import { useDoneHistory } from '../hooks/useDoneHistory'
+import { usePinnedGroups } from '../hooks/usePinnedGroups'
 import { useRememberedView } from '../hooks/useRememberedView'
+import { countDraftPullRequests, groupPullRequestsByWorkItem } from '../utils/assignmentPullRequests'
 import { createBacklogSprintResolver } from '../utils/backlogSprint'
 import { loadAssignmentsDoneWindow, saveAssignmentsDoneWindow } from '../utils/lastViews'
 import {
@@ -160,16 +163,33 @@ export function MyAssignmentsPage({
     () => (doneHistory.items.length > 0 ? { ...doneHistory.assignees, ...workItemAssignees } : workItemAssignees),
     [doneHistory.items, doneHistory.assignees, workItemAssignees],
   )
-  const rows = useMemo(
+  const boardRows = useMemo(
     () => (viewer ? getAssignmentRows(items, viewer, { currentIterationName, teamIterations, rolledOverItemIds, doneWindow, workItemAssignees: assignees }) : []),
     [viewer, items, currentIterationName, teamIterations, rolledOverItemIds, doneWindow, assignees],
   )
+  // The inbox is read once an item has a pull request, to show drafts and offer the quick actions on the rest.
+  const hasPullRequests = useMemo(() => boardRows.some((row) => row.openPullRequests.length > 0 || row.otherPullRequestCount > 0), [boardRows])
+  const pullRequestInbox = useAssignmentPullRequests({
+    queryEngine: patConfigured ? queryEngine : null,
+    team,
+    enabled: viewer !== null && !hasError && hasPullRequests,
+    reloadKey: teamDataSyncedAt,
+    onBoardRefresh: onRefresh,
+  })
+  const inboxPullRequests = useMemo(() => groupPullRequestsByWorkItem(pullRequestInbox.pullRequests), [pullRequestInbox.pullRequests])
+  const rows = useMemo(() => countDraftPullRequests(boardRows, inboxPullRequests), [boardRows, inboxPullRequests])
+  // Only items on the board that are the viewer's can be edited; one handed off, or found only by the done lookup, can't.
+  const editableIds = useMemo(() => {
+    const onBoard = new Set(workItems.map((item) => item.id))
+    return new Set(rows.filter((row) => !row.handedOff && onBoard.has(row.item.id)).map((row) => row.item.id))
+  }, [rows, workItems])
+  const { pins, pendingMoves } = usePinnedGroups(rows, grouping, teamDataSyncedAt, isTeamDataLoading)
   const filtering = filter.trim() !== ''
   const filteredRows = useMemo(
     () => (filtering ? rows.filter((row) => matchesAssignmentFilter(row.item, filter)) : rows),
     [rows, filter, filtering],
   )
-  const groups = useMemo(() => groupAssignments(filteredRows, grouping), [filteredRows, grouping])
+  const groups = useMemo(() => groupAssignments(filteredRows, grouping, pins), [filteredRows, grouping, pins])
   const segments = useMemo(() => getSprintEffortSegments(rows, currentIterationName), [rows, currentIterationName])
   const resolveSprint = useMemo(() => createBacklogSprintResolver(teamIterations), [teamIterations])
   // An item whose history could not be read can't be placed in anyone's row, so one handed off by the viewer may be missing.
@@ -220,6 +240,12 @@ export function MyAssignmentsPage({
               {pullRequestBoardItemsError} Check that your Azure DevOps PAT has Code (Read) access and your account can access the repository, then refresh to try again.
             </Alert>
           ) : null}
+          {pullRequestInbox.error ? (
+            <Alert role="alert" severity="warning" action={<Button size="small" onClick={pullRequestInbox.retry}>Retry</Button>}>
+              <AlertTitle>Pull request details unavailable</AlertTitle>
+              {pullRequestInbox.error} Pull requests show as the board has them, without drafts or quick actions.
+            </Alert>
+          ) : null}
           {assigneesError ? (
             <Alert role="alert" severity="warning" action={<Button size="small" onClick={retryAssigneeHistory}>Retry</Button>}>
               <AlertTitle>Handed-off items unavailable</AlertTitle>
@@ -249,6 +275,12 @@ export function MyAssignmentsPage({
               currentIterationName={currentIterationName}
               resolveSprint={resolveSprint}
               filtering={filtering}
+              inboxPullRequests={inboxPullRequests}
+              editableIds={editableIds}
+              pendingMoves={pendingMoves}
+              currentUserId={pullRequestInbox.currentUserId}
+              pullRequestActions={pullRequestInbox.error ? undefined : pullRequestInbox.actions}
+              reloadingPullRequests={pullRequestInbox.reloadingKeys}
               allClear={filtering || rows.length === 0 ? undefined : `All clear. Nothing is waiting on you right now${waitingOnOthers > 0 ? `; ${waitingOnOthers} ${waitingOnOthers === 1 ? 'item is' : 'items are'} waiting on others` : ''}.`}
               done={{
                 value: doneWindow,

@@ -22,6 +22,7 @@ import {
   publishDraftPullRequest,
   replaceTeamPullRequest,
   requeueExpiredPullRequestBuild,
+  requeueFailedPullRequestBuild,
   type PullRequestCompletion,
   type PullRequestCompletionOptions,
   type PullRequestMergeStrategy,
@@ -1019,6 +1020,16 @@ export class AdoQueryEngine {
     signal?: AbortSignal,
   ): Promise<void> {
     await requeueExpiredPullRequestBuild(this.client, team, pullRequest, evaluationId, signal)
+  }
+
+  /** Then reload the PR with reloadTeamPullRequest, which updates the cached inbox. */
+  async requeueFailedPullRequestBuild(
+    team: Pick<TeamProfile, 'id' | 'orgName' | 'projectName' | 'teamName'>,
+    pullRequest: Pick<TeamPullRequest, 'id' | 'repositoryId'>,
+    evaluationId: string,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    await requeueFailedPullRequestBuild(this.client, team, pullRequest, evaluationId, signal)
   }
 
   /** Then reload the PR with reloadTeamPullRequest, which updates the cached inbox. */

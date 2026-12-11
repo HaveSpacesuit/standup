@@ -4,7 +4,7 @@ import { createServer } from 'vite'
 
 const server = await createServer({ configFile: false, server: { middlewareMode: true, ws: false } })
 after(() => server.close())
-const { addPullRequestComment, completePullRequest, fetchAllowedMergeStrategies, fetchTeamPullRequest, fetchTeamPullRequestInbox, publishDraftPullRequest, replaceTeamPullRequest, requeueExpiredPullRequestBuild } = await server.ssrLoadModule('/src/ado/teamPullRequestInboxApi.ts')
+const { addPullRequestComment, completePullRequest, fetchAllowedMergeStrategies, fetchTeamPullRequest, fetchTeamPullRequestInbox, publishDraftPullRequest, replaceTeamPullRequest, requeueExpiredPullRequestBuild, requeueFailedPullRequestBuild } = await server.ssrLoadModule('/src/ado/teamPullRequestInboxApi.ts')
 const { AdoWriteError } = await server.ssrLoadModule('/src/ado/httpClient.ts')
 const { isReadyForCurrentUser } = await server.ssrLoadModule('/src/features/standup/utils/teamPullRequestViews.ts')
 const { AdoQueryEngine } = await server.ssrLoadModule('/src/ado/queryEngine.ts')
@@ -767,6 +767,29 @@ test('requeue permission failures explain the Code read/write PAT requirement', 
       && error.action === 'requeue'
       && /Code \(Read & write\)/.test(error.message),
   )
+})
+
+test('re-running a failed validation PATCHes its evaluation once the failed build has finished, expired or not', async () => {
+  for (const expired of [false, true]) {
+    const { client, calls } = requeueClient({ policyStatus: 'rejected', expired })
+    await requeueFailedPullRequestBuild(client, team, { id: 42, repositoryId: 'repo-id' }, 'evaluation-1')
+    const patch = calls.find((call) => call.method === 'PATCH')
+    assert.equal(patch?.path, '/project/_apis/policy/evaluations/evaluation-1')
+    assert.deepEqual(patch?.body, { status: 'queued' })
+  }
+})
+
+test('re-running refuses an evaluation that no longer failed, or a build still running, without PATCHing', async () => {
+  const cases = [
+    { options: { policyStatus: 'approved', expired: false }, message: /no longer a failed/ },
+    { options: { policyStatus: 'queued', expired: true }, message: /no longer a failed/ },
+    { options: { policyStatus: 'rejected', status: 'inProgress' }, message: /still queued or running\. It was not run again/ },
+  ]
+  for (const { options, message } of cases) {
+    const { client, calls } = requeueClient(options)
+    await assert.rejects(requeueFailedPullRequestBuild(client, team, { id: 42, repositoryId: 'repo-id' }, 'evaluation-1'), message)
+    assert.equal(calls.some((call) => call.method === 'PATCH'), false)
+  }
 })
 
 function patchClient(outcome: Record<string, unknown> | Error) {

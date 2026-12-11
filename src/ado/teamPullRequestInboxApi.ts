@@ -643,11 +643,22 @@ export function replaceTeamPullRequest(
   return { ...inbox, items: inbox.items.flatMap((item) => (isSamePullRequest(item, listed) ? (row ? [row] : []) : [item])) }
 }
 
-export async function requeueExpiredPullRequestBuild(
+type RequeueReason = 'expired' | 'failed'
+
+/** Whether the evaluation is still the kind of check that was offered for queueing again. */
+function isRequeueable(evaluation: PolicyEvaluationResponse, reason: RequeueReason): boolean {
+  const status = evaluation.status?.trim().toLowerCase() ?? ''
+  return reason === 'expired'
+    ? evaluation.context?.isExpired === true && ['queued', 'approved', 'rejected', 'broken'].includes(status)
+    : ['rejected', 'broken'].includes(status)
+}
+
+async function requeueBuildEvaluation(
   client: AdoRequestClient,
   team: Pick<TeamProfile, 'orgName' | 'projectName'>,
   pullRequest: Pick<TeamPullRequest, 'id' | 'repositoryId'>,
   evaluationId: string,
+  reason: RequeueReason,
   signal?: AbortSignal,
 ): Promise<void> {
   const evaluation = await client.request<PolicyEvaluationResponse>({
@@ -657,16 +668,14 @@ export async function requeueExpiredPullRequestBuild(
     params: { 'api-version': '7.1-preview.1' },
     signal,
   })
-  const evaluationStatus = evaluation.status?.trim().toLowerCase()
   if (evaluation.configuration?.type?.displayName?.trim().toLowerCase() !== 'build'
     || evaluation.configuration.isBlocking !== true
     || evaluation.configuration.isEnabled !== true
     || evaluation.configuration.isDeleted === true
-    || evaluation.context?.isExpired !== true
-    || typeof evaluation.context.buildId !== 'number'
-    || !['queued', 'approved', 'rejected', 'broken'].includes(evaluationStatus ?? '')
+    || typeof evaluation.context?.buildId !== 'number'
+    || !isRequeueable(evaluation, reason)
     || !pullRequest.repositoryId) {
-    throw new Error('This validation is no longer an expired, required build check. Refresh the PR before trying again.')
+    throw new Error(`This validation is no longer ${reason === 'expired' ? 'an expired' : 'a failed'}, required build check. Refresh the PR before trying again.`)
   }
 
   const build = await client.request<BuildResponse>({
@@ -677,7 +686,7 @@ export async function requeueExpiredPullRequestBuild(
     signal,
   })
   if (build.status?.toLowerCase() !== 'completed' || !build.finishTime) {
-    throw new Error('This validation is still queued or running. It was not queued again.')
+    throw new Error(`This validation is still queued or running. It was not ${reason === 'expired' ? 'queued' : 'run'} again.`)
   }
 
   try {
@@ -694,6 +703,27 @@ export async function requeueExpiredPullRequestBuild(
     if (error instanceof AdoWriteError) throw error.as('requeue')
     throw error
   }
+}
+
+export async function requeueExpiredPullRequestBuild(
+  client: AdoRequestClient,
+  team: Pick<TeamProfile, 'orgName' | 'projectName'>,
+  pullRequest: Pick<TeamPullRequest, 'id' | 'repositoryId'>,
+  evaluationId: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  await requeueBuildEvaluation(client, team, pullRequest, evaluationId, 'expired', signal)
+}
+
+/** Runs a required build validation again after it failed, once its build has finished. */
+export async function requeueFailedPullRequestBuild(
+  client: AdoRequestClient,
+  team: Pick<TeamProfile, 'orgName' | 'projectName'>,
+  pullRequest: Pick<TeamPullRequest, 'id' | 'repositoryId'>,
+  evaluationId: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  await requeueBuildEvaluation(client, team, pullRequest, evaluationId, 'failed', signal)
 }
 
 /** Azure DevOps' Publish: adds required reviewers, evaluates policies, and opens voting. */

@@ -5,10 +5,6 @@ import {
   Box,
   Button,
   CircularProgress,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
   IconButton,
   Link,
   Paper,
@@ -22,7 +18,6 @@ import {
   ToggleButtonGroup,
   Typography,
 } from '@mui/material'
-import { keyframes } from '@mui/material/styles'
 import { Icon } from '@stratakit/mui'
 import svgCloudSync from '@stratakit/icons/cloud-sync.svg'
 import svgGitMerge from '@stratakit/icons/git-merge.svg'
@@ -34,13 +29,15 @@ import svgSend from '@stratakit/icons/send.svg'
 import svgUser from '@stratakit/icons/user.svg'
 import svgUsers from '@stratakit/icons/users.svg'
 import type { TeamProfile } from '../../../appSettings'
-import type { AdoQueryEngine, PullRequestCompletion, TeamPullRequest, TeamPullRequestInboxResult } from '../../../ado/queryEngine'
+import type { AdoQueryEngine, TeamPullRequest, TeamPullRequestInboxResult } from '../../../ado/queryEngine'
 import { replaceTeamPullRequest } from '../../../ado/teamPullRequestInboxApi'
 import { workItemUrlFor } from '../../../ado/workItemPatch'
 import type { AutoRefreshOptions } from '../utils/autoRefresh'
 import { AppTooltip } from '../components/AppTooltip'
 import { AttentionBar } from '../components/AttentionBar'
-import { CompletePullRequestDialog, type CompletePr, type LoadMergeStrategies } from '../components/CompletePullRequestDialog'
+import type { CompletePr, LoadMergeStrategies } from '../components/CompletePullRequestDialog'
+import { PullRequestActionDialogs } from '../components/PullRequestActionDialogs'
+import { rowSpinnerSx } from '../components/rowSpinnerSx'
 import { TeamToolbarControls } from '../components/TeamToolbarControls'
 import { PageToolbar } from '../components/PageToolbar'
 import { SyncStatus } from '../components/SyncStatus'
@@ -58,7 +55,6 @@ import {
   getPullRequestChecksLine,
   getPullRequestGateProgress,
   getPullRequestTableStep,
-  type QueueableCheck,
 } from '../components/pullRequestTableDisplay'
 import {
   getPullRequestsForView,
@@ -82,6 +78,7 @@ import { filterPullRequests, formatPullRequestCount, UNKNOWN_AUTHOR_LABEL } from
 import { useActiveAppView } from '../hooks/useAppNavigation'
 import { useAutoRefresh } from '../hooks/useAutoRefresh'
 import { useRememberedView } from '../hooks/useRememberedView'
+import { usePullRequestActions, type PublishDraft, type QueueOutcome, type QueueValidation } from '../hooks/usePullRequestActions'
 import {
   formatShortAge,
   getApprovalSummary,
@@ -128,30 +125,10 @@ const VIEW_OPTIONS: Record<PullRequestView, { label: string; icon: string }> = {
   'ready-for-me': { label: 'To review', icon: svgInspection },
 }
 
-type QueueOutcome = {
-  queued: QueueableCheck[]
-  failed: Array<{ check: QueueableCheck; message: string }>
-}
-
-type QueueValidation = (pr: TeamPullRequest, checks: readonly QueueableCheck[]) => Promise<QueueOutcome>
-type PublishDraft = (pr: TeamPullRequest) => Promise<void>
 type ChangeReviewWait = (pr: TeamPullRequest, waiting: boolean) => void
 type ReloadPullRequest = (pr: TeamPullRequest) => Promise<void>
 
 const subLineSx = { display: 'block', mt: 0.25, color: 'text.secondary', fontVariantNumeric: 'tabular-nums' } as const
-
-const rowSpinnerTurn = keyframes`
-  to { transform: rotate(360deg); }
-`
-
-// The theme stops spinners outright under reduced motion; this one is the row's only sign it is updating, so keep a
-// slow turn. MUI still holds the arc's length still.
-const rowSpinnerSx = {
-  flex: 'none',
-  '@media (prefers-reduced-motion: reduce)': {
-    animation: `${rowSpinnerTurn} 6s linear infinite`,
-  },
-} as const
 
 /** Identifies a row: PR IDs can repeat across repositories. */
 function rowKey(pr: Pick<TeamPullRequest, 'id' | 'repositoryId'>): string {
@@ -191,10 +168,6 @@ function columnWidthSx({ minWidth, share }: { minWidth: number; share: number })
   // The table sits inside its outlined container's 1px border.
   const switchWidth = Math.ceil(minWidth / share) + 2
   return { width: minWidth, [`@container pr-content (min-width: ${switchWidth}px)`]: { width: `${share * 100}%` } }
-}
-
-function quoteNames(checks: readonly QueueableCheck[]): string {
-  return checks.map((check) => `“${check.name}”`).join(', ')
 }
 
 function openedAt(pr: TeamPullRequest): number {
@@ -357,73 +330,13 @@ function NextStepCell({ pr, currentUserId, reloading, onQueue, onPublish, onLoad
   onReviewWait: ChangeReviewWait
 }) {
   const step = getPullRequestTableStep(pr, currentUserId)
-  const [queuedIds, setQueuedIds] = useState<readonly string[]>([])
-  const [dialogChecks, setDialogChecks] = useState<QueueableCheck[] | null>(null)
-  const [queueing, setQueueing] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [publishDialogOpen, setPublishDialogOpen] = useState(false)
-  const [publishing, setPublishing] = useState(false)
-  const [publishError, setPublishError] = useState<string | null>(null)
-  // The row keeps showing the draft until its reload after publishing lands.
-  const [published, setPublished] = useState(false)
-  const [completeDialogOpen, setCompleteDialogOpen] = useState(false)
-  // A completed PR leaves the list when its row reloads, but a queued completion stays active while Azure DevOps merges it.
-  const [completion, setCompletion] = useState<PullRequestCompletion | null>(null)
-  // A queued check can still read as expired until Azure DevOps re-evaluates it; don't offer it twice.
-  const queueable = step.queueChecks.filter((check) => !queuedIds.includes(check.evaluationId))
-  const queued = step.queueChecks.length > queueable.length
-  const canPublish = pr.isDraft && !published
-  const showPublished = pr.isDraft && published
-  const canComplete = Boolean(step.canComplete) && !completion
+  const actions = usePullRequestActions({ pr, queueChecks: step.queueChecks, completable: Boolean(step.canComplete), onQueue, onPublish })
+  const { queueable, queued, canPublish, showPublished, canComplete, completion, queueLabel } = actions
   const emphasized = step.tone !== 'neutral'
   const stepTextSx = { minWidth: 0, overflowWrap: 'anywhere' } as const
-  const queueLabel = queueable.length === 1 ? 'Queue validation' : `Queue ${queueable.length} validations`
   // Line a button's icon up with the step text when the button starts the line.
   const leadingButtonSx = { ml: -1.5 } as const
   const waiting = step.reviewWait === 'waiting'
-  const closeDialog = () => {
-    setDialogChecks(null)
-    setError(null)
-  }
-
-  const closePublishDialog = () => {
-    setPublishDialogOpen(false)
-    setPublishError(null)
-  }
-
-  const confirmPublish = async () => {
-    setPublishing(true)
-    setPublishError(null)
-    try {
-      await onPublish(pr)
-      setPublished(true)
-      setPublishDialogOpen(false)
-    } catch (reason) {
-      setPublishError(reason instanceof Error ? reason.message : 'Unable to publish the draft.')
-    } finally {
-      setPublishing(false)
-    }
-  }
-
-  const confirmQueue = async () => {
-    if (!dialogChecks) return
-    setQueueing(true)
-    setError(null)
-    try {
-      const outcome = await onQueue(pr, dialogChecks)
-      setQueuedIds((ids) => [...ids, ...outcome.queued.map((check) => check.evaluationId)])
-      if (outcome.failed.length) {
-        setDialogChecks(outcome.failed.map((failure) => failure.check))
-        setError(outcome.failed.map((failure) => `${failure.check.name}: ${failure.message}`).join(' '))
-      } else {
-        setDialogChecks(null)
-      }
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Unable to queue validation.')
-    } finally {
-      setQueueing(false)
-    }
-  }
 
   return (
     <TableCell>
@@ -482,10 +395,7 @@ function NextStepCell({ pr, currentUserId, reloading, onQueue, onPublish, onLoad
               variant="text"
               startIcon={<Icon href={svgSend} />}
               aria-label={`Publish draft PR ${pr.id}`}
-              onClick={() => {
-                setPublishError(null)
-                setPublishDialogOpen(true)
-              }}
+              onClick={actions.openPublish}
               sx={{ ...(step.detail ? {} : leadingButtonSx), whiteSpace: 'nowrap' }}
             >
               Publish
@@ -497,10 +407,7 @@ function NextStepCell({ pr, currentUserId, reloading, onQueue, onPublish, onLoad
               variant="text"
               startIcon={<Icon href={svgPlay} />}
               aria-label={`${queueLabel} for PR ${pr.id}: ${queueable.map((check) => check.name).join(', ')}`}
-              onClick={() => {
-                setError(null)
-                setDialogChecks(queueable)
-              }}
+              onClick={actions.openQueue}
               sx={{ ...(step.detail || canPublish ? {} : leadingButtonSx), whiteSpace: 'nowrap' }}
             >
               {queueLabel}
@@ -522,7 +429,7 @@ function NextStepCell({ pr, currentUserId, reloading, onQueue, onPublish, onLoad
               variant="text"
               startIcon={<Icon href={svgGitMerge} />}
               aria-label={`Complete PR ${pr.id}`}
-              onClick={() => setCompleteDialogOpen(true)}
+              onClick={actions.openComplete}
               sx={{ ...(step.detail ? {} : leadingButtonSx), whiteSpace: 'nowrap' }}
             >
               Complete
@@ -535,54 +442,7 @@ function NextStepCell({ pr, currentUserId, reloading, onQueue, onPublish, onLoad
           ) : null}
         </Typography>
       ) : null}
-      {dialogChecks ? (
-        <Dialog open onClose={() => !queueing && closeDialog()} fullWidth maxWidth="xs">
-          <DialogTitle>{dialogChecks.length === 1 ? 'Queue expired validation?' : `Queue ${dialogChecks.length} expired validations?`}</DialogTitle>
-          <DialogContent>
-            <Typography variant="body-sm">
-              Queue {quoteNames(dialogChecks)} for PR {pr.id}? {dialogChecks.length === 1 ? 'It is' : 'Each is'} checked against
-              Azure DevOps again first, and only queues if its previous build has finished and the required policy is still expired.
-            </Typography>
-            {error ? <Alert severity="error" role="alert" sx={{ mt: 1.5 }}>{error}</Alert> : null}
-          </DialogContent>
-          <DialogActions>
-            <Button onClick={closeDialog} disabled={queueing}>Cancel</Button>
-            <Button variant="contained" onClick={confirmQueue} disabled={queueing}>
-              {queueing ? 'Queueing…' : dialogChecks.length === 1 ? 'Queue validation' : 'Queue validations'}
-            </Button>
-          </DialogActions>
-        </Dialog>
-      ) : null}
-      {publishDialogOpen ? (
-        <Dialog open onClose={() => !publishing && closePublishDialog()} fullWidth maxWidth="xs">
-          <DialogTitle>Publish draft PR?</DialogTitle>
-          <DialogContent>
-            <Typography variant="body-sm">
-              Publish PR {pr.id}? Azure DevOps adds its required reviewers, evaluates branch policies, and opens it for voting.
-            </Typography>
-            {publishError ? <Alert severity="error" role="alert" sx={{ mt: 1.5 }}>{publishError}</Alert> : null}
-          </DialogContent>
-          <DialogActions>
-            <Button onClick={closePublishDialog} disabled={publishing}>Cancel</Button>
-            <Button variant="contained" onClick={confirmPublish} disabled={publishing} autoFocus>
-              {publishing ? 'Publishing…' : 'Publish'}
-            </Button>
-          </DialogActions>
-        </Dialog>
-      ) : null}
-      {/* A reload that finds a newer push, a new vote, or a failing check closes the dialog along with the button. */}
-      {completeDialogOpen && canComplete ? (
-        <CompletePullRequestDialog
-          pr={pr}
-          onLoadMergeStrategies={onLoadMergeStrategies}
-          onComplete={onComplete}
-          onClose={() => setCompleteDialogOpen(false)}
-          onCompleted={(result) => {
-            setCompletion(result)
-            setCompleteDialogOpen(false)
-          }}
-        />
-      ) : null}
+      <PullRequestActionDialogs pr={pr} dialogs={actions.dialogs} onLoadMergeStrategies={onLoadMergeStrategies} onComplete={onComplete} />
     </TableCell>
   )
 }

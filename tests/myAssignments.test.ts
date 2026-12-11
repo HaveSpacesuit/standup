@@ -7,11 +7,13 @@ const server = await createServer({ configFile: false, server: { middlewareMode:
 after(() => server.close())
 const {
   getAssignmentRows,
+  getPendingMoves,
   getSprintEffortSegments,
   groupAssignments,
   isListedAssignment,
   matchesAssignmentFilter,
   resolveViewer,
+  trackGroupPins,
 } = await server.ssrLoadModule('/src/features/standup/utils/myAssignments.ts')
 const { getAssignmentCardStep, getHandoffTrail } = await server.ssrLoadModule('/src/features/standup/components/myAssignmentsDisplay.ts')
 const { getPreviousSprint } = await server.ssrLoadModule('/src/features/standup/utils/sprintLens.ts')
@@ -268,6 +270,64 @@ test('the card step names QA, a planned sprint, and a missing pull request witho
   assert.equal(step(item({ id: 6, status: 'Review', state: 'In Code Review' }))?.tone, 'attention')
   assert.equal(step(item({ id: 7, status: 'Done', state: 'Done' })), null)
   assert.equal(step(item({ id: 8, activePullRequests: [pullRequest()] })), null)
+})
+
+test('an item whose only pull request is an unpublished draft is not told to open one, nor taken to be merged', () => {
+  const asMember = viewerOf('Ada Lovelace')
+  const qa = { displayName: 'Quinn Tester', uniqueName: 'quinn@example.com' }
+  const [mine] = getAssignmentRows([item({ id: 1 })], viewer, options)
+  assert.equal(getAssignmentCardStep({ ...mine, draftPullRequestCount: 1 }, SPRINT), null)
+
+  const [handed] = getAssignmentRows(
+    [item({ id: 2, assignedTo: qa, status: 'Review', state: 'Available for testing' })],
+    asMember,
+    { ...options, workItemAssignees: { 2: { kind: 'team-member', label: 'Ada Lovelace' } } },
+  )
+  const [handedActive] = getAssignmentRows(
+    [item({ id: 3, assignedTo: qa, status: 'Active', state: 'Active' })],
+    asMember,
+    { ...options, workItemAssignees: { 3: { kind: 'team-member', label: 'Ada Lovelace' } } },
+  )
+  const merged = (row: unknown) => getHandoffTrail(row)?.find((stage: { key: string }) => stage.key === 'merged')?.state
+  assert.equal(merged(handedActive), 'done')
+  assert.equal(merged({ ...handedActive, draftPullRequestCount: 1 }), 'current')
+  assert.equal(merged({ ...handed, draftPullRequestCount: 1 }), 'done', 'an item already in testing was merged')
+})
+
+test('an edited row stays in its group until the next refresh, and its pending move names where it goes', () => {
+  const rowsOf = (...items: WorkItemSummary[]) => getAssignmentRows(items, viewer, options)
+  const active = [item({ id: 1 }), item({ id: 2 })]
+  const inReview = [item({ id: 1, status: 'Review', state: 'In Code Review' }), item({ id: 2 })]
+  const idsIn = (groups: Array<{ key: string; rows: Array<{ item: WorkItemSummary }> }>, key: string) =>
+    groups.find((group) => group.key === key)?.rows.map((row) => row.item.id).sort()
+
+  let tracked = trackGroupPins(null, rowsOf(...active), 'state', 100, false)
+  assert.equal(tracked.pins.size, 0)
+  assert.equal(trackGroupPins(tracked, rowsOf(...active), 'state', 100, false), tracked, 'nothing changed')
+
+  tracked = trackGroupPins(tracked, rowsOf(...inReview), 'state', 100, false)
+  assert.deepEqual([...tracked.pins], [[1, 'Active']])
+  assert.deepEqual([...getPendingMoves(tracked)], [[1, 'Review']])
+  const held = groupAssignments(rowsOf(...inReview), 'state', tracked.pins)
+  assert.deepEqual(idsIn(held, 'Active'), [1, 2])
+  assert.deepEqual(idsIn(held, 'Review'), [])
+  assert.deepEqual(idsIn(groupAssignments(rowsOf(...inReview), 'state'), 'Review'), [1], 'without the pin it moves')
+
+  const undone = trackGroupPins(tracked, rowsOf(...active), 'state', 100, false)
+  assert.equal(undone.pins.size, 0, 'moving back ends the pin')
+  assert.equal(trackGroupPins(tracked, rowsOf(item({ id: 2 })), 'state', 100, false).pins.size, 0, 'a row that leaves the list ends it too')
+  assert.equal(trackGroupPins(tracked, rowsOf(...inReview), 'move', 100, false).pins.size, 0, 'a new grouping')
+  assert.equal(trackGroupPins(tracked, rowsOf(...inReview), 'state', 101, false).pins.size, 0, 'a refresh')
+})
+
+test('rows that arrive with a refresh are placed where the data puts them, not pinned', () => {
+  const rowsOf = (...items: WorkItemSummary[]) => getAssignmentRows(items, viewer, options)
+  const before = trackGroupPins(null, rowsOf(item({ id: 1 })), 'state', 100, false)
+  const loading = trackGroupPins(before, rowsOf(item({ id: 1, status: 'Review', state: 'In Code Review' })), 'state', 100, true)
+  assert.equal(loading.pins.size, 0)
+  const loaded = trackGroupPins(loading, rowsOf(item({ id: 1, status: 'Review', state: 'In Code Review' })), 'state', 101, false)
+  assert.equal(loaded.pins.size, 0)
+  assert.equal(loaded.groups.get(1), 'Review')
 })
 
 test('the previous sprint is the latest past sprint, never the current one', () => {

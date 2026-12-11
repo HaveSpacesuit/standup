@@ -19,7 +19,12 @@ import {
   type PullRequestProgress,
 } from './developmentCardDisplay'
 
-export type QueueableCheck = { name: string; evaluationId: string }
+export type QueueableCheck = {
+  name: string
+  evaluationId: string
+  /** An expired pass is queued again; a failed check is run again. Taken as expired when missing. */
+  kind?: 'expired' | 'failed'
+}
 
 export type PullRequestChecksLine = {
   text: string

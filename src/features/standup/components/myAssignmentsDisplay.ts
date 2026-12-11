@@ -9,7 +9,9 @@ import svgSend from '@stratakit/icons/send.svg'
 import svgStatusSuccess from '@stratakit/icons/status-success.svg'
 import svgStopwatch from '@stratakit/icons/stopwatch.svg'
 import { isWaitingOnQa, type AssignmentGroupKey, type AssignmentRow, type DoneWindow } from '../utils/myAssignments'
+import type { TeamPullRequest } from '../../../ado/queryEngine'
 import { normalizeStateName, getCardNextStep, type NextStep, type StepOwner } from './developmentCardDisplay'
+import { getPullRequestTableStep, type QueueableCheck } from './pullRequestTableDisplay'
 import { getFirstName } from './standupOrder'
 
 type AssignmentGroupMeta = { label: string; iconHref: string; description: string }
@@ -124,7 +126,7 @@ export function getAssignmentCardStep(row: AssignmentRow, currentIterationName: 
     return { tone: 'neutral', iconHref: svgCalendar, text: planned ? `Planned for ${item.sprintName}` : 'Not started' }
   }
 
-  if (row.openPullRequests.length > 0) {
+  if (row.openPullRequests.length > 0 || (row.draftPullRequestCount ?? 0) > 0) {
     return null
   }
 
@@ -142,6 +144,25 @@ export function getAssignmentCardStep(row: AssignmentRow, currentIterationName: 
 export type HandoffStage = { key: 'developed' | 'merged' | 'testing' | 'done'; label: string; state: 'done' | 'current' | 'todo' }
 
 /**
+ * The line to show on a pull request's row in place of the board's own step, or undefined to keep the board's. It
+ * differs where the quick actions make another line the true one: a draft waiting to be published, and expired
+ * validations that are all that stands in the way of completing.
+ */
+export function getAssignmentPullRequestStep(
+  pullRequest: TeamPullRequest,
+  soleBlockerChecks: readonly QueueableCheck[],
+  currentUserId?: string,
+): NextStep | undefined {
+  const expiredOnly = soleBlockerChecks.length > 0 && soleBlockerChecks.every((check) => check.kind !== 'failed')
+  if (!pullRequest.isDraft && !expiredOnly) {
+    return undefined
+  }
+
+  const { tone, iconHref, text, tooltip } = getPullRequestTableStep(pullRequest, currentUserId)
+  return { tone, iconHref, text, tooltip }
+}
+
+/**
  * Where a handed-off item is on its way to Done: developed, merged, tested. Null for any other row. The board lists
  * only open pull requests, so an item with none is taken to be merged.
  */
@@ -151,7 +172,8 @@ export function getHandoffTrail(row: AssignmentRow): HandoffStage[] | null {
   }
 
   const testing = normalizeStateName(row.item.state) === 'available for testing'
-  const merged = testing || row.openPullRequests.length === 0
+  // A draft is not merged either, and the board leaves it out of the open pull requests.
+  const merged = testing || (row.openPullRequests.length === 0 && (row.draftPullRequestCount ?? 0) === 0)
   return [
     { key: 'developed', label: 'Developed', state: 'done' },
     { key: 'merged', label: 'Merged', state: merged ? 'done' : 'current' },
