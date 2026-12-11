@@ -300,7 +300,8 @@ function DialogBody({ busy, children }: { busy?: boolean; children: ReactNode })
     <DialogContent
       dividers
       aria-busy={busy || undefined}
-      sx={{ display: 'flex', flexDirection: 'column', gap: 4, px: 6, py: 4, overscrollBehavior: 'contain' }}
+      // Keep visually hidden row labels in this scroll container rather than the outer dialog.
+      sx={{ position: 'relative', display: 'flex', flexDirection: 'column', gap: 4, px: 6, py: 4, overscrollBehavior: 'contain' }}
     >
       {children}
     </DialogContent>
