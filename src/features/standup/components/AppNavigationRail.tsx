@@ -26,6 +26,7 @@ import { AppTooltip as Tooltip } from './AppTooltip'
 import { Icon } from '@stratakit/mui'
 import { unstable_NavigationRail as NavigationRail } from '@stratakit/structures'
 import svgDeveloper from '@stratakit/icons/developer.svg'
+import svgUser from '@stratakit/icons/user.svg'
 import svgGitMerge from '@stratakit/icons/git-merge.svg'
 import svgInspection from '@stratakit/icons/inspection.svg'
 import svgCategory from '@stratakit/icons/category.svg'
@@ -471,6 +472,15 @@ export function AppNavigationRail({
 
       <NavigationRail.Content>
         <NavigationRail.List>
+          <NavigationRail.ListItem>
+            <NavigationRail.Anchor
+              href="#assignments"
+              label="My assignments"
+              icon={`${svgUser}#icon-large`}
+              active={activeView === 'assignments'}
+              style={{inlineSize: 'unset'}}
+            />
+          </NavigationRail.ListItem>
           <NavigationRail.ListItem>
             <NavigationRail.Anchor
               href="#development"

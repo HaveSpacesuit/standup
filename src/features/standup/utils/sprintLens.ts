@@ -110,7 +110,7 @@ export function getSprintRemovals(
   ]))
 }
 
-function getPreviousSprintName(teamIterations: readonly TeamIterationOption[] | undefined, currentIterationName: string | null): string | null {
+export function getPreviousSprintName(teamIterations: readonly TeamIterationOption[] | undefined, currentIterationName: string | null): string | null {
   const current = currentIterationName?.trim().toLowerCase()
   const finish = (iteration: TeamIterationOption) => parseDateOnly(iteration.finishDate)?.getTime() ?? 0
   const previous = (teamIterations ?? [])

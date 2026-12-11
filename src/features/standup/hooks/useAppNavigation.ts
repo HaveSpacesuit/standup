@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useState, type RefObject } from 'react'
 import { loadLastPage, loadRememberLastView, saveLastPage } from '../utils/lastViews'
 
-export type AppView = 'development' | 'qa-activity' | 'triage' | 'backlog' | 'queries' | 'tests' | 'pipelines' | 'pull-requests'
+export type AppView = 'assignments' | 'development' | 'qa-activity' | 'triage' | 'backlog' | 'queries' | 'tests' | 'pipelines' | 'pull-requests'
 
 const APP_TITLE = 'ADO Team Explorer'
 
 // The page names the navigation rail shows; typed per view so a new page can't ship without a window title.
 const APP_VIEW_LABELS: Record<AppView, string> = {
+  assignments: 'My assignments',
   development: 'Development',
   'qa-activity': 'Quality Assurance',
   triage: 'Triage',
@@ -37,6 +38,10 @@ type UseAppNavigationResult = {
 function getViewFromHash(hash: string): AppView {
   if (!hash && loadRememberLastView()) {
     return loadLastPage() ?? 'development'
+  }
+
+  if (hash === '#assignments') {
+    return 'assignments'
   }
 
   if (hash === '#tests') {

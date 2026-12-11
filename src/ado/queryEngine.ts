@@ -10,6 +10,7 @@ import { WorkItemAssigneeResolver } from './assigneeResolver'
 import { fetchIterationWindowInfo, fetchTeamIterations } from './teamIterationsApi'
 import { fetchSprintDaysOff } from './sprintDaysOffApi'
 import { fetchTeamMembers } from './teamMembersApi'
+import { fetchCurrentUser, type CurrentUser } from './currentUserApi'
 import { fetchPullRequestCard, fetchUnlinkedActivePullRequestItems } from './teamPullRequestsApi'
 import { fetchTeamSubjectDescriptor } from './teamSettingsApi'
 import {
@@ -184,6 +185,7 @@ export class AdoQueryEngine {
   private readonly unlinkedPullRequestItemsCache = new Map<string, Promise<WorkItemSummary[]>>()
   private readonly teamPullRequestInboxCache = new Map<string, Promise<TeamPullRequestInboxResult>>()
   private readonly teamMembersCache = new Map<string, Promise<TeamMember[]>>()
+  private readonly currentUserCache = new Map<string, Promise<CurrentUser | null>>()
   private readonly currentIterationCache = new Map<string, Promise<IterationWindowInfo>>()
   private readonly teamSubjectDescriptorCache = new Map<string, Promise<string | null>>()
   private readonly projectWorkItemStatesCache = new Map<string, Promise<ProjectWorkItemTypeInfo>>()
@@ -284,6 +286,11 @@ export class AdoQueryEngine {
   ): Promise<TeamMember[]> {
     const cacheKey = team.id
     return this.getOrLoadCached(this.teamMembersCache, cacheKey, () => fetchTeamMembers(this.client, team), options?.forceRefresh)
+  }
+
+  /** The signed-in user, or null when Azure DevOps does not say who that is. Read once per organization. */
+  async getCurrentUser(team: Pick<TeamProfile, 'orgName'>, signal?: AbortSignal): Promise<CurrentUser | null> {
+    return this.getOrLoadCached(this.currentUserCache, team.orgName.toLowerCase(), () => fetchCurrentUser(this.client, team.orgName, signal))
   }
 
   async getWorkItemsForCurrentAndNextIteration(

@@ -5,7 +5,7 @@ export const LAST_PAGE_STORAGE_KEY = 'standup:last-page'
 const LAST_VIEW_STORAGE_KEY_PREFIX = 'standup:last-view'
 
 /** Pages with a toolbar View selector. */
-export type RememberedViewPage = Extract<AppView, 'development' | 'qa-activity' | 'triage' | 'backlog' | 'queries' | 'tests' | 'pipelines' | 'pull-requests'>
+export type RememberedViewPage = Extract<AppView, 'assignments' | 'development' | 'qa-activity' | 'triage' | 'backlog' | 'queries' | 'tests' | 'pipelines' | 'pull-requests'>
 
 export function lastViewStorageKey(page: RememberedViewPage): string {
   return `${LAST_VIEW_STORAGE_KEY_PREFIX}:${page}`
@@ -38,6 +38,7 @@ export function saveRememberLastView(rememberLastView: boolean): void {
 
 // Keyed by every page, so tsc flags a new page that restoring would otherwise skip.
 const RESTORABLE_PAGES: Record<AppView, true> = {
+  assignments: true,
   development: true,
   'qa-activity': true,
   triage: true,

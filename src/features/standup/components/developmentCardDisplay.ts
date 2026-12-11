@@ -279,7 +279,7 @@ export function getBlockedReason(tag: string): string {
   return reason.trim()
 }
 
-function isSamePerson(left: IdentityRef, right: IdentityRef): boolean {
+export function isSamePerson(left: IdentityRef, right: IdentityRef): boolean {
   const leftKeys = new Set(toIdentityKeys(left))
   return toIdentityKeys(right).some((key) => leftKeys.has(key))
 }

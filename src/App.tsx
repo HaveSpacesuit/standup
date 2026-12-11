@@ -26,6 +26,7 @@ type AppProps = {
 
 function App({ colorScheme, onToggleColorScheme }: AppProps) {
   const quickFilterInputRef = useRef<HTMLInputElement | null>(null)
+  const assignmentsQuickFilterInputRef = useRef<HTMLInputElement | null>(null)
   const qualityAssuranceQuickFilterInputRef = useRef<HTMLInputElement | null>(null)
   const backlogQuickFilterInputRef = useRef<HTMLInputElement | null>(null)
   const triageQuickFilterInputRef = useRef<HTMLInputElement | null>(null)
@@ -221,6 +222,7 @@ function App({ colorScheme, onToggleColorScheme }: AppProps) {
     selectedMemberFilter,
     onMemberFilterChange,
     quickFilterInputRefs: {
+      assignments: assignmentsQuickFilterInputRef,
       development: quickFilterInputRef,
       'qa-activity': qualityAssuranceQuickFilterInputRef,
       backlog: backlogQuickFilterInputRef,
@@ -256,6 +258,29 @@ function App({ colorScheme, onToggleColorScheme }: AppProps) {
         teamProfilesUnreadable={teamProfilesUnreadable}
         pipelinesPageProps={{ ...pipelinesPageProps, quickFilterInputRef: pipelinesQuickFilterInputRef }}
         testsPageProps={{ ...pipelinesPageProps, teamIterations }}
+        myAssignmentsPageProps={{
+          patConfigured,
+          queryEngine,
+          rememberLastView,
+          quickFilterInputRef: assignmentsQuickFilterInputRef,
+          teamOptions: teamProfiles,
+          selectedTeamId,
+          onTeamChange,
+          teamManagementUrl,
+          onRefresh,
+          isTeamDataLoading,
+          teamDataSyncedAt,
+          members,
+          membersError,
+          workItems: boardItems,
+          workItemsError,
+          pullRequestBoardItemsError,
+          currentIterationName,
+          iterationWindow,
+          teamIterations,
+          teamIterationsError,
+          rolledOverItemIds,
+        }}
         teamAssignmentsPageProps={{
           patConfigured,
           colorScheme,

@@ -28,6 +28,7 @@ const { default: gitMergeIcon } = await server.ssrLoadModule('@stratakit/icons/g
 const { default: chartLineIcon } = await server.ssrLoadModule('@stratakit/icons/chart-line.svg')
 const { default: scriptStatusIcon } = await server.ssrLoadModule('@stratakit/icons/script-status.svg')
 const { default: binderIcon } = await server.ssrLoadModule('@stratakit/icons/binder.svg')
+const { default: userIcon } = await server.ssrLoadModule('@stratakit/icons/user.svg')
 const { AppNavigationRail } = await server.ssrLoadModule('/src/features/standup/components/AppNavigationRail.tsx')
 
 const noop = () => {}
@@ -99,10 +100,11 @@ test('the initial window title and favicon use the ADO Team Explorer branding', 
   }
 })
 
-test('the navigation rail places team pull requests between Queries and Backlog', () => {
+test('the navigation rail leads with My assignments and places team pull requests between Queries and Backlog', () => {
   assert.deepEqual(
     renderNavigationAnchors('development').map(({ label, href }) => [label, href]),
     [
+      ['My assignments', '#assignments'],
       ['Development', '#development'],
       ['Quality Assurance', '#qa-activity'],
       ['Triage', '#triage'],
@@ -120,6 +122,13 @@ test('each navigation rail link names its page in the window title', async () =>
   for (const { label, href } of renderNavigationAnchors('development')) {
     assert.equal(getAppViewTitle(href!.slice(1)), `ADO Team Explorer | ${label}`)
   }
+})
+
+test('the My assignments link uses the user icon, carries no badge, and is active on its page', () => {
+  const assignments = renderNavigationAnchors('assignments').find(({ label }) => label === 'My assignments')
+  assert.equal(assignments?.icon, `${userIcon}#icon-large`)
+  assert.equal(assignments?.active, true)
+  assert.equal(renderNavigation('assignments').includes('MuiBadge'), false)
 })
 
 test('the Pull requests link uses the git-merge icon and is active on its page', () => {

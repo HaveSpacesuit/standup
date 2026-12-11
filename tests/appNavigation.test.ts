@@ -93,6 +93,7 @@ function setup(t: TestContext, {
 }
 
 for (const [view, label] of [
+  ['assignments', 'My assignments'],
   ['development', 'Development'],
   ['qa-activity', 'Quality Assurance'],
   ['triage', 'Triage'],
@@ -108,7 +109,7 @@ for (const [view, label] of [
   })
 }
 
-for (const view of ['development', 'qa-activity', 'triage', 'backlog', 'pipelines']) {
+for (const view of ['assignments', 'development', 'qa-activity', 'triage', 'backlog', 'pipelines']) {
   for (const modifier of ['ctrlKey', 'metaKey']) {
     test(`${modifier}+F focuses and selects the ${view} quick filter from the toolbar`, (t) => {
       const { calls, press } = setup(t, { view })
@@ -151,7 +152,7 @@ test('an unmounted quick filter does not suppress browser Find', (t) => {
 
 const noModifiers = { ctrlKey: false, metaKey: false }
 
-for (const view of ['development', 'qa-activity', 'triage', 'backlog', 'pipelines']) {
+for (const view of ['assignments', 'development', 'qa-activity', 'triage', 'backlog', 'pipelines']) {
   test(`/ focuses and selects the ${view} quick filter from the toolbar`, (t) => {
     const { calls, press } = setup(t, { view })
     assert.equal(press(undefined, noModifiers, '/').defaultPrevented, true)
@@ -208,6 +209,7 @@ test('member cycling still ignores editable targets and works from the toolbar',
 })
 
 for (const [hash, expectedView] of [
+  ['assignments', 'assignments'],
   ['development', 'development'],
   ['qa-activity', 'qa-activity'],
   ['backlog', 'backlog'],
