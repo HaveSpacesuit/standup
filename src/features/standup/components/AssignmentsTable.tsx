@@ -1,14 +1,15 @@
-import { memo, useState } from 'react'
-import { Box, IconButton, Paper, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from '@mui/material'
+import { memo, useId, useState } from 'react'
+import { Box, Button, CircularProgress, IconButton, Menu, MenuItem, Paper, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from '@mui/material'
 import type { SxProps, Theme } from '@mui/material/styles'
 import { Icon } from '@stratakit/mui'
+import svgChevronDown from '@stratakit/icons/chevron-down.svg'
 import svgChevronRight from '@stratakit/icons/chevron-right.svg'
 import svgInfo from '@stratakit/icons/info.svg'
 import type { TeamProfile } from '../../../appSettings'
 import { workItemUrlFor } from '../../../ado/workItemPatch'
 import { formatEffortPoints } from '../utils/sprintEffortTotals'
 import type { BacklogSprint, BacklogSprintResolver } from '../utils/backlogSprint'
-import type { AssignmentGroup, AssignmentGroupKey, AssignmentRow } from '../utils/myAssignments'
+import { DONE_WINDOWS, type AssignmentGroup, type AssignmentGroupKey, type AssignmentRow, type DoneWindow } from '../utils/myAssignments'
 import { AppTooltip as Tooltip } from './AppTooltip'
 import { DevelopmentCardStep } from './DevelopmentCardStep'
 import { DevelopmentPullRequestRow } from './DevelopmentPullRequestRow'
@@ -18,7 +19,16 @@ import { EffortBadge, WorkItemTypeIcon } from './WorkItemCardParts'
 import { NotSet, SprintLabel, StateLabel } from './WorkItemFields'
 import { WorkItemTitle } from './WorkItemTitle'
 import { formatShortAge, TERTIARY_TEXT_COLOR, visuallyHiddenSx } from './developmentCardDisplay'
-import { ASSIGNMENT_GROUP_META, getAssignmentCardStep } from './myAssignmentsDisplay'
+import {
+  ASSIGNMENT_GROUP_META,
+  describeHandoffTrail,
+  DONE_EMPTY_NOTES,
+  DONE_WINDOW_LABELS,
+  DONE_WINDOW_SUMMARIES,
+  getAssignmentCardStep,
+  getHandoffTrail,
+  type HandoffStage,
+} from './myAssignmentsDisplay'
 import { METER_TRACK_COLOR, stickyHeadCellSx, workItemTitleCellSx } from './workItemTableDisplay'
 
 const COLUMNS = [
@@ -55,6 +65,67 @@ const groupHeadSx: SxProps<Theme> = {
   '& .assignment-group-effort': { color: TERTIARY_TEXT_COLOR, fontVariantNumeric: 'tabular-nums' },
 }
 
+const PIP_COLOR = 'var(--stratakit-color-border-neutral-base)'
+const INFO_COLOR = 'var(--stratakit-color-bg-info-base)'
+
+const trailSx: SxProps<Theme> = {
+  display: 'flex',
+  alignItems: 'center',
+  flexWrap: 'wrap',
+  gap: '2px',
+  fontSize: 11,
+  color: TERTIARY_TEXT_COLOR,
+  '& .trail-stage': { display: 'inline-flex', alignItems: 'center', gap: '3px', whiteSpace: 'nowrap' },
+  '& .trail-pip': {
+    width: 12,
+    height: 12,
+    borderRadius: '50%',
+    border: `1.5px solid ${PIP_COLOR}`,
+    display: 'grid',
+    placeItems: 'center',
+    boxSizing: 'border-box',
+  },
+  // Drawn in CSS because the StrataKit Icon's own size and color rules outrank sx.
+  '& .trail-stage[data-state="done"] .trail-pip::after': {
+    content: '""',
+    width: 3,
+    height: 6,
+    marginTop: '-1px',
+    border: 'solid #fff',
+    borderWidth: '0 1.5px 1.5px 0',
+    transform: 'rotate(45deg)',
+  },
+  '& .trail-stage[data-state="done"] .trail-pip': { bgcolor: 'var(--stratakit-color-bg-positive-base)', borderColor: 'transparent' },
+  '& .trail-stage[data-state="current"]': { color: 'text.primary', fontWeight: 600 },
+  '& .trail-stage[data-state="current"] .trail-pip': {
+    borderColor: INFO_COLOR,
+    boxShadow: `inset 0 0 0 2px var(--stratakit-mui-palette-background-paper), inset 0 0 0 6px ${INFO_COLOR}`,
+  },
+  '& .trail-link': { width: 12, height: '1px', bgcolor: PIP_COLOR },
+  '@media (forced-colors: active)': {
+    '& .trail-stage[data-state="done"] .trail-pip': { bgcolor: 'Highlight', borderColor: 'Highlight' },
+    '& .trail-stage[data-state="done"] .trail-pip::after': { borderColor: 'HighlightText' },
+    '& .trail-stage[data-state="current"] .trail-pip': { borderColor: 'Highlight', boxShadow: 'none', bgcolor: 'Canvas', borderWidth: 3 },
+  },
+}
+
+/** Developed, merged, tested, done: how far a handed-off item is. The state is also in text, so color is not the only cue. */
+function HandoffTrail({ stages }: { stages: readonly HandoffStage[] }) {
+  return (
+    <Box role="img" aria-label={describeHandoffTrail(stages)} sx={trailSx}>
+      {stages.map((stage, index) => (
+        <Box key={stage.key} component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: '2px' }}>
+          {index > 0 ? <span className="trail-link" /> : null}
+          <span className="trail-stage" data-state={stage.state}>
+            <span className="trail-pip" />
+            {stage.label}
+          </span>
+        </Box>
+      ))}
+    </Box>
+  )
+}
+
 type AssignmentRowViewProps = {
   row: AssignmentRow
   team: Pick<TeamProfile, 'orgName' | 'projectName'>
@@ -65,11 +136,12 @@ type AssignmentRowViewProps = {
 const AssignmentRowView = memo(function AssignmentRowView({ row, team, currentIterationName, sprint }: AssignmentRowViewProps) {
   const { item, openPullRequests, carriedOverFrom } = row
   const step = getAssignmentCardStep(row, currentIterationName)
+  const trail = getHandoffTrail(row)
   const age = formatShortAge(item.recentActivityAt)
   const repositories = new Set(openPullRequests.map((pullRequest) => pullRequest.repositoryName))
 
   return (
-    <TableRow data-assignment-id={item.id}>
+    <TableRow data-assignment-id={item.id} data-handed-off={row.handedOff || undefined}>
       <TableCell sx={workItemTitleCellSx}>
         <WorkItemTitle
           item={{ id: item.id, title: item.title, tags: item.tags, workItemUrl: item.workItemUrl ?? workItemUrlFor(team, item.id) }}
@@ -99,6 +171,7 @@ const AssignmentRowView = memo(function AssignmentRowView({ row, team, currentIt
       <TableCell>
         <Box sx={{ display: 'grid', gap: 0.75, minWidth: 0 }}>
           {step ? <Box sx={{ '& > *': { mt: 0 } }}><DevelopmentCardStep step={step} /></Box> : null}
+          {trail ? <HandoffTrail stages={trail} /> : null}
           {openPullRequests.map((pullRequest) => (
             <DevelopmentPullRequestRow key={pullRequest.id} pullRequest={pullRequest} showRepository={repositories.size > 1} />
           ))}
@@ -108,13 +181,61 @@ const AssignmentRowView = memo(function AssignmentRowView({ row, team, currentIt
   )
 })
 
-function AssignmentGroupHeader({ group, collapsed, onToggle }: {
+/** How far back finished items go, and the state of the lookup that reaches the sprints the board does not hold. */
+export type DoneWindowControl = {
+  value: DoneWindow
+  onChange: (value: DoneWindow) => void
+  loading: boolean
+  error: string | null
+  onRetry: () => void
+}
+
+function DoneWindowMenu({ value, onChange }: { value: DoneWindow; onChange: (value: DoneWindow) => void }) {
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null)
+  const menuId = useId()
+
+  return (
+    <>
+      <Button
+        size="small"
+        aria-label={`Done items shown: ${DONE_WINDOW_SUMMARIES[value]}. Change`}
+        aria-haspopup="menu"
+        aria-expanded={anchor ? true : undefined}
+        aria-controls={anchor ? menuId : undefined}
+        endIcon={<Icon href={svgChevronDown} />}
+        onClick={(event) => setAnchor(event.currentTarget)}
+      >
+        {DONE_WINDOW_SUMMARIES[value]}
+      </Button>
+      <Menu id={menuId} anchorEl={anchor} open={anchor !== null} onClose={() => setAnchor(null)} slotProps={{ list: { 'aria-label': 'Show done items', dense: true } }}>
+        {DONE_WINDOWS.map((choice) => (
+          <MenuItem
+            key={choice}
+            role="menuitemradio"
+            aria-checked={choice === value}
+            selected={choice === value}
+            onClick={() => {
+              setAnchor(null)
+              onChange(choice)
+            }}
+          >
+            {DONE_WINDOW_LABELS[choice]}
+          </MenuItem>
+        ))}
+      </Menu>
+    </>
+  )
+}
+
+function AssignmentGroupHeader({ group, collapsed, onToggle, done }: {
   group: AssignmentGroup
   collapsed: boolean
   onToggle: (key: AssignmentGroupKey) => void
+  done?: DoneWindowControl
 }) {
   const meta = ASSIGNMENT_GROUP_META[group.key]
   const count = group.rows.length
+  const hidden = done?.value === 'none'
 
   return (
     <TableRow hover={false}>
@@ -131,10 +252,13 @@ function AssignmentGroupHeader({ group, collapsed, onToggle }: {
           </IconButton>
           <Icon href={meta.iconHref} alt="" />
           <span className="assignment-group-name">{meta.label}</span>
-          <span className="assignment-group-count">
-            <span aria-hidden="true">{count}</span>
-            <Box component="span" sx={visuallyHiddenSx}>{count === 1 ? '1 item' : `${count} items`}</Box>
-          </span>
+          {hidden ? null : (
+            <span className="assignment-group-count">
+              <span aria-hidden="true">{count}</span>
+              <Box component="span" sx={visuallyHiddenSx}>{count === 1 ? '1 item' : `${count} items`}</Box>
+            </span>
+          )}
+          {done ? <DoneWindowMenu value={done.value} onChange={done.onChange} /> : null}
           {group.effort > 0 ? (
             <span className="assignment-group-effort">
               <span aria-hidden="true">Σ </span>
@@ -152,14 +276,55 @@ function AssignmentGroupHeader({ group, collapsed, onToggle }: {
   )
 }
 
+/** What sits under a Done group's rows: the lookup in progress, why it failed, or that there is nothing to list. */
+function DoneStatusRow({ done, empty }: { done: DoneWindowControl; empty: boolean }) {
+  if (done.value === 'none') {
+    return null
+  }
+
+  if (done.error) {
+    return (
+      <TableRow hover={false}>
+        <TableCell colSpan={COLUMNS.length} role="alert" sx={{ color: 'text.secondary' }}>
+          Unable to look up finished items from the previous sprint: {done.error}{' '}
+          <Button size="small" onClick={done.onRetry}>Retry</Button>
+        </TableCell>
+      </TableRow>
+    )
+  }
+
+  if (done.loading) {
+    return (
+      <TableRow hover={false}>
+        <TableCell colSpan={COLUMNS.length} role="status" sx={{ color: 'text.secondary' }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+            <CircularProgress size={14} aria-hidden="true" />
+            Looking up finished items from the previous sprint…
+          </Box>
+        </TableCell>
+      </TableRow>
+    )
+  }
+
+  return empty ? (
+    <TableRow hover={false}>
+      <TableCell colSpan={COLUMNS.length} sx={{ color: 'text.secondary' }}>{DONE_EMPTY_NOTES[done.value]}</TableCell>
+    </TableRow>
+  ) : null
+}
+
 /** The grouped, collapsible list of the viewer's items. */
-export function AssignmentsTable({ groups, team, currentIterationName, resolveSprint, allClear }: {
+export function AssignmentsTable({ groups, team, currentIterationName, resolveSprint, allClear, done, filtering = false }: {
   groups: readonly AssignmentGroup[]
   team: Pick<TeamProfile, 'orgName' | 'projectName'>
   currentIterationName: string | null
   resolveSprint: BacklogSprintResolver
   /** Shown in an empty Your move, as good news rather than an empty list. */
   allClear?: string
+  /** Puts the done window menu in the Done group, which then always shows so the menu can be reached. */
+  done?: DoneWindowControl
+  /** True while a quick filter narrows the rows, when an empty Done group has nothing to say. */
+  filtering?: boolean
 }) {
   const [collapsed, setCollapsed] = useState<ReadonlySet<AssignmentGroupKey>>(() => new Set())
   const toggle = (key: AssignmentGroupKey) => setCollapsed((current) => {
@@ -181,7 +346,7 @@ export function AssignmentsTable({ groups, team, currentIterationName, resolveSp
     >
       <Table size="small" stickyHeader sx={{ minWidth: 960, tableLayout: 'fixed' }}>
         <TableCell component="caption" sx={visuallyHiddenSx}>
-          Work items assigned to you, grouped, with their state, effort, sprint, and what has to happen next, including their pull requests.
+          Work items assigned to you, or handed off by you, grouped, with their state, effort, sprint, and what has to happen next, including their pull requests.
         </TableCell>
         <colgroup>
           {COLUMNS.map((column) => <Box key={column.label} component="col" sx={column.width ? { width: column.width } : undefined} />)}
@@ -197,14 +362,16 @@ export function AssignmentsTable({ groups, team, currentIterationName, resolveSp
         </TableHead>
         {groups.map((group) => {
           const isCollapsed = collapsed.has(group.key)
+          const isDoneGroup = group.key === 'done' || group.key === 'Done'
+          const doneControl = isDoneGroup && !(filtering && group.rows.length === 0) ? done : undefined
           const clear = group.key === 'move' && group.rows.length === 0 && allClear
-          if (group.rows.length === 0 && !clear) {
+          if (group.rows.length === 0 && !clear && !doneControl) {
             return null
           }
 
           return (
             <TableBody key={group.key} component={StableTableBody}>
-              <AssignmentGroupHeader group={group} collapsed={isCollapsed} onToggle={toggle} />
+              <AssignmentGroupHeader group={group} collapsed={isCollapsed} onToggle={toggle} done={doneControl} />
               {isCollapsed ? null : clear ? (
                 <TableRow hover={false}>
                   <TableCell colSpan={COLUMNS.length} sx={{ color: 'text.secondary' }}>{allClear}</TableCell>
@@ -218,6 +385,7 @@ export function AssignmentsTable({ groups, team, currentIterationName, resolveSp
                   sprint={resolveSprint(row.item.iterationPath)}
                 />
               ))}
+              {isCollapsed || !doneControl ? null : <DoneStatusRow done={doneControl} empty={group.rows.length === 0} />}
             </TableBody>
           )
         })}

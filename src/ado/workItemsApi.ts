@@ -3,7 +3,7 @@ import { parseAssignedTo } from './identity'
 import type { AdoRequestClient } from './httpClient'
 import type { LinkedPullRequests, WorkItemPullRequestSummary, WorkItemSummary, PullRequestApiResponse } from './types'
 import { resolvePullRequestApprovalCount, resolvePullRequestReviewState } from './pullRequestReview'
-import { buildAttentionItemsWiql, buildIterationMembershipWiql, buildIterationScopedWiql, buildQaBucketCandidatesWiql } from './wiql'
+import { buildAttentionItemsWiql, buildDoneItemsEverAssignedToMeWiql, buildIterationMembershipWiql, buildIterationScopedWiql, buildQaBucketCandidatesWiql } from './wiql'
 import type { ProjectWorkItemTypeInfo } from './workItemTypesApi'
 import { attentionStateCategory, isOpenAttentionItem, matchingAttentionTags } from '../features/standup/utils/attentionTags'
 import { fetchPullRequestPolicies, fetchProjectId } from './policyEvaluationChecksApi'
@@ -674,6 +674,19 @@ export async function fetchWorkItemsForCurrentAndNextIteration(
   )
 
   return fetchWorkItemsByWiql(client, team, wiqlQuery, signal)
+}
+
+/** The finished items of the iterations that the signed-in user has ever been assigned, without their pull requests. */
+export async function fetchDoneItemsEverAssignedToMe(
+  client: AdoRequestClient,
+  team: Pick<TeamProfile, 'orgName' | 'projectName' | 'areaPath'>,
+  iterationPaths: readonly string[],
+  metadata: ProjectWorkItemTypeInfo,
+  signal?: AbortSignal,
+): Promise<WorkItemSummary[]> {
+  const wiql = buildDoneItemsEverAssignedToMeWiql(team.projectName, team.areaPath, iterationPaths, metadata)
+  const ids = await fetchWorkItemIdsByWiql(client, team, wiql, signal, true)
+  return fetchWorkItemSummariesByIds(client, team, ids, signal, { includePullRequests: false })
 }
 
 export type SprintScopeChanges = {

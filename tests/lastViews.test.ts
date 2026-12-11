@@ -36,9 +36,12 @@ after(async () => {
   else Reflect.deleteProperty(globalThis, 'localStorage')
 })
 const {
+  ASSIGNMENTS_DONE_WINDOW_STORAGE_KEY,
   REMEMBER_LAST_VIEW_STORAGE_KEY,
   LAST_PAGE_STORAGE_KEY,
+  loadAssignmentsDoneWindow,
   loadLastPage,
+  saveAssignmentsDoneWindow,
   saveLastPage,
   lastViewStorageKey,
   loadLastView,
@@ -175,6 +178,18 @@ test('unavailable storage does not prevent navigation', async (t) => {
   assert.deepEqual(navigation.pages, ['development', 'development'])
   await navigation.navigate('#tests')
   assert.deepEqual(navigation.pages, ['tests', 'tests'])
+})
+
+test('the assignments done window is remembered whether or not the last view is, and an unknown one is ignored', () => {
+  const windows = ['sprint', 'two', 'none'] as const
+  assert.equal(loadAssignmentsDoneWindow(windows), null)
+  saveAssignmentsDoneWindow('two')
+  assert.equal(loadAssignmentsDoneWindow(windows), 'two')
+  storage.set(ASSIGNMENTS_DONE_WINDOW_STORAGE_KEY, 'all')
+  assert.equal(loadAssignmentsDoneWindow(windows), null)
+  storageThrows = true
+  assert.doesNotThrow(() => saveAssignmentsDoneWindow('none'))
+  assert.equal(loadAssignmentsDoneWindow(windows), null)
 })
 
 test('the window title names the active page, including a restored one, and follows navigation', async (t) => {

@@ -71,3 +71,15 @@ export function loadLastView<View extends string>(page: RememberedViewPage, view
 export function saveLastView(page: RememberedViewPage, view: string): void {
   writeStoredValue(lastViewStorageKey(page), view)
 }
+
+export const ASSIGNMENTS_DONE_WINDOW_STORAGE_KEY = 'standup:assignments-done-window'
+
+/** How far back My assignments lists finished items, or null when none is saved or it is no longer one of `windows`. Kept whether or not the last view is remembered. */
+export function loadAssignmentsDoneWindow<Choice extends string>(windows: readonly Choice[]): Choice | null {
+  const stored = readStoredValue(ASSIGNMENTS_DONE_WINDOW_STORAGE_KEY)
+  return windows.find((choice) => choice === stored) ?? null
+}
+
+export function saveAssignmentsDoneWindow(choice: string): void {
+  writeStoredValue(ASSIGNMENTS_DONE_WINDOW_STORAGE_KEY, choice)
+}

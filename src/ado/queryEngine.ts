@@ -30,6 +30,7 @@ import {
 } from './teamPullRequestInboxApi'
 import { fetchBacklogBugs, fetchRecentlyClosedBugs, resolveClosedBugStates, resolveCompletedBugStates } from './backlogApi'
 import {
+  fetchDoneItemsEverAssignedToMe,
   fetchLinkedPullRequests,
   fetchQualityAssuranceRawData,
   fetchSprintCloseoutCandidates,
@@ -175,6 +176,7 @@ export class AdoQueryEngine {
   private readonly client: AdoHttpClient
   private readonly assigneeResolver: WorkItemAssigneeResolver
   private readonly teamWorkItemsCache = new Map<string, Promise<WorkItemSummary[]>>()
+  private readonly doneItemsCache = new Map<string, Promise<WorkItemSummary[]>>()
   private readonly sprintScopeChangesCache = new Map<string, Promise<SprintScopeChanges>>()
   private readonly qaRawDataCache = new Map<string, Promise<QualityAssuranceRawData>>()
   private readonly attentionItemsCache = new Map<string, Promise<AttentionItemsResult>>()
@@ -318,6 +320,20 @@ export class AdoQueryEngine {
     }), options?.forceRefresh)
   }
 
+  /**
+   * The finished items of the iterations that the signed-in user has ever been assigned, for My assignments' older Done
+   * items. Read only when asked for, since a long-tenured developer's finished work is large. The request is shared, so
+   * a caller leaving early does not cancel it for the next.
+   */
+  async getDoneItemsEverAssignedToMe(
+    team: Pick<TeamProfile, 'id' | 'orgName' | 'projectName' | 'areaPath'>,
+    iterationPaths: readonly string[],
+  ): Promise<WorkItemSummary[]> {
+    const cacheKey = `${team.id}:${iterationPaths.map((path) => path.toLowerCase()).sort().join('|')}`
+    return this.getOrLoadCached(this.doneItemsCache, cacheKey, async () =>
+      fetchDoneItemsEverAssignedToMe(this.client, team, iterationPaths, await this.getProjectWorkItemTypeInfo(team)))
+  }
+
   async getQualityAssuranceRawData(
     team: Pick<TeamProfile, 'id' | 'orgName' | 'projectName' | 'areaPath'>,
     _signal?: AbortSignal,
@@ -412,11 +428,13 @@ export class AdoQueryEngine {
         }
       }
       clearTeamEntries(this.sprintDaysOffCache, teamId)
+      clearTeamEntries(this.doneItemsCache, teamId)
       this.clearTeamPullRequestInbox(teamId)
       return
     }
 
     this.teamWorkItemsCache.clear()
+    this.doneItemsCache.clear()
     this.sprintScopeChangesCache.clear()
     this.sprintDaysOffCache.clear()
     this.unlinkedPullRequestItemsCache.clear()

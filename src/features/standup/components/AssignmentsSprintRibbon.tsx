@@ -26,7 +26,7 @@ function describeProgress(iteration: IterationInfo | null): string | null {
   }
 }
 
-/** The sprint's pace beside the effort that is the viewer's: how much is finished, in review, and still open. */
+/** The sprint's pace beside the effort that is the viewer's: how much is finished, in review, with QA, and still open. */
 export function AssignmentsSprintRibbon({ iteration, sprintName, segments }: {
   iteration: IterationInfo | null
   sprintName: string | null
@@ -43,6 +43,7 @@ export function AssignmentsSprintRibbon({ iteration, sprintName, segments }: {
   const parts = [
     { key: 'done', label: 'done', value: segments.done, color: getStatusColumnColor('Done', palette) },
     { key: 'review', label: 'in review', value: segments.review, color: getStatusColumnColor('Review', palette) },
+    ...(segments.withQa > 0 ? [{ key: 'withQa', label: 'with QA', value: segments.withQa, color: 'var(--stratakit-color-bg-info-base)' }] : []),
     { key: 'open', label: 'open', value: segments.open, color: getStatusColumnColor('Active', palette) },
   ]
 

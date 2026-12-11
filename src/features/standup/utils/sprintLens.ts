@@ -110,13 +110,17 @@ export function getSprintRemovals(
   ]))
 }
 
-export function getPreviousSprintName(teamIterations: readonly TeamIterationOption[] | undefined, currentIterationName: string | null): string | null {
+/** The most recently finished sprint before the current one. */
+export function getPreviousSprint(teamIterations: readonly TeamIterationOption[] | undefined, currentIterationName: string | null): TeamIterationOption | null {
   const current = currentIterationName?.trim().toLowerCase()
   const finish = (iteration: TeamIterationOption) => parseDateOnly(iteration.finishDate)?.getTime() ?? 0
-  const previous = (teamIterations ?? [])
+  return (teamIterations ?? [])
     .filter((iteration) => iteration.timeFrame === 'past' && iteration.name.trim().toLowerCase() !== current)
-    .sort((left, right) => finish(right) - finish(left))[0]
-  return previous?.name ?? null
+    .sort((left, right) => finish(right) - finish(left))[0] ?? null
+}
+
+export function getPreviousSprintName(teamIterations: readonly TeamIterationOption[] | undefined, currentIterationName: string | null): string | null {
+  return getPreviousSprint(teamIterations, currentIterationName)?.name ?? null
 }
 
 function sumEffort(items: readonly WorkItemSummary[]): number {

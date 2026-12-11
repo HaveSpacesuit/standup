@@ -1,6 +1,18 @@
 import { parseAssignedTo, toIdentityKeys, type IdentityRef } from './identity'
 import type { TeamProfile } from '../appSettings'
-import type { ResolvedWorkItemAssignee, TeamMemberLookup, WorkItemSummary, WorkItemUpdate } from './types'
+import type { ResolvedWorkItemAssignee, TeamMember, TeamMemberLookup, WorkItemSummary, WorkItemUpdate } from './types'
+
+/** Maps each team member's unique name and display name, lower-cased, to the display name that names their Development row. */
+export function buildTeamMemberLookup(members: readonly TeamMember[]): TeamMemberLookup {
+  const lookup: TeamMemberLookup = {}
+  for (const member of members) {
+    if (member.uniqueName) {
+      lookup[member.uniqueName.toLowerCase()] = member.displayName
+    }
+    lookup[member.displayName.toLowerCase()] = member.displayName
+  }
+  return lookup
+}
 
 /** Fetches (and, at the call site, caches) a work item's revision history — shared with every
  * other feature that needs `/updates` so a given item's history is only requested once. */

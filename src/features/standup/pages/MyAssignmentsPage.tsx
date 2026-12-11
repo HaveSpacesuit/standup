@@ -28,17 +28,25 @@ import { SyncStatus } from '../components/SyncStatus'
 import { TeamConfigurationEmptyState } from '../components/TeamConfigurationEmptyState'
 import { TeamToolbarControls, type TeamOption } from '../components/TeamToolbarControls'
 import { useCurrentUser } from '../hooks/useCurrentUser'
+import { useDoneHistory } from '../hooks/useDoneHistory'
 import { useRememberedView } from '../hooks/useRememberedView'
 import { createBacklogSprintResolver } from '../utils/backlogSprint'
+import { loadAssignmentsDoneWindow, saveAssignmentsDoneWindow } from '../utils/lastViews'
 import {
   ASSIGNMENT_GROUPINGS,
+  DEFAULT_DONE_WINDOW,
+  DONE_WINDOWS,
   getAssignmentRows,
   getSprintEffortSegments,
   groupAssignments,
+  isAssignedToViewer,
   matchesAssignmentFilter,
   resolveViewer,
   type AssignmentGrouping,
+  type DoneWindow,
+  type WorkItemAssignees,
 } from '../utils/myAssignments'
+import { getPreviousSprint } from '../utils/sprintLens'
 
 const GROUPING_LABELS: Record<AssignmentGrouping, string> = {
   move: 'Next move',
@@ -62,6 +70,10 @@ type MyAssignmentsPageProps = {
   /** The board's items, which the page narrows to the signed-in user's. */
   workItems: WorkItemSummary[]
   workItemsError: string | null
+  /** The Development row each board item sits in, which is how items handed off to QA stay with the developer. */
+  workItemAssignees: WorkItemAssignees
+  assigneesError: string | null
+  retryAssigneeHistory: () => void
   pullRequestBoardItemsError: string | null
   currentIterationName: string | null
   iterationWindow: IterationWindowInfo
@@ -104,6 +116,9 @@ export function MyAssignmentsPage({
   membersError,
   workItems,
   workItemsError,
+  workItemAssignees,
+  assigneesError,
+  retryAssigneeHistory,
   pullRequestBoardItemsError,
   currentIterationName,
   iterationWindow,
@@ -114,24 +129,55 @@ export function MyAssignmentsPage({
   const team = teamOptions.find((option) => option.id === selectedTeamId)
   const [grouping, setGrouping] = useRememberedView('assignments', ASSIGNMENT_GROUPINGS, rememberLastView)
   const [filter, setFilter] = useState('')
+  // Kept whether or not the last view is remembered, so "Last 2 sprints" is still there next visit.
+  const [doneWindow, setDoneWindowState] = useState<DoneWindow>(() => loadAssignmentsDoneWindow(DONE_WINDOWS) ?? DEFAULT_DONE_WINDOW)
+  const setDoneWindow = (next: DoneWindow) => {
+    setDoneWindowState(next)
+    saveAssignmentsDoneWindow(next)
+  }
   const currentUser = useCurrentUser(patConfigured ? queryEngine : null, { orgName: team?.orgName ?? '' })
   const viewer = useMemo(
     () => (currentUser.status === 'ready' ? resolveViewer(currentUser.user, members) : null),
     [currentUser, members],
   )
-  const rows = useMemo(
-    () => (viewer ? getAssignmentRows(workItems, viewer, { currentIterationName, teamIterations, rolledOverItemIds }) : []),
-    [viewer, workItems, currentIterationName, teamIterations, rolledOverItemIds],
+  const hasError = Boolean(teamIterationsError || membersError || workItemsError)
+  // The board holds the current sprint's finished items; only the sprint before it needs a lookup, and only once asked for.
+  const previousSprint = useMemo(() => getPreviousSprint(teamIterations, currentIterationName), [teamIterations, currentIterationName])
+  const doneHistory = useDoneHistory({
+    queryEngine: patConfigured ? queryEngine : null,
+    team,
+    enabled: doneWindow === 'two' && viewer !== null && !hasError,
+    iterationPath: previousSprint?.path ?? null,
+    members,
+    reloadKey: teamDataSyncedAt,
+  })
+  const items = useMemo(() => {
+    const onBoard = new Set(workItems.map((item) => item.id))
+    const older = doneHistory.items.filter((item) => item.status === 'Done' && !onBoard.has(item.id))
+    return older.length > 0 ? [...workItems, ...older] : workItems
+  }, [workItems, doneHistory.items])
+  const assignees = useMemo(
+    () => (doneHistory.items.length > 0 ? { ...doneHistory.assignees, ...workItemAssignees } : workItemAssignees),
+    [doneHistory.items, doneHistory.assignees, workItemAssignees],
   )
+  const rows = useMemo(
+    () => (viewer ? getAssignmentRows(items, viewer, { currentIterationName, teamIterations, rolledOverItemIds, doneWindow, workItemAssignees: assignees }) : []),
+    [viewer, items, currentIterationName, teamIterations, rolledOverItemIds, doneWindow, assignees],
+  )
+  const filtering = filter.trim() !== ''
   const filteredRows = useMemo(
-    () => (filter.trim() ? rows.filter((row) => matchesAssignmentFilter(row.item, filter)) : rows),
-    [rows, filter],
+    () => (filtering ? rows.filter((row) => matchesAssignmentFilter(row.item, filter)) : rows),
+    [rows, filter, filtering],
   )
   const groups = useMemo(() => groupAssignments(filteredRows, grouping), [filteredRows, grouping])
-  const segments = useMemo(() => getSprintEffortSegments(rows.map((row) => row.item), currentIterationName), [rows, currentIterationName])
+  const segments = useMemo(() => getSprintEffortSegments(rows, currentIterationName), [rows, currentIterationName])
   const resolveSprint = useMemo(() => createBacklogSprintResolver(teamIterations), [teamIterations])
+  // An item whose history could not be read can't be placed in anyone's row, so one handed off by the viewer may be missing.
+  const unplacedCount = useMemo(
+    () => (viewer ? workItems.filter((item) => workItemAssignees[item.id]?.kind === 'history-unavailable' && !isAssignedToViewer(item, viewer)).length : 0),
+    [viewer, workItems, workItemAssignees],
+  )
 
-  const hasError = Boolean(teamIterationsError || membersError || workItemsError)
   const identifying = currentUser.status === 'loading'
   // A refresh keeps the rows on screen; only the first load has nothing to show.
   const loading = !hasError && (identifying || (isTeamDataLoading && rows.length === 0))
@@ -174,6 +220,16 @@ export function MyAssignmentsPage({
               {pullRequestBoardItemsError} Check that your Azure DevOps PAT has Code (Read) access and your account can access the repository, then refresh to try again.
             </Alert>
           ) : null}
+          {assigneesError ? (
+            <Alert role="alert" severity="warning" action={<Button size="small" onClick={retryAssigneeHistory}>Retry</Button>}>
+              <AlertTitle>Handed-off items unavailable</AlertTitle>
+              {assigneesError} Items you developed that QA has now are listed once this succeeds; your own items are shown.
+            </Alert>
+          ) : unplacedCount > 0 ? (
+            <Alert role="status" severity="warning" action={<Button size="small" onClick={retryAssigneeHistory}>Retry</Button>}>
+              Work-item history is unavailable for {unplacedCount} {unplacedCount === 1 ? 'item' : 'items'}, so any you handed off may be missing here.
+            </Alert>
+          ) : null}
           {rows.length === 0 ? (
             <Paper variant="outlined" role="status" sx={{ p: 3, textAlign: 'center' }}>
               <Typography variant="body-md">Nothing is assigned to you in {getTeamProfileLabel(team)}.</Typography>
@@ -181,7 +237,8 @@ export function MyAssignmentsPage({
                 This page lists the work items on the Development board, so the sprint, work item type, and hidden tag settings there decide what can appear.
               </Typography>
             </Paper>
-          ) : filteredRows.length === 0 ? (
+          ) : null}
+          {rows.length > 0 && filteredRows.length === 0 ? (
             <Paper variant="outlined" role="status" sx={{ p: 3, textAlign: 'center' }}>
               <Typography variant="body-md">No assignments match the quick filter. Clear it to see all {rows.length}.</Typography>
             </Paper>
@@ -191,7 +248,15 @@ export function MyAssignmentsPage({
               team={team}
               currentIterationName={currentIterationName}
               resolveSprint={resolveSprint}
-              allClear={filter.trim() ? undefined : `All clear. Nothing is waiting on you right now${waitingOnOthers > 0 ? `; ${waitingOnOthers} ${waitingOnOthers === 1 ? 'item is' : 'items are'} waiting on others` : ''}.`}
+              filtering={filtering}
+              allClear={filtering || rows.length === 0 ? undefined : `All clear. Nothing is waiting on you right now${waitingOnOthers > 0 ? `; ${waitingOnOthers} ${waitingOnOthers === 1 ? 'item is' : 'items are'} waiting on others` : ''}.`}
+              done={{
+                value: doneWindow,
+                onChange: setDoneWindow,
+                loading: doneHistory.status === 'loading',
+                error: doneHistory.error,
+                onRetry: doneHistory.retry,
+              }}
             />
           )}
         </Box>

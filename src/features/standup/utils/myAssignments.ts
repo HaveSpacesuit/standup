@@ -1,6 +1,6 @@
 import type { CurrentUser } from '../../../ado/currentUserApi'
 import { toIdentityKeys } from '../../../ado/identity'
-import type { TeamIterationOption, TeamMember, WorkItemPullRequestSummary, WorkItemSummary } from '../../../ado/types'
+import type { ResolvedWorkItemAssignee, TeamIterationOption, TeamMember, WorkItemPullRequestSummary, WorkItemSummary } from '../../../ado/types'
 import { getOpenPullRequests, hasFailingRequiredCheck } from '../components/boardAttention'
 import { getPullRequestProgress, isSamePerson, normalizeStateName } from '../components/developmentCardDisplay'
 import { getCurrentSprintEffortTotals } from './sprintEffortTotals'
@@ -10,21 +10,37 @@ import type { StatusColumn } from './statusColumnStyles'
 /** Who "me" is, as the names a work item's AssignedTo can carry. */
 export type AssignmentsViewer = {
   keys: ReadonlySet<string>
+  /** The viewer's team member name, which names their Development row; null when they are not on the team. */
+  rowLabel: string | null
 }
 
 /** The signed-in user's names, widened with their team member entry, which may spell the name differently. */
 export function resolveViewer(user: CurrentUser, members: readonly TeamMember[]): AssignmentsViewer {
   const member = members.find((candidate) => (Boolean(user.id) && candidate.id === user.id) || isSamePerson(candidate, user))
-  return { keys: new Set([...toIdentityKeys(user), ...toIdentityKeys(member)]) }
+  return { keys: new Set([...toIdentityKeys(user), ...toIdentityKeys(member)]), rowLabel: member?.displayName ?? null }
 }
 
 export function isAssignedToViewer(item: WorkItemSummary, viewer: AssignmentsViewer): boolean {
   return toIdentityKeys(item.assignedTo).some((key) => viewer.keys.has(key))
 }
 
+/** Who the board's Development rows put each work item under: the team member who has it, or last had it. */
+export type WorkItemAssignees = Readonly<Record<number, ResolvedWorkItemAssignee>>
+
+/** Whether the Development board shows the item in the viewer's row, whoever has it now. A teammate's item is in theirs. */
+export function isInViewerRow(item: WorkItemSummary, viewer: AssignmentsViewer, assignees: WorkItemAssignees): boolean {
+  const resolved = assignees[item.id]
+  return viewer.rowLabel !== null && resolved?.kind === 'team-member' && resolved.label.toLowerCase() === viewer.rowLabel.toLowerCase()
+}
+
 /** Next move groups, in the order the page lists them. */
-export const MOVE_GROUPS = ['move', 'progress', 'waiting', 'next', 'done'] as const
+export const MOVE_GROUPS = ['move', 'progress', 'waiting', 'next', 'handed', 'done'] as const
 export type MoveGroup = (typeof MOVE_GROUPS)[number]
+
+/** How far back finished items are listed: the current sprint, it and the one before, or not at all. */
+export const DONE_WINDOWS = ['sprint', 'two', 'none'] as const
+export type DoneWindow = (typeof DONE_WINDOWS)[number]
+export const DEFAULT_DONE_WINDOW: DoneWindow = 'sprint'
 
 export const STATE_GROUPS = ['Blocked', 'Active', 'Review', 'New', 'Done'] as const satisfies readonly StatusColumn[]
 
@@ -57,6 +73,8 @@ export type AssignmentRow = {
   urgency: number | null
   /** The sprint the item was carried over from, when the current sprint inherited it. */
   carriedOverFrom: string | null
+  /** True when the viewer developed the item and someone else, usually QA, has it now. */
+  handedOff: boolean
 }
 
 function getPullRequestUrgency(pullRequest: WorkItemPullRequestSummary): number | null {
@@ -112,36 +130,86 @@ export type AssignmentRowOptions = {
   currentIterationName: string | null
   teamIterations?: readonly TeamIterationOption[]
   rolledOverItemIds?: Readonly<Record<number, boolean>>
+  /** How far back finished items are listed; defaults to the current sprint. */
+  doneWindow?: DoneWindow
+  /** The Development row each item sits in, which is how items handed off to someone else are found. */
+  workItemAssignees?: WorkItemAssignees
 }
 
-/** Whether the page lists the item: work items assigned to the viewer, with Done limited to the current sprint. */
-export function isListedAssignment(item: WorkItemSummary, viewer: AssignmentsViewer, currentIterationName: string | null): boolean {
-  if (item.kind === 'pull-request' || !isAssignedToViewer(item, viewer) || normalizeStateName(item.state) === 'removed') {
+/**
+ * The sprints, lower-cased, whose finished items are listed; null when the current sprint is unknown, so none is cut off.
+ * Two sprints reaches back to the one before the current sprint.
+ */
+function getDoneSprints(doneWindow: DoneWindow, currentIterationName: string | null, teamIterations: readonly TeamIterationOption[] | undefined): ReadonlySet<string> | null {
+  if (doneWindow === 'none') {
+    return new Set()
+  }
+
+  const current = currentIterationName?.trim().toLowerCase()
+  if (!current) {
+    return null
+  }
+
+  const previous = doneWindow === 'two' ? getPreviousSprintName(teamIterations, currentIterationName)?.trim().toLowerCase() : undefined
+  return new Set(previous ? [current, previous] : [current])
+}
+
+/**
+ * True for an item the viewer developed that someone else has now: it sits in the viewer's Development row but is not
+ * assigned to them. An item QA sent back, which is theirs to fix, and a finished item are not handed off.
+ */
+export function isHandedOff(item: WorkItemSummary, viewer: AssignmentsViewer, assignees: WorkItemAssignees): boolean {
+  return item.status !== 'Done'
+    && normalizeStateName(item.state) !== 'failed testing'
+    && !isAssignedToViewer(item, viewer)
+    && isInViewerRow(item, viewer, assignees)
+}
+
+function isListed(item: WorkItemSummary, viewer: AssignmentsViewer, assignees: WorkItemAssignees, doneSprints: ReadonlySet<string> | null): boolean {
+  if (item.kind === 'pull-request' || normalizeStateName(item.state) === 'removed') {
     return false
   }
 
-  return item.status !== 'Done' || !currentIterationName || item.sprintName === currentIterationName
+  if (!isAssignedToViewer(item, viewer) && !isInViewerRow(item, viewer, assignees)) {
+    return false
+  }
+
+  return item.status !== 'Done' || doneSprints === null || doneSprints.has((item.sprintName ?? '').trim().toLowerCase())
+}
+
+/**
+ * Whether the page lists the item: work items assigned to the viewer, or in their Development row after a hand-off,
+ * with Done limited to the done window.
+ */
+export function isListedAssignment(item: WorkItemSummary, viewer: AssignmentsViewer, options: AssignmentRowOptions): boolean {
+  const doneSprints = getDoneSprints(options.doneWindow ?? DEFAULT_DONE_WINDOW, options.currentIterationName, options.teamIterations)
+  return isListed(item, viewer, options.workItemAssignees ?? {}, doneSprints)
 }
 
 export function getAssignmentRows(
   items: readonly WorkItemSummary[],
   viewer: AssignmentsViewer,
-  { currentIterationName, teamIterations, rolledOverItemIds }: AssignmentRowOptions,
+  options: AssignmentRowOptions,
 ): AssignmentRow[] {
+  const { currentIterationName, teamIterations, rolledOverItemIds, doneWindow = DEFAULT_DONE_WINDOW, workItemAssignees = {} } = options
   const previousSprintName = getPreviousSprintName(teamIterations, currentIterationName)
+  const doneSprints = getDoneSprints(doneWindow, currentIterationName, teamIterations)
 
   return items
-    .filter((item) => isListedAssignment(item, viewer, currentIterationName))
+    .filter((item) => isListed(item, viewer, workItemAssignees, doneSprints))
     .map((item) => {
       const openPullRequests = getOpenPullRequests(item)
-      const urgency = getUrgency(item, openPullRequests)
+      const handedOff = isHandedOff(item, viewer, workItemAssignees)
+      // Once it is QA's, the pull request is no longer what the viewer has to act on.
+      const urgency = handedOff ? null : getUrgency(item, openPullRequests)
       return {
         item,
-        moveGroup: getMoveGroup(item, openPullRequests, urgency),
+        moveGroup: handedOff ? 'handed' : getMoveGroup(item, openPullRequests, urgency),
         openPullRequests,
         otherPullRequestCount: Math.max((item.linkedPullRequestIds?.length ?? 0) - openPullRequests.length, 0),
         urgency,
         carriedOverFrom: rolledOverItemIds?.[item.id] ? previousSprintName : null,
+        handedOff,
       }
     })
 }
@@ -196,13 +264,17 @@ export function matchesAssignmentFilter(item: WorkItemSummary, filter: string): 
 export type SprintEffortSegments = {
   done: number
   review: number
+  /** Effort handed off to QA, which is no longer the viewer's to finish. */
+  withQa: number
   open: number
   total: number
 }
 
-/** The viewer's current-sprint effort: finished, in review, and everything still open. */
-export function getSprintEffortSegments(items: readonly WorkItemSummary[], currentIterationName: string | null): SprintEffortSegments {
-  const totals = getCurrentSprintEffortTotals(items, currentIterationName)
+/** The viewer's current-sprint effort: finished, in review, with QA after a hand-off, and everything still open. */
+export function getSprintEffortSegments(rows: readonly AssignmentRow[], currentIterationName: string | null): SprintEffortSegments {
+  const totals = getCurrentSprintEffortTotals(rows.filter((row) => !row.handedOff).map((row) => row.item), currentIterationName)
+  const handed = getCurrentSprintEffortTotals(rows.filter((row) => row.handedOff).map((row) => row.item), currentIterationName)
+  const withQa = handed.Blocked + handed.New + handed.Active + handed.Review + handed.Done
   const open = totals.Blocked + totals.New + totals.Active
-  return { done: totals.Done, review: totals.Review, open, total: totals.Done + totals.Review + open }
+  return { done: totals.Done, review: totals.Review, withQa, open, total: totals.Done + totals.Review + withQa + open }
 }

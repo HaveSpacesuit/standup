@@ -244,6 +244,37 @@ export function buildBacklogBugsWiql(
 }
 
 /**
+ * Items under the area path in one of the iterations that are in a Completed state and were ever assigned to the signed-in
+ * user, which includes ones assigned on to QA since. WIQL cannot filter on a state category, so each type names its own
+ * Completed states; the caller decides from the item's current and past assignees which of them are the user's.
+ */
+export function buildDoneItemsEverAssignedToMeWiql(
+  projectName: string,
+  areaPath: string,
+  iterationPaths: readonly string[],
+  metadata: ProjectWorkItemTypeInfo,
+): string {
+  if (iterationPaths.length === 0) throw new Error('Choose at least one sprint before querying finished items.')
+
+  const completedByType = Object.entries(metadata.statesByType)
+    .map(([type, states]) => [type, states.filter((state) => state.category.trim().toLowerCase() === 'completed').map((state) => state.name)] as const)
+    .filter(([, completed]) => completed.length > 0)
+  if (completedByType.length === 0) throw new Error('Work-item state metadata is unavailable. Refresh to retry.')
+
+  return [
+    'SELECT [System.Id]',
+    'FROM WorkItems',
+    `WHERE [System.TeamProject] = ${quoteWiql(projectName)}`,
+    `  AND [System.AreaPath] UNDER ${quoteWiql(areaPath)}`,
+    `  AND [System.IterationPath] IN (${iterationPaths.map(quoteWiql).join(', ')})`,
+    '  AND [System.AssignedTo] EVER @Me',
+    `  AND (${completedByType.map(([type, completed]) =>
+      `([System.WorkItemType] = ${quoteWiql(type)} AND [System.State] IN (${completed.map(quoteWiql).join(', ')}))`).join(' OR ')})`,
+    'ORDER BY [System.ChangedDate] DESC',
+  ].join('\n')
+}
+
+/**
  * Bugs under the area path that entered one of the completed states in the last `days` days, newest first. A closed
  * bug's state change date is when it was closed; WIQL cannot filter on a state category, so the caller names the states.
  */
