@@ -20,6 +20,8 @@ export type CardChangeDetail = {
   /** Plain-language summary of the latest tracked change, such as "Moved to Done". */
   reason?: string
   changedAt?: string
+  /** Who made the latest tracked change, as a unique name or display name; absent when ADO didn't say. */
+  changedBy?: string
   /** Whole days since the latest tracked change, or since the item's first revision when nothing is tracked. */
   idleDays: number
   /** 0-4, one step per quarter of the stale threshold; 4 means the card is stale. */
@@ -34,6 +36,8 @@ export type AdoHistoryHighlights = {
 type HighlightResult = {
   state: ChangeHighlightState
   trackedAt?: string
+  /** A primitive on purpose: results are compared with isSameData at depth 2. */
+  trackedBy?: string
   baselineAt?: string
   reason?: string
   justification: string
@@ -42,6 +46,7 @@ type HighlightResult = {
 type VoteMoment = {
   at: string
   vote?: number
+  by?: string
 }
 
 type UseAdoHistoryHighlightsArgs = {
@@ -59,6 +64,7 @@ type UseAdoHistoryHighlightsArgs = {
 type PullRequestThread = {
   publishedDate?: string
   properties?: Record<string, { $value?: unknown }>
+  comments?: Array<{ author?: unknown }>
 }
 
 type PullRequestThreadsResponse = {
@@ -98,7 +104,9 @@ function getVoteUpdateMoments(threads: PullRequestThread[]): VoteMoment[] {
     .filter((thread): thread is PullRequestThread & { publishedDate: string } => isUsableHistoryTimestamp(thread.publishedDate, now))
     .map((thread) => {
       const vote = Number(thread.properties?.CodeReviewVoteResult?.$value)
-      return { at: thread.publishedDate, vote: Number.isFinite(vote) ? vote : undefined }
+      // The system comment on a vote thread is authored by the reviewer who voted.
+      const by = parseAssignedIdentityKey(thread.comments?.[0]?.author)
+      return { at: thread.publishedDate, vote: Number.isFinite(vote) ? vote : undefined, ...(by ? { by } : {}) }
     })
 }
 
@@ -151,7 +159,7 @@ function describeTrackedUpdate(change: {
 
 /** Days-idle measure behind the aging dots; reaches 4 exactly when getHighlightState would call the card stale. */
 export function getCardChangeDetail(
-  result: Pick<HighlightResult, 'trackedAt' | 'baselineAt' | 'reason'> | undefined,
+  result: Pick<HighlightResult, 'trackedAt' | 'trackedBy' | 'baselineAt' | 'reason'> | undefined,
   now: number,
   options: CardHighlightOptions = DEFAULT_CARD_HIGHLIGHT_OPTIONS,
 ): CardChangeDetail {
@@ -162,6 +170,7 @@ export function getCardChangeDetail(
   return {
     reason: result?.trackedAt ? result.reason : undefined,
     changedAt: result?.trackedAt,
+    ...(result?.trackedAt && result.trackedBy ? { changedBy: result.trackedBy } : {}),
     idleDays: Math.floor(idleMs / DAY_MS),
     agingLevel: Math.min(4, Math.floor((idleMs / staleWindowMs) * 4)),
   }
@@ -295,6 +304,7 @@ async function computeWorkItemHighlight(
   let currentAssignee = ''
   let lastTrackedChangeAt: string | undefined
   let lastTrackedReason: string | undefined
+  let lastTrackedBy: string | undefined
   const reasons: string[] = []
   const earliestPullRequestAttachmentById = new Map<number, { repositoryId: string; attachedAt: string }>()
 
@@ -418,6 +428,7 @@ async function computeWorkItemHighlight(
 
     if (updateReasons.length > 0) {
       lastTrackedChangeAt = updateTimestamp
+      lastTrackedBy = parseAssignedIdentityKey(update.revisedBy) || undefined
       lastTrackedReason = describeTrackedUpdate({
         stateChanged: beforeState !== currentState,
         state: currentState,
@@ -436,6 +447,7 @@ async function computeWorkItemHighlight(
   const pullRequestVoteReasons: string[] = []
   let lastVoteChangeAt = lastTrackedChangeAt
   let lastChangeReason = lastTrackedReason
+  let lastChangeBy = lastTrackedBy
 
   for (const pullRequest of item.activePullRequests ?? []) {
     const voteMoments = await fetchPullRequestVoteMoments(adoQueryEngine, team, pullRequest)
@@ -449,6 +461,7 @@ async function computeWorkItemHighlight(
     if ((toTimestamp(latestVote.at) ?? 0) > (toTimestamp(lastVoteChangeAt) ?? 0)) {
       lastVoteChangeAt = latestVote.at
       lastChangeReason = `PR ${pullRequest.id} ${describeVote(latestVote.vote)}`
+      lastChangeBy = latestVote.by
     }
 
     pullRequestVoteReasons.push(`PR ${pullRequest.id} latest vote update at ${latestVote.at}`)
@@ -460,6 +473,7 @@ async function computeWorkItemHighlight(
   return {
     state,
     trackedAt,
+    ...(trackedAt && lastChangeBy ? { trackedBy: lastChangeBy } : {}),
     baselineAt,
     reason: lastChangeReason,
     justification:
@@ -486,6 +500,7 @@ async function computePullRequestHighlight(
   return {
     state,
     trackedAt: latestVote?.at,
+    ...(latestVote?.by ? { trackedBy: latestVote.by } : {}),
     baselineAt,
     reason: latestVote ? capitalize(describeVote(latestVote.vote)) : undefined,
     justification: latestVote

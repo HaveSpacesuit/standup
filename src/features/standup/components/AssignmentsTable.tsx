@@ -11,6 +11,7 @@ import type { EditableWorkItemField } from '../../../ado/workItemUpdateApi'
 import { workItemUrlFor } from '../../../ado/workItemPatch'
 import type { AssignmentPullRequestActions } from '../hooks/useAssignmentPullRequests'
 import { getAssignmentPullRequests, getPullRequestKey } from '../utils/assignmentPullRequests'
+import type { AssignmentChange } from '../utils/assignmentChanges'
 import { formatEffortPoints } from '../utils/sprintEffortTotals'
 import type { BacklogSprint, BacklogSprintResolver } from '../utils/backlogSprint'
 import { DONE_WINDOWS, type AssignmentGroup, type AssignmentGroupKey, type AssignmentRow, type DoneWindow } from '../utils/myAssignments'
@@ -147,6 +148,9 @@ type AssignmentRowViewProps = {
   editable: boolean
   /** The group the row moves to at the next refresh, when an edit has changed where it belongs. */
   pendingMove?: AssignmentGroupKey
+  /** What changed since the viewer last looked, and when; set together, as plain values so an unchanged row keeps its memo. */
+  changeReason?: string
+  changedAt?: string
   currentUserId?: string
   pullRequestActions?: AssignmentPullRequestActions
   reloadingPullRequests?: ReadonlySet<string>
@@ -160,6 +164,34 @@ const titleRowSx: SxProps<Theme> = {
   '& > .row-tools': { ml: 'auto', my: -0.5, flex: 'none', display: 'inline-flex' },
 }
 
+const CHANGE_ACCENT = 'var(--stratakit-color-border-accent-strong)'
+
+// The edge is a hint; the line under the title says what changed, which also carries it in forced colors.
+const changedTitleCellSx: SxProps<Theme> = { ...workItemTitleCellSx, boxShadow: `inset 3px 0 0 ${CHANGE_ACCENT}` }
+
+const changeLineSx: SxProps<Theme> = {
+  display: 'flex',
+  alignItems: 'center',
+  gap: 0.75,
+  mt: 0.5,
+  '& .change-dot': { width: 7, height: 7, borderRadius: '50%', flex: 'none', bgcolor: CHANGE_ACCENT },
+  '& .change-reason': { color: 'var(--stratakit-color-text-accent-strong)', fontWeight: 700 },
+  '& .change-when': { color: TERTIARY_TEXT_COLOR },
+  '@media (forced-colors: active)': { '& .change-dot': { forcedColorAdjust: 'none', bgcolor: 'Highlight' } },
+}
+
+function ChangeLine({ reason, changedAt }: { reason: string; changedAt: string }) {
+  const age = formatShortAge(changedAt)
+  return (
+    <Typography variant="caption-md" sx={changeLineSx}>
+      <span className="change-dot" aria-hidden="true" />
+      <Box component="span" sx={visuallyHiddenSx}>Changed since last seen: </Box>
+      <span className="change-reason">{reason}</span>
+      {age ? <span className="change-when">· {age === 'now' ? '<1h ago' : `${age} ago`}</span> : null}
+    </Typography>
+  )
+}
+
 const AssignmentRowView = memo(function AssignmentRowView({
   row,
   team,
@@ -168,6 +200,8 @@ const AssignmentRowView = memo(function AssignmentRowView({
   inboxPullRequests,
   editable,
   pendingMove,
+  changeReason,
+  changedAt,
   currentUserId,
   pullRequestActions,
   reloadingPullRequests = NOT_RELOADING,
@@ -188,7 +222,7 @@ const AssignmentRowView = memo(function AssignmentRowView({
 
   return (
     <TableRow data-assignment-id={item.id} data-handed-off={row.handedOff || undefined} {...(editable ? getEditableRowProps(editing, editableItem) : {})}>
-      <TableCell sx={workItemTitleCellSx}>
+      <TableCell sx={changeReason ? changedTitleCellSx : workItemTitleCellSx}>
         <Box sx={titleRowSx}>
           <WorkItemTitle
             item={editable ? editableItem : { id: item.id, title: item.title, tags: item.tags, workItemUrl }}
@@ -198,6 +232,7 @@ const AssignmentRowView = memo(function AssignmentRowView({
           />
           {editable ? <Box className="row-tools"><WorkItemActions item={editableItem} /></Box> : null}
         </Box>
+        {changeReason && changedAt ? <ChangeLine reason={changeReason} changedAt={changedAt} /> : null}
         {pendingMove ? (
           <Typography variant="caption-md" sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mt: 0.5, color: TERTIARY_TEXT_COLOR }}>
             <Icon href={svgInfo} alt="" />
@@ -394,6 +429,7 @@ export function AssignmentsTable({
   inboxPullRequests,
   editableIds,
   pendingMoves,
+  changes,
   currentUserId,
   pullRequestActions,
   reloadingPullRequests,
@@ -414,6 +450,8 @@ export function AssignmentsTable({
   editableIds: ReadonlySet<number>
   /** The group each edited row moves to at the next refresh. */
   pendingMoves?: ReadonlyMap<number, AssignmentGroupKey>
+  /** The rows that changed since the viewer last looked, by work item. */
+  changes?: ReadonlyMap<number, AssignmentChange>
   currentUserId?: string
   pullRequestActions?: AssignmentPullRequestActions
   reloadingPullRequests?: ReadonlySet<string>
@@ -478,6 +516,8 @@ export function AssignmentsTable({
                   inboxPullRequests={inboxPullRequests?.get(row.item.id)}
                   editable={editableIds.has(row.item.id)}
                   pendingMove={pendingMoves?.get(row.item.id)}
+                  changeReason={changes?.get(row.item.id)?.reason}
+                  changedAt={changes?.get(row.item.id)?.changedAt}
                   currentUserId={currentUserId}
                   pullRequestActions={pullRequestActions}
                   reloadingPullRequests={reloadingPullRequests}

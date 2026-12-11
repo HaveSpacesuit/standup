@@ -83,3 +83,18 @@ export function loadAssignmentsDoneWindow<Choice extends string>(windows: readon
 export function saveAssignmentsDoneWindow(choice: string): void {
   writeStoredValue(ASSIGNMENTS_DONE_WINDOW_STORAGE_KEY, choice)
 }
+
+const ASSIGNMENTS_VISIT_STORAGE_KEY_PREFIX = 'standup:assignments-visit'
+
+export function assignmentsVisitStorageKey(teamId: string): string {
+  return `${ASSIGNMENTS_VISIT_STORAGE_KEY_PREFIX}:${teamId}`
+}
+
+/** The team's saved My assignments visit, as the text saved; null when none is. */
+export function loadAssignmentsVisit(teamId: string): string | null {
+  return readStoredValue(assignmentsVisitStorageKey(teamId))
+}
+
+export function saveAssignmentsVisit(teamId: string, visit: string): void {
+  writeStoredValue(assignmentsVisitStorageKey(teamId), visit)
+}

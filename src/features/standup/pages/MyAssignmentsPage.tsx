@@ -29,9 +29,12 @@ import { TeamConfigurationEmptyState } from '../components/TeamConfigurationEmpt
 import { TeamToolbarControls, type TeamOption } from '../components/TeamToolbarControls'
 import { useCurrentUser } from '../hooks/useCurrentUser'
 import { useAssignmentPullRequests } from '../hooks/useAssignmentPullRequests'
+import { useAssignmentVisit } from '../hooks/useAssignmentVisit'
+import type { CardChangeDetail } from '../hooks/useAdoHistoryHighlights'
 import { useDoneHistory } from '../hooks/useDoneHistory'
 import { usePinnedGroups } from '../hooks/usePinnedGroups'
 import { useRememberedView } from '../hooks/useRememberedView'
+import { formatSince, getAssignmentChanges, type AssignmentChange } from '../utils/assignmentChanges'
 import { countDraftPullRequests, groupPullRequestsByWorkItem } from '../utils/assignmentPullRequests'
 import { createBacklogSprintResolver } from '../utils/backlogSprint'
 import { loadAssignmentsDoneWindow, saveAssignmentsDoneWindow } from '../utils/lastViews'
@@ -56,6 +59,8 @@ const GROUPING_LABELS: Record<AssignmentGrouping, string> = {
   state: 'State',
 }
 
+const NO_CHANGES: ReadonlyMap<number, AssignmentChange> = new Map()
+
 type MyAssignmentsPageProps = {
   patConfigured: boolean
   queryEngine: AdoQueryEngine | null
@@ -77,6 +82,8 @@ type MyAssignmentsPageProps = {
   workItemAssignees: WorkItemAssignees
   assigneesError: string | null
   retryAssigneeHistory: () => void
+  /** What last changed on each board item and who made the change, from the board's history read. Absent until that read finishes. */
+  changeDetailsByItemId: Record<number, CardChangeDetail>
   pullRequestBoardItemsError: string | null
   currentIterationName: string | null
   iterationWindow: IterationWindowInfo
@@ -122,6 +129,7 @@ export function MyAssignmentsPage({
   workItemAssignees,
   assigneesError,
   retryAssigneeHistory,
+  changeDetailsByItemId,
   pullRequestBoardItemsError,
   currentIterationName,
   iterationWindow,
@@ -185,9 +193,20 @@ export function MyAssignmentsPage({
   }, [rows, workItems])
   const { pins, pendingMoves } = usePinnedGroups(rows, grouping, teamDataSyncedAt, isTeamDataLoading)
   const filtering = filter.trim() !== ''
+  const [changedOnly, setChangedOnly] = useState(false)
+  const visit = useAssignmentVisit(selectedTeamId)
+  // Item histories load after the board does; until they have, nothing is known to have changed, and saying so would mislead.
+  const changesKnown = rows.length === 0 || rows.some((row) => changeDetailsByItemId[row.item.id] !== undefined)
+  const changes = useMemo(
+    () => (viewer && changesKnown ? getAssignmentChanges(rows, changeDetailsByItemId, viewer, visit.baselineAt) : NO_CHANGES),
+    [viewer, changesKnown, rows, changeDetailsByItemId, visit.baselineAt],
+  )
+  const changesSince = useMemo(() => formatSince(visit.baselineAt, Date.now()), [visit.baselineAt])
+  const showChangedOnly = changedOnly && changes.size > 0
+  const narrowing = filtering || showChangedOnly
   const filteredRows = useMemo(
-    () => (filtering ? rows.filter((row) => matchesAssignmentFilter(row.item, filter)) : rows),
-    [rows, filter, filtering],
+    () => (narrowing ? rows.filter((row) => (!filtering || matchesAssignmentFilter(row.item, filter)) && (!showChangedOnly || changes.has(row.item.id))) : rows),
+    [rows, filter, filtering, showChangedOnly, changes, narrowing],
   )
   const groups = useMemo(() => groupAssignments(filteredRows, grouping, pins), [filteredRows, grouping, pins])
   const segments = useMemo(() => getSprintEffortSegments(rows, currentIterationName), [rows, currentIterationName])
@@ -232,7 +251,21 @@ export function MyAssignmentsPage({
   } else {
     content = (
       <>
-        <AssignmentsSprintRibbon iteration={iterationWindow.current} sprintName={currentIterationName} segments={segments} />
+        <AssignmentsSprintRibbon
+          iteration={iterationWindow.current}
+          sprintName={currentIterationName}
+          segments={segments}
+          changes={changesKnown && rows.length > 0 ? {
+            count: changes.size,
+            since: changesSince,
+            changedOnly: showChangedOnly,
+            onToggleChangedOnly: () => setChangedOnly((current) => !current),
+            onMarkAllSeen: () => {
+              visit.markAllSeen()
+              setChangedOnly(false)
+            },
+          } : undefined}
+        />
         <Box component="section" aria-label="My assignments" sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'auto', p: 2, gap: 1 }}>
           {pullRequestBoardItemsError ? (
             <Alert role="alert" severity="warning">
@@ -266,7 +299,9 @@ export function MyAssignmentsPage({
           ) : null}
           {rows.length > 0 && filteredRows.length === 0 ? (
             <Paper variant="outlined" role="status" sx={{ p: 3, textAlign: 'center' }}>
-              <Typography variant="body-md">No assignments match the quick filter. Clear it to see all {rows.length}.</Typography>
+              <Typography variant="body-md">
+                {showChangedOnly ? 'No changed assignments match the quick filter. Clear it to see all changes.' : `No assignments match the quick filter. Clear it to see all ${rows.length}.`}
+              </Typography>
             </Paper>
           ) : (
             <AssignmentsTable
@@ -274,14 +309,15 @@ export function MyAssignmentsPage({
               team={team}
               currentIterationName={currentIterationName}
               resolveSprint={resolveSprint}
-              filtering={filtering}
+              filtering={narrowing}
               inboxPullRequests={inboxPullRequests}
               editableIds={editableIds}
               pendingMoves={pendingMoves}
+              changes={changes}
               currentUserId={pullRequestInbox.currentUserId}
               pullRequestActions={pullRequestInbox.error ? undefined : pullRequestInbox.actions}
               reloadingPullRequests={pullRequestInbox.reloadingKeys}
-              allClear={filtering || rows.length === 0 ? undefined : `All clear. Nothing is waiting on you right now${waitingOnOthers > 0 ? `; ${waitingOnOthers} ${waitingOnOthers === 1 ? 'item is' : 'items are'} waiting on others` : ''}.`}
+              allClear={narrowing || rows.length === 0 ? undefined : `All clear. Nothing is waiting on you right now${waitingOnOthers > 0 ? `; ${waitingOnOthers} ${waitingOnOthers === 1 ? 'item is' : 'items are'} waiting on others` : ''}.`}
               done={{
                 value: doneWindow,
                 onChange: setDoneWindow,

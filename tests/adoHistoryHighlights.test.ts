@@ -291,6 +291,68 @@ test('change details name the latest tracked change, preferring state over other
   assert.equal(changeDetailsByItemId[203].agingLevel, 0)
 })
 
+test('change details name who made the latest tracked change, from a revision or a PR vote', async () => {
+  effects.length = 0
+  state.length = 0
+  const at = (hoursAgo: number) => new Date(Date.now() - hoursAgo * HOUR_MS).toISOString()
+  const changedDate = (hoursAgo: number) => ({ 'System.ChangedDate': { newValue: at(hoursAgo) } })
+  const historyById: Record<number, unknown[]> = {
+    301: [
+      { id: 1, fields: { ...changedDate(72), 'System.State': { newValue: 'In Progress' } }, revisedBy: { uniqueName: 'dev@example.com' } },
+      { id: 2, fields: { ...changedDate(5), 'System.State': { newValue: 'Done' } }, revisedBy: { displayName: 'Quinn QA', uniqueName: 'qa@example.com' } },
+    ],
+    302: [
+      { id: 1, fields: { ...changedDate(72), 'System.State': { newValue: 'In Progress' } } },
+      { id: 2, fields: { ...changedDate(5), 'System.State': { newValue: 'Done' } } },
+    ],
+    303: [
+      { id: 1, fields: { ...changedDate(72), 'System.State': { newValue: 'In Progress' } } },
+      { id: 2, fields: { ...changedDate(10), 'System.State': { newValue: 'In Code Review' } }, revisedBy: { uniqueName: 'dev@example.com' } },
+    ],
+  }
+  const adoQueryEngine = {
+    async getWorkItemUpdates(_team: unknown, itemId: number) {
+      return historyById[itemId] ?? []
+    },
+    async request<T>() {
+      return {
+        value: [
+          {
+            publishedDate: at(2),
+            properties: { CodeReviewThreadType: { $value: 'VoteUpdate' }, CodeReviewVoteResult: { $value: '10' } },
+            comments: [{ author: { displayName: 'Rae Reviewer', uniqueName: 'rae@example.com' } }],
+          },
+        ],
+      } as T
+    },
+  }
+  const args = {
+    adoQueryEngine,
+    team: { orgName: 'example-org', projectName: 'example-project', repoName: 'repo' },
+    tagRules: [],
+    workItems: [
+      { id: 301, title: 'By a teammate', status: 'Review' },
+      { id: 302, title: 'Nobody named', status: 'Review' },
+      { id: 303, title: 'Approved', status: 'Review', activePullRequests: [{ id: 55, repositoryId: 'repo-id', title: 'PR', url: '' }] },
+    ],
+  }
+
+  beginRender()
+  useAdoHistoryHighlights(args)
+  const cleanup = effects.shift()?.()
+  await new Promise((resolve) => setTimeout(resolve, 20))
+
+  beginRender()
+  const { changeDetailsByItemId } = useAdoHistoryHighlights(args)
+  effects.length = 0
+  cleanup?.()
+
+  assert.equal(changeDetailsByItemId[301].changedBy, 'qa@example.com', 'the revision author, by unique name')
+  assert.equal('changedBy' in changeDetailsByItemId[302], false, 'no key when ADO did not name an author')
+  assert.equal(changeDetailsByItemId[303].reason, 'PR 55 approved')
+  assert.equal(changeDetailsByItemId[303].changedBy, 'rae@example.com', 'a newer PR vote is credited to the reviewer, not the earlier editor')
+})
+
 test('assignment change labels distinguish first assignment, reassignment, and clearing the assignee', async () => {
   effects.length = 0
   state.length = 0

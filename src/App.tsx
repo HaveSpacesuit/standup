@@ -277,6 +277,7 @@ function App({ colorScheme, onToggleColorScheme }: AppProps) {
           workItemAssignees,
           assigneesError,
           retryAssigneeHistory,
+          changeDetailsByItemId,
           pullRequestBoardItemsError,
           currentIterationName,
           iterationWindow,
