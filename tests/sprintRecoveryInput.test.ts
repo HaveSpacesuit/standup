@@ -44,6 +44,24 @@ test('only the first stretch is named, and days that cannot matter are ignored',
   assert.equal(describeMemberDaysOff([], monday, friday), null)
 })
 
+test('upcoming absence labels appear only within seven calendar days, regardless of time of day', () => {
+  const finish = new Date(2026, 9, 30)
+  for (const hour of [0, 23]) {
+    const today = new Date(2026, 9, 19, hour)
+    assert.equal(describeMemberDaysOff(['2026-10-28', '2026-10-29'], today, finish), null)
+    assert.equal(describeMemberDaysOff(['2026-10-27'], today, finish), null)
+    assert.equal(describeMemberDaysOff(['2026-10-26'], today, finish), 'Out Mon')
+    assert.equal(describeMemberDaysOff(['2026-10-26', '2026-10-27'], today, finish), 'Out Mon–Tue')
+  }
+})
+
+test('the seven-day window follows calendar dates across month and daylight-saving boundaries', () => {
+  const today = new Date(2026, 9, 26)
+  const finish = new Date(2026, 10, 6)
+  assert.equal(describeMemberDaysOff(['2026-11-02'], today, finish), 'Out Mon')
+  assert.equal(describeMemberDaysOff(['2026-11-03'], today, finish), null)
+})
+
 test('lanes follow the people the board shows, whatever the quick filter hides', () => {
   const items = [item(1, 'Active', 'Alex Rivera'), item(2, 'Done', 'Billy Chen')]
   const base = { members, items, workItemAssignees: assignees({ 1: 'Alex Rivera', 2: 'Billy Chen' }), changeHighlightsByItemId: { 2: 'stale' } }
@@ -100,6 +118,17 @@ test('a day off on a weekend does not count as out today', () => {
 
   assert.equal(result.lanes.get('alex rivera').daysOff, null)
   assert.equal(result.plan.loads.get('alex rivera').member.outToday, false)
+})
+
+test('days off beyond the label window still reduce planning availability', () => {
+  const result = recovery({
+    sprint: { ...sprint, finishDate: '2026-10-30' },
+    daysOff: { teamDays: [], members: [{ identity: alex, days: ['2026-10-28', '2026-10-29'] }] },
+  })
+
+  assert.equal(result.lanes.get('alex rivera').daysOff, null)
+  assert.equal(result.plan.loads.get('alex rivera').member.daysLeft, 8)
+  assert.equal(result.plan.loads.get('casey ng').member.daysLeft, 10)
 })
 
 test('only the sprint’s own work counts, owned by the lane that holds it, with pull requests left out', () => {

@@ -31,7 +31,7 @@ export type SprintRecoveryLane = {
   key: string
   /** Null when there's nothing neutral to say, such as someone out today. */
   label: LoadLabel | null
-  /** "Out today", "Out Thu–Fri": when the sprint's capacity page has them out, from today on. */
+  /** "Out today", "Out Thu–Fri": the next absence starting today or within seven calendar days. */
   daysOff: string | null
 }
 
@@ -70,14 +70,15 @@ function workingDaysLeft(today: Date, finish: Date, off: ReadonlySet<string>): n
   return count
 }
 
-/** When a person is next out, in the sprint's remaining days: "Out today", "Out until Fri", "Out Thu–Fri". Only the first stretch is named. */
+/** Names the first stretch off within seven calendar days, keeping its full extent through sprint end. */
 export function describeMemberDaysOff(daysOff: readonly string[], today: Date, finish: Date): string | null {
   const start = new Date(today.getFullYear(), today.getMonth(), today.getDate())
+  const latestStart = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 7)
   const upcoming = [...new Set(daysOff)]
     .map(parseDateOnly)
     .filter((day): day is Date => day !== null && isWeekday(day) && day >= start && day <= finish)
     .sort((a, b) => a.getTime() - b.getTime())
-  if (upcoming.length === 0) {
+  if (upcoming.length === 0 || upcoming[0] > latestStart) {
     return null
   }
 
