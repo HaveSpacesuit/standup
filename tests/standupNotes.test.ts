@@ -6,7 +6,8 @@ import type { PullRequestChecksSummary, WorkItemPullRequestSummary, WorkItemSumm
 const server = await createServer({ configFile: false, server: { middlewareMode: true, ws: false } })
 after(() => server.close())
 const { getAssignmentRows, resolveViewer } = await server.ssrLoadModule('/src/features/standup/utils/myAssignments.ts')
-const { formatStandupNotes, getStandupNotes, getStandupWindowStart } = await server.ssrLoadModule('/src/features/standup/utils/standupNotes.ts')
+const { formatStandupEntry, formatStandupNotes, getStandupNotes, getStandupWindowStart } = await server.ssrLoadModule('/src/features/standup/utils/standupNotes.ts')
+const { countSectionEntries, getSectionLead, getSectionTone } = await server.ssrLoadModule('/src/features/standup/components/standupNotesDisplay.ts')
 
 const me = { id: 'me-id', displayName: 'Ada Lovelace', uniqueName: 'ada@example.com' }
 const viewer = resolveViewer(me, [{ id: me.id, displayName: 'Ada Lovelace', uniqueName: me.uniqueName }])
@@ -72,8 +73,12 @@ const itemChange = (reason: string, changedAt: string, changedBy?: string) => ({
 const inboxPullRequest = (id: number, authorActivity?: { publishedAt?: string; pushedAt?: string }) => ({ id, ...(authorActivity ? { authorActivity } : {}) })
 const completedPullRequest = (id: number, closedAt: string, closedBy?: object) => ({ id, title: `Completed ${id}`, closedAt, ...(closedBy ? { closedBy } : {}) })
 
-const sectionLines = (notes: { sections: { heading: string; lines: string[] }[] }, heading: string) =>
-  notes.sections.find((section) => section.heading === heading)?.lines
+type Notes = { sections: { heading: string; groups: { key: string; label: string; entries: object[] }[] }[] }
+
+const groupsOf = (notes: Notes, heading: string) => notes.sections.find((section) => section.heading === heading)?.groups ?? []
+const sectionLines = (notes: Notes, heading: string) => groupsOf(notes, heading).flatMap((group) => group.entries.map(formatStandupEntry))
+// Each group as its sub-label and the lines under it.
+const groupedLines = (notes: Notes, heading: string) => groupsOf(notes, heading).map((group) => [group.label, ...group.entries.map(formatStandupEntry)])
 
 test('yesterday is the last working day, so a weekend looks back to Friday', () => {
   const friday = new Date(2026, 4, 15).getTime()
@@ -223,8 +228,8 @@ test('yesterday announces the pull requests the viewer published, pushed to, or 
   )
 
   assert.deepEqual(sectionLines(notes, 'Yesterday'), [
-    '- 1 Item 1 (Published PR 801)',
     '- 3 Item 3 (Completed PR 803)',
+    '- 1 Item 1 (Published PR 801)',
     '- 2 Item 2 (Moved to In Code Review; Pushed to PR 802)',
   ])
 })
@@ -260,7 +265,7 @@ test('a completed pull request is listed unless another team member completed it
     },
   )
 
-  assert.deepEqual(sectionLines(notes, 'Yesterday'), ['- PR 812 Completed 812 (Completed)', '- PR 813 Completed 813 (Completed)'])
+  assert.deepEqual(sectionLines(notes, 'Yesterday'), ['- Completed 812 (Completed PR 812)', '- Completed 813 (Completed PR 813)'])
 })
 
 test('today leaves out an item whose pull request was published since the last working day, unless something needs fixing', () => {
@@ -325,11 +330,11 @@ test('waiting on names who each item waits on, falls back to the step when nobod
   )
 
   assert.deepEqual(sectionLines(notes, 'Waiting on'), [
-    '- 1 Item 1 (Reviewers: needs 1 more approval, PR 911)',
-    '- 2 Item 2 (Pipeline: waiting on build, PR 912)',
+    '- 1 Item 1 (Needs 1 more approval, PR 911)',
+    '- 7 Item 7 (Needs 1 more approval, PR 914)',
+    '- 2 Item 2 (Waiting on build, PR 912)',
+    '- 3 Item 3 (In testing)',
     '- 6 Item 6 (Checks unavailable, PR 913)',
-    '- 7 Item 7 (Reviewers: needs 1 more approval, PR 914)',
-    '- 3 Item 3 (Quinn: in testing)',
   ])
 })
 
@@ -342,8 +347,8 @@ test('an item whose pull requests were all opened since the last working day is 
   ])
 
   assert.deepEqual(sectionLines(notes, 'Waiting on'), [
-    '- 2 Item 2 (Reviewers: needs 1 more approval, PR 932)',
-    '- 3 Item 3 (Reviewers: needs 1 more approval, PR 933; Reviewers: needs 1 more approval, PR 934)',
+    '- 2 Item 2 (Needs 1 more approval, PR 932)',
+    '- 3 Item 3 (Needs 1 more approval, PR 933; Needs 1 more approval, PR 934)',
   ])
 })
 
@@ -354,10 +359,10 @@ test('blocked items are blockers with their reason, and are not also waiting on 
   ])
 
   assert.deepEqual(sectionLines(notes, 'Blockers'), ['- 1 Item 1 (waiting on IMS)', '- 2 Item 2 (no reason given)'])
-  assert.deepEqual(sectionLines(notes, 'Waiting on'), ['- Nothing'])
+  assert.deepEqual(sectionLines(notes, 'Waiting on'), [])
 })
 
-test('the notes read as plain text with a blank line between the sections', () => {
+test('the notes read as plain text with a blank line between the sections and a sub-label over each group', () => {
   const text = formatStandupNotes(notesFor(
     [item({ id: 1, activePullRequests: [pullRequest(921, { checks: checks('failing') })] }), item({ id: 2, status: 'Blocked', state: 'Active', tags: ['Blocked: IMS'] })],
     { 1: itemChange('PR 921 linked', at(19, 9)) },
@@ -365,9 +370,11 @@ test('the notes read as plain text with a blank line between the sections', () =
 
   assert.equal(text, [
     'Yesterday',
+    'Other updates:',
     '- 1 Item 1 (PR 921 linked)',
     '',
     'Today',
+    'Fix first:',
     '- 1 Item 1 (Fix failing check: build, PR 921)',
     '',
     'Waiting on',
@@ -376,4 +383,126 @@ test('the notes read as plain text with a blank line between the sections', () =
     'Blockers',
     '- 2 Item 2 (IMS)',
   ].join('\n'))
+})
+
+test('yesterday groups the items by what was done: finishing outranks publishing, which outranks pushing', () => {
+  const notes = notesFor(
+    [
+      item({ id: 1 }),
+      item({ id: 2, status: 'Done', state: 'Done' }),
+      item({ id: 3 }),
+      item({ id: 4 }),
+      item({ id: 5, linkedPullRequestIds: [805] }),
+    ],
+    {
+      1: itemChange('Moved to In Code Review', at(19, 8), 'ada@example.com'),
+      2: itemChange('Moved to Done', at(19, 10), 'ada@example.com'),
+      4: itemChange('Tags changed', at(19, 11), 'ada@example.com'),
+    },
+    {},
+    NOW,
+    {
+      pullRequestsByItemId: new Map([
+        [1, [inboxPullRequest(801, { publishedAt: at(19, 9) })]],
+        [3, [inboxPullRequest(803, { pushedAt: at(20, 8) })]],
+        [5, [inboxPullRequest(805, { publishedAt: at(19, 9) })]],
+      ]),
+      completedPullRequests: [completedPullRequest(805, at(19, 14), me), completedPullRequest(899, at(19, 12), me)],
+    },
+  )
+
+  assert.deepEqual(groupedLines(notes, 'Yesterday'), [
+    ['Completed', '- 2 Item 2 (Moved to Done)', '- Completed 899 (Completed PR 899)', '- 5 Item 5 (Published PR 805; Completed PR 805)'],
+    ['Published PRs', '- 1 Item 1 (Moved to In Code Review; Published PR 801)'],
+    ['Pushed changes', '- 3 Item 3 (Pushed to PR 803)'],
+    ['Other updates', '- 4 Item 4 (Tags changed)'],
+  ])
+  const [, published] = groupsOf(notes, 'Yesterday')
+  assert.deepEqual((published.entries[0] as { parts: { kind: string }[][] }).parts.flat().map((chip) => chip.kind), ['state', 'pr'])
+})
+
+test('today groups the items into what to fix first, what to wrap up, and what to start', () => {
+  const ready = { checks: checks('passing'), approvalCount: 1, reviewPolicy: { requiredApprovals: 1, state: 'passing' } }
+  const notes = notesFor(
+    [
+      item({ id: 1, activePullRequests: [pullRequest(901, { checks: checks('failing') })] }),
+      item({ id: 2, activePullRequests: [pullRequest(902, { reviewState: 'waiting-for-author' })] }),
+      item({ id: 3 }),
+      item({ id: 4, activePullRequests: [pullRequest(904, ready)] }),
+      item({ id: 5, status: 'New', state: 'New' }),
+    ],
+    { 5: itemChange('Assigned', at(19, 9), 'grace@example.com') },
+  )
+
+  const idsByGroup = groupsOf(notes, 'Today').map((group) => [group.label, group.entries.map((entry) => (entry as { id: number }).id).sort()])
+  assert.deepEqual(idsByGroup, [['Fix first', [1, 2]], ['Wrap up', [3, 4]], ['Start', [5]]])
+})
+
+test('waiting on groups the items by owner, listing an item under each owner with only what that owner holds up', () => {
+  const notes = notesFor(
+    [
+      item({ id: 1, activePullRequests: [pullRequest(941, { checks: checks('pending') }), pullRequest(942)] }),
+      item({ id: 3, status: 'Review', state: 'Available for testing', assignedTo: qa }),
+    ],
+    {},
+    { 3: { kind: 'team-member', label: 'Ada Lovelace' } },
+  )
+
+  assert.deepEqual(groupedLines(notes, 'Waiting on'), [
+    ['Reviewers', '- 1 Item 1 (Needs 1 more approval, PR 942)'],
+    ['Pipeline', '- 1 Item 1 (Waiting on build, PR 941)'],
+    ['Quinn', '- 3 Item 3 (In testing)'],
+  ])
+  const keys = groupsOf(notes, 'Waiting on').flatMap((group) => group.entries.map((entry) => (entry as { key: string }).key))
+  assert.equal(new Set(keys).size, keys.length)
+})
+
+test('entries left out of the copy are dropped from its text, and a section left empty reads as nothing', () => {
+  const notes = notesFor([
+    item({ id: 1 }),
+    item({ id: 2, activePullRequests: [pullRequest(961, { checks: checks('failing') })] }),
+    item({ id: 3, status: 'Blocked', state: 'Active', tags: ['Blocked: IMS'] }),
+  ])
+  const keyOf = (heading: string, id: number) =>
+    groupsOf(notes, heading).flatMap((group) => group.entries as { key: string; id: number }[]).find((entry) => entry.id === id)?.key
+
+  const text = formatStandupNotes(notes, new Set([keyOf('Today', 1), keyOf('Blockers', 3)]))
+
+  assert.equal(text, [
+    'Yesterday',
+    '- Nothing',
+    '',
+    'Today',
+    'Fix first:',
+    '- 2 Item 2 (Fix failing check: build, PR 961)',
+    '',
+    'Waiting on',
+    '- Nothing',
+    '',
+    'Blockers',
+    '- Nothing',
+  ].join('\n'))
+})
+
+test('each section sums up what the copy will include, and blockers read as clear once none are left', () => {
+  const notes = notesFor([
+    item({ id: 1 }),
+    item({ id: 2, activePullRequests: [pullRequest(961, { checks: checks('failing') })] }),
+    item({ id: 3, status: 'Blocked', state: 'Active', tags: ['Blocked: IMS'] }),
+  ]) as { since: string; sections: { heading: string; groups: { entries: { key: string }[] }[] }[] }
+  const section = (heading: string) => notes.sections.find((candidate) => candidate.heading === heading)
+  const keys = (heading: string) => section(heading)?.groups.flatMap((group) => group.entries.map((entry) => entry.key)) ?? []
+  const lead = (heading: string, leftOut: string[] = []) => getSectionLead(section(heading), notes.since, new Set(leftOut))
+
+  assert.equal(lead('Yesterday'), 'Nothing moved since yesterday.')
+  assert.equal(lead('Waiting on'), 'Not waiting on anyone.')
+  assert.equal(lead('Blockers'), '1 blocked')
+  assert.equal(getSectionTone(section('Blockers'), new Set()), 'critical')
+  assert.equal(lead('Today'), '1 to fix · 1 to wrap up')
+  assert.equal(lead('Today', keys('Today').slice(0, 1)), '1 to wrap up')
+
+  const allOut = new Set(keys('Blockers'))
+  assert.equal(countSectionEntries(section('Blockers'), allOut), 0)
+  assert.equal(lead('Blockers', [...allOut]), 'Everything is left out of the copy')
+  assert.equal(getSectionTone(section('Blockers'), allOut), 'positive')
 })

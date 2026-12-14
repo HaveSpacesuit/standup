@@ -347,6 +347,17 @@ export function MyAssignmentsPage({
           disabled={!canList}
           resultStatus={canList ? `${filteredRows.length} of ${rows.length} ${rows.length === 1 ? 'item' : 'items'}` : ''}
         />
+        <Button
+          size="small"
+          variant="contained"
+          color="primary"
+          startIcon={<Icon href={svgChat} />}
+          disabled={!canList || rows.length === 0}
+          onClick={() => setNotesOpen(true)}
+          sx={{ flexShrink: 0, whiteSpace: 'nowrap' }}
+        >
+          Standup notes
+        </Button>
         <Box sx={{ ml: 'auto', display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', alignItems: 'center', gap: 1.25, minWidth: 0 }}>
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25 }}>
             <Typography variant="body-sm" sx={{ fontWeight: 700, whiteSpace: 'nowrap', '@container (max-width: 960px)': { display: 'none' } }}>
@@ -368,15 +379,6 @@ export function MyAssignmentsPage({
               ))}
             </ToggleButtonGroup>
           </Box>
-          <Button
-            size="small"
-            startIcon={<Icon href={svgChat} />}
-            disabled={!canList || rows.length === 0}
-            onClick={() => setNotesOpen(true)}
-            sx={{ whiteSpace: 'nowrap' }}
-          >
-            Standup notes
-          </Button>
           <TeamToolbarControls
             teamOptions={teamOptions}
             selectedTeamId={selectedTeamId}

@@ -27,9 +27,45 @@ export type StandupNotesInput = {
   completedPullRequests?: readonly CompletedPullRequest[]
 }
 
+export type StandupHeading = 'Yesterday' | 'Today' | 'Waiting on' | 'Blockers'
+
+/** One thing worth saying about an item. Its plain text, which the copied notes use, comes from formatStandupChip. */
+export type StandupChip =
+  | { kind: 'pr'; event: 'published' | 'pushed' | 'completed'; pullRequestId: number }
+  | { kind: 'ref'; pullRequestId: number }
+  | { kind: 'state'; state: string; by?: string }
+  | { kind: 'note'; text: string; by?: string }
+  | { kind: 'step'; tone: CardTone; text: string }
+  | { kind: 'blocked'; text: string }
+
+export type StandupEntry = {
+  /** Stable across redraws, so a line left out of the copy stays out. */
+  key: string
+  /** Null for a completed pull request that no listed work item links to. */
+  id: number | null
+  title: string
+  workItemType?: string
+  workItemIconUrl?: string
+  /** Each part is a clause joined to the next with "; ", and chips within a part are joined with ", ". */
+  parts: StandupChip[][]
+}
+
+export type StandupGroupKey =
+  | 'completed' | 'published' | 'pushed' | 'other'
+  | 'fix' | 'wrap' | 'start'
+  | 'reviewers' | 'pipeline' | 'person' | 'unowned'
+  | 'blocked'
+
+export type StandupGroup = {
+  key: StandupGroupKey
+  /** The sub-label: an activity, or for a person the name of who is being waited on. */
+  label: string
+  entries: StandupEntry[]
+}
+
 export type StandupNotesSection = {
-  heading: 'Yesterday' | 'Today' | 'Waiting on' | 'Blockers'
-  lines: string[]
+  heading: StandupHeading
+  groups: StandupGroup[]
 }
 
 export type StandupNotes = {
@@ -39,6 +75,20 @@ export type StandupNotes = {
 }
 
 const NOTHING = '- Nothing'
+
+const GROUP_LABELS: Record<Exclude<StandupGroupKey, 'person'>, string> = {
+  completed: 'Completed',
+  published: 'Published PRs',
+  pushed: 'Pushed changes',
+  other: 'Other updates',
+  fix: 'Fix first',
+  wrap: 'Wrap up',
+  start: 'Start',
+  reviewers: 'Reviewers',
+  pipeline: 'Pipeline',
+  unowned: 'Other',
+  blocked: 'Blocked',
+}
 
 /** The start of the last working day before `now`: yesterday, or the Friday before a weekend. */
 export function getStandupWindowStart(now: number): Date {
@@ -71,12 +121,9 @@ function getRowSteps(row: AssignmentRow, currentIterationName: string | null): R
   return card ? [{ step: card }, ...pullRequests] : pullRequests
 }
 
-function describeStep({ step, pullRequestId }: RowStep): string {
-  return pullRequestId === undefined ? step.text : `${step.text}, PR ${pullRequestId}`
-}
-
-function lowerFirst(text: string): string {
-  return text.charAt(0).toLowerCase() + text.slice(1)
+function stepChips({ step, pullRequestId }: RowStep): StandupChip[] {
+  const chips: StandupChip[] = [{ kind: 'step', tone: step.tone, text: step.text }]
+  return pullRequestId === undefined ? chips : [...chips, { kind: 'ref', pullRequestId }]
 }
 
 function getOwnerLabel(owner: StepOwner): string {
@@ -90,8 +137,9 @@ function getOwnerLabel(owner: StepOwner): string {
   }
 }
 
-function describeLine(row: AssignmentRow, detail: string | undefined): string {
-  return `- ${row.item.id} ${row.item.title}${detail ? ` (${detail})` : ''}`
+function makeEntry(row: AssignmentRow, group: string, parts: StandupChip[][]): StandupEntry {
+  const { id, title, workItemType, workItemIconUrl } = row.item
+  return { key: `${group}:${id}`, id, title, workItemType, workItemIconUrl, parts }
 }
 
 /** The team member who made a change, by first name; null for the viewer, or someone who is not on the team. */
@@ -134,7 +182,7 @@ function isOthersCompletion(completed: CompletedPullRequest, viewer: Assignments
     && members.some((member) => toIdentityKeys(member).some((key) => keys.includes(key)))
 }
 
-type Moment = { at: number; text: string }
+type Moment = { at: number; chip: StandupChip; event: 'change' | 'done' | 'published' | 'pushed' | 'completed' }
 
 /**
  * What the viewer did to an item yesterday: its own latest change, never a reviewer's vote, a move into Done only
@@ -161,8 +209,10 @@ function getItemChangeMoments(
     return []
   }
 
-  const by = getChangerName(detail.itemChangedBy, viewer, members)
-  return [{ at, text: by ? `${reason} by ${by}` : reason }]
+  const by = getChangerName(detail.itemChangedBy, viewer, members) ?? undefined
+  const moved = /^Moved to (.+)$/.exec(reason)
+  const chip: StandupChip = moved ? { kind: 'state', state: moved[1], by } : { kind: 'note', text: reason, by }
+  return [{ at, chip, event: moved && row.item.status === 'Done' ? 'done' : 'change' }]
 }
 
 /** The viewer publishing or pushing to their own pull requests since `startsAt`, and which of them they published. */
@@ -173,22 +223,34 @@ function getAuthoredPullRequestMoments(pullRequests: readonly TeamPullRequest[] 
     const publishedAt = Date.parse(pullRequest.authorActivity?.publishedAt ?? '')
     if (publishedAt >= startsAt) {
       publishedIds.add(pullRequest.id)
-      moments.push({ at: publishedAt, text: `Published PR ${pullRequest.id}` })
+      moments.push({ at: publishedAt, chip: { kind: 'pr', event: 'published', pullRequestId: pullRequest.id }, event: 'published' })
     }
 
     const pushedAt = Date.parse(pullRequest.authorActivity?.pushedAt ?? '')
     if (pushedAt >= startsAt) {
-      moments.push({ at: pushedAt, text: `Pushed to PR ${pullRequest.id}` })
+      moments.push({ at: pushedAt, chip: { kind: 'pr', event: 'pushed', pullRequestId: pullRequest.id }, event: 'pushed' })
     }
   }
 
   return { publishedIds, moments }
 }
 
-function getYesterdayLines({ rows, detailsByItemId, viewer, members, startsAt, pullRequestsByItemId, completedPullRequests = [] }: StandupNotesInput & { startsAt: number }): string[] {
+/** The group an item's moments put it in: finishing work outranks publishing, which outranks pushing, which outranks the rest. */
+function getYesterdayGroupKey(moments: readonly Moment[]): StandupGroupKey {
+  const has = (...events: Moment['event'][]) => moments.some((moment) => events.includes(moment.event))
+  if (has('completed', 'done')) {
+    return 'completed'
+  }
+
+  return has('published') ? 'published' : has('pushed') ? 'pushed' : 'other'
+}
+
+const YESTERDAY_GROUPS: readonly StandupGroupKey[] = ['completed', 'published', 'pushed', 'other']
+
+function getYesterdayGroups({ rows, detailsByItemId, viewer, members, startsAt, pullRequestsByItemId, completedPullRequests = [] }: StandupNotesInput & { startsAt: number }): StandupGroup[] {
   const completed = completedPullRequests.filter((pullRequest) => Date.parse(pullRequest.closedAt) >= startsAt && !isOthersCompletion(pullRequest, viewer, members))
   const claimed = new Set<number>()
-  const lines: Array<{ at: number; id: number; text: string }> = []
+  const found: Array<{ at: number; id: number; group: StandupGroupKey; entry: (group: StandupGroupKey) => StandupEntry }> = []
 
   for (const row of rows) {
     const authored = getAuthoredPullRequestMoments(pullRequestsByItemId?.get(row.item.id), startsAt)
@@ -197,25 +259,44 @@ function getYesterdayLines({ rows, detailsByItemId, viewer, members, startsAt, p
       claimed.add(pullRequest.id)
     }
 
-    const moments = [
+    const moments: Moment[] = [
       ...getItemChangeMoments(row, detailsByItemId[row.item.id], { viewer, members, startsAt, publishedIds: authored.publishedIds }),
       ...authored.moments,
-      ...done.map((pullRequest) => ({ at: Date.parse(pullRequest.closedAt), text: `Completed PR ${pullRequest.id}` })),
+      ...done.map((pullRequest): Moment => ({ at: Date.parse(pullRequest.closedAt), chip: { kind: 'pr', event: 'completed', pullRequestId: pullRequest.id }, event: 'completed' })),
     ].sort((left, right) => left.at - right.at)
     const latest = moments.at(-1)
     if (latest) {
-      lines.push({ at: latest.at, id: row.item.id, text: describeLine(row, moments.map((moment) => moment.text).join('; ')) })
+      found.push({
+        at: latest.at,
+        id: row.item.id,
+        group: getYesterdayGroupKey(moments),
+        entry: (group) => makeEntry(row, `Yesterday/${group}`, moments.map((moment) => [moment.chip])),
+      })
     }
   }
 
-  // A completed pull request that no listed item links to still happened, so it gets a line of its own.
+  // A completed pull request that no listed item links to still happened, so it gets an entry of its own.
   for (const pullRequest of completed) {
     if (!claimed.has(pullRequest.id)) {
-      lines.push({ at: Date.parse(pullRequest.closedAt), id: pullRequest.id, text: `- PR ${pullRequest.id} ${pullRequest.title} (Completed)` })
+      found.push({
+        at: Date.parse(pullRequest.closedAt),
+        id: pullRequest.id,
+        group: 'completed',
+        entry: (group) => ({
+          key: `Yesterday/${group}:pr${pullRequest.id}`,
+          id: null,
+          title: pullRequest.title,
+          parts: [[{ kind: 'pr', event: 'completed', pullRequestId: pullRequest.id }]],
+        }),
+      })
     }
   }
 
-  return lines.sort((left, right) => left.at - right.at || left.id - right.id).map((line) => line.text)
+  found.sort((left, right) => left.at - right.at || left.id - right.id)
+  return YESTERDAY_GROUPS.flatMap((key) => {
+    const entries = found.filter((entry) => entry.group === key).map((entry) => entry.entry(key))
+    return entries.length > 0 ? [{ key, label: GROUP_LABELS[key as keyof typeof GROUP_LABELS], entries }] : []
+  })
 }
 
 /** True when the viewer published one of the pull requests since `startsAt`, which "Yesterday" has already reported. */
@@ -224,21 +305,31 @@ function wasPublishedSince(pullRequests: readonly TeamPullRequest[] | undefined,
 }
 
 /**
- * What to do first for each row. An item whose pull request the viewer published since the last working day is already
- * reported under Yesterday, so it is left out unless something is broken or sent back, which is still theirs to fix.
+ * What to do first for each row, grouped: what is broken or sent back, what is left to finish, and what has not been
+ * started. An item whose pull request the viewer published since the last working day is already reported under
+ * Yesterday, so it is left out unless something is broken or sent back, which is still theirs to fix.
  */
-function getTodayLines(
-  rows: readonly AssignmentRow[],
+function getTodayGroups(
+  { working, starting }: { working: readonly AssignmentRow[]; starting: readonly AssignmentRow[] },
   currentIterationName: string | null,
   { pullRequestsByItemId, startsAt }: { pullRequestsByItemId: StandupNotesInput['pullRequestsByItemId']; startsAt: number },
-): string[] {
-  return rows.flatMap((row) => {
+): StandupGroup[] {
+  const entries: Record<'fix' | 'wrap' | 'start', StandupEntry[]> = { fix: [], wrap: [], start: [] }
+  const rows = [...working.map((row) => ({ row, notStarted: false })), ...starting.map((row) => ({ row, notStarted: true }))]
+  for (const { row, notStarted } of rows) {
     const [first] = getRowSteps(row, currentIterationName).sort((left, right) => TONE_RANK[left.step.tone] - TONE_RANK[right.step.tone])
     const needsFixing = first?.step.tone === 'critical' || first?.step.tone === 'attention'
-    return wasPublishedSince(pullRequestsByItemId?.get(row.item.id), startsAt) && !needsFixing
-      ? []
-      : [describeLine(row, first ? describeStep(first) : undefined)]
-  })
+    if (wasPublishedSince(pullRequestsByItemId?.get(row.item.id), startsAt) && !needsFixing) {
+      continue
+    }
+
+    // A missing pull request is the one attention step that is not a fix: it is the work still to finish.
+    const mustFix = first?.step.tone === 'critical' || (first?.step.tone === 'attention' && first.pullRequestId !== undefined)
+    const key = mustFix ? 'fix' : notStarted ? 'start' : 'wrap'
+    entries[key].push(makeEntry(row, `Today/${key}`, first ? [stepChips(first)] : []))
+  }
+
+  return (['fix', 'wrap', 'start'] as const).flatMap((key) => (entries[key].length > 0 ? [{ key, label: GROUP_LABELS[key], entries: entries[key] }] : []))
 }
 
 /** Items given to the viewer since `startsAt` that are not started: new work they are likely to pick up today. */
@@ -261,14 +352,40 @@ function hasOnlyNewPullRequests(row: AssignmentRow, startsAt: number): boolean {
   return row.openPullRequests.length > 0 && row.openPullRequests.every((pullRequest) => Date.parse(pullRequest.recentActivityAt ?? '') >= startsAt)
 }
 
-function getWaitingLines(rows: readonly AssignmentRow[], currentIterationName: string | null): string[] {
-  return rows.map((row) => {
+const WAITING_GROUP_ORDER: Record<'reviewers' | 'pipeline' | 'person' | 'unowned', number> = { reviewers: 0, pipeline: 1, person: 2, unowned: 3 }
+
+/** Who each item waits on: an item waiting on several owners is listed under each, with only what that owner holds up. */
+function getWaitingGroups(rows: readonly AssignmentRow[], currentIterationName: string | null): StandupGroup[] {
+  const groups = new Map<string, StandupGroup>()
+  const add = (key: StandupGroup['key'], label: string, row: AssignmentRow, steps: readonly RowStep[]) => {
+    const id = key === 'person' ? `person:${label}` : key
+    const group = groups.get(id) ?? { key, label, entries: [] }
+    group.entries.push(makeEntry(row, `Waiting on/${id}`, steps.map(stepChips)))
+    groups.set(id, group)
+  }
+
+  for (const row of rows) {
     const steps = getRowSteps(row, currentIterationName)
-    const owned = steps.flatMap((entry) => (entry.step.owner ? [`${getOwnerLabel(entry.step.owner)}: ${lowerFirst(describeStep(entry))}`] : []))
-    // With nobody named, the first step is still more to the point than a bare title.
-    const parts = owned.length > 0 ? owned : steps.slice(0, 1).map(describeStep)
-    return describeLine(row, parts.join('; ') || undefined)
-  })
+    const owners = new Map<string, { key: StandupGroup['key']; steps: RowStep[] }>()
+    for (const entry of steps) {
+      if (entry.step.owner) {
+        const label = getOwnerLabel(entry.step.owner)
+        owners.set(label, owners.get(label) ?? { key: entry.step.owner.kind, steps: [] })
+        owners.get(label)?.steps.push(entry)
+      }
+    }
+
+    if (owners.size === 0) {
+      // With nobody named, the first step is still more to the point than a bare title.
+      add('unowned', GROUP_LABELS.unowned, row, steps.slice(0, 1))
+    }
+
+    for (const [label, owner] of owners) {
+      add(owner.key, label, row, owner.steps)
+    }
+  }
+
+  return [...groups.values()].sort((left, right) => WAITING_GROUP_ORDER[left.key as keyof typeof WAITING_GROUP_ORDER] - WAITING_GROUP_ORDER[right.key as keyof typeof WAITING_GROUP_ORDER])
 }
 
 /**
@@ -279,7 +396,8 @@ function getWaitingLines(rows: readonly AssignmentRow[], currentIterationName: s
  * is in their hands, plus items newly given to them and not started; an item whose pull request they published since the
  * last working day is left out of Today unless something needs fixing. An item whose pull requests were all opened
  * since the last working day is not yet waiting on anyone, and neither is one only waiting for QA to pick it up: there
- * is nothing for the developer to chase.
+ * is nothing for the developer to chase. Each section is grouped by kind of activity, so the notes read the way they
+ * are spoken.
  */
 export function getStandupNotes(input: StandupNotesInput): StandupNotes {
   const { rows, currentIterationName, now, detailsByItemId } = input
@@ -290,27 +408,63 @@ export function getStandupNotes(input: StandupNotesInput): StandupNotes {
     ...(byGroup.get('waiting') ?? []).filter((row) => !hasOnlyNewPullRequests(row, start.getTime()) && !isOnlyWaitingForQa(row, currentIterationName)),
     ...(byGroup.get('handed') ?? []),
   ]
-  const today = [
-    ...(byGroup.get('move') ?? []),
-    ...(byGroup.get('progress') ?? []),
-    ...getNewlyAssignedRows(byGroup.get('next') ?? [], detailsByItemId, start.getTime(), currentIterationName),
-  ]
+  const today = {
+    working: [...(byGroup.get('move') ?? []), ...(byGroup.get('progress') ?? [])],
+    starting: getNewlyAssignedRows(byGroup.get('next') ?? [], detailsByItemId, start.getTime(), currentIterationName),
+  }
   const blockers = rows.filter(isBlocked).sort((left, right) => left.item.id - right.item.id)
-
-  const sections: StandupNotesSection[] = [
-    { heading: 'Yesterday', lines: getYesterdayLines({ ...input, startsAt: start.getTime() }) },
-    { heading: 'Today', lines: getTodayLines(today, currentIterationName, { pullRequestsByItemId: input.pullRequestsByItemId, startsAt: start.getTime() }) },
-    { heading: 'Waiting on', lines: getWaitingLines(waiting.filter((row) => !isBlocked(row)), currentIterationName) },
-    { heading: 'Blockers', lines: blockers.map((row) => describeLine(row, getItemBlockedReason(row.item))) },
-  ]
+  const blockedEntries = blockers.map((row) => makeEntry(row, 'Blockers/blocked', [[{ kind: 'blocked', text: getItemBlockedReason(row.item) }]]))
 
   return {
     since: describeWindowStart(start, now),
-    sections: sections.map((section) => (section.lines.length > 0 ? section : { ...section, lines: [NOTHING] })),
+    sections: [
+      { heading: 'Yesterday', groups: getYesterdayGroups({ ...input, startsAt: start.getTime() }) },
+      { heading: 'Today', groups: getTodayGroups(today, currentIterationName, { pullRequestsByItemId: input.pullRequestsByItemId, startsAt: start.getTime() }) },
+      { heading: 'Waiting on', groups: getWaitingGroups(waiting.filter((row) => !isBlocked(row)), currentIterationName) },
+      { heading: 'Blockers', groups: blockedEntries.length > 0 ? [{ key: 'blocked', label: GROUP_LABELS.blocked, entries: blockedEntries }] : [] },
+    ],
   }
 }
 
-/** The notes as plain text: each heading, then its lines, with a blank line between sections. */
-export function formatStandupNotes(notes: StandupNotes): string {
-  return notes.sections.map((section) => `${section.heading}\n${section.lines.join('\n')}`).join('\n\n')
+export const PULL_REQUEST_VERBS = { published: 'Published', pushed: 'Pushed to', completed: 'Completed' } as const
+
+/** A chip as it reads in the copied notes. */
+export function formatStandupChip(chip: StandupChip): string {
+  switch (chip.kind) {
+    case 'pr':
+      return `${PULL_REQUEST_VERBS[chip.event]} PR ${chip.pullRequestId}`
+    case 'ref':
+      return `PR ${chip.pullRequestId}`
+    case 'state':
+      return `Moved to ${chip.state}${chip.by ? ` by ${chip.by}` : ''}`
+    case 'note':
+      return `${chip.text}${chip.by ? ` by ${chip.by}` : ''}`
+    case 'step':
+    case 'blocked':
+      return chip.text
+  }
+}
+
+/** One entry as a line of the copied notes: the work item, its title, and what happened in brackets. */
+export function formatStandupEntry(entry: StandupEntry): string {
+  const details = entry.parts.map((part) => part.map(formatStandupChip).join(', ')).join('; ')
+  return `- ${entry.id === null ? '' : `${entry.id} `}${entry.title}${details ? ` (${details})` : ''}`
+}
+
+/**
+ * The notes as plain text: each heading, then its groups under their sub-labels (blockers need none), with a blank
+ * line between sections. Entries whose keys are in `leftOut` are omitted, and a section left empty reads as nothing.
+ */
+export function formatStandupNotes(notes: StandupNotes, leftOut: ReadonlySet<string> = new Set()): string {
+  return notes.sections
+    .map((section) => {
+      const groups = section.groups
+        .map((group) => ({ ...group, entries: group.entries.filter((entry) => !leftOut.has(entry.key)) }))
+        .filter((group) => group.entries.length > 0)
+      const lines = groups.length === 0
+        ? [NOTHING]
+        : groups.flatMap((group) => [...(section.heading === 'Blockers' ? [] : [`${group.label}:`]), ...group.entries.map(formatStandupEntry)])
+      return `${section.heading}\n${lines.join('\n')}`
+    })
+    .join('\n\n')
 }
