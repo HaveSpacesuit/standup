@@ -1,4 +1,6 @@
 import { toIdentityKeys, type IdentityRef } from '../../../ado/identity'
+import type { CompletedPullRequest } from '../../../ado/completedPullRequestsApi'
+import type { TeamPullRequest } from '../../../ado/teamPullRequestInboxApi'
 import {
   getItemBlockedReason,
   getPullRequestNextStep,
@@ -19,6 +21,10 @@ export type StandupNotesInput = {
   members: readonly IdentityRef[]
   currentIterationName: string | null
   now: number
+  /** The viewer's pull requests the inbox lists, by the work items they link to: they say when the viewer published or pushed. */
+  pullRequestsByItemId?: ReadonlyMap<number, readonly TeamPullRequest[]>
+  /** The viewer's own pull requests completed since the last working day began, whether or not an item lists them. */
+  completedPullRequests?: readonly CompletedPullRequest[]
 }
 
 export type StandupNotesSection = {
@@ -104,23 +110,96 @@ function getChangerName(changedBy: string | undefined, viewer: AssignmentsViewer
 }
 
 /** A move into Done someone else made, such as QA finishing testing, which is theirs to report and not the viewer's. */
-function isOthersMoveToDone(row: AssignmentRow, detail: CardChangeDetail, viewer: AssignmentsViewer): boolean {
-  const movedToDone = row.item.status === 'Done' && Boolean(detail.reason?.startsWith('Moved to '))
-  return movedToDone && !(detail.changedBy && viewer.keys.has(detail.changedBy.toLowerCase()))
+function isOthersMoveToDone(row: AssignmentRow, reason: string, changedBy: string | undefined, viewer: AssignmentsViewer): boolean {
+  const movedToDone = row.item.status === 'Done' && reason.startsWith('Moved to ')
+  return movedToDone && !(changedBy && viewer.keys.has(changedBy.toLowerCase()))
 }
 
-function getYesterdayLines({ rows, detailsByItemId, viewer, members, startsAt }: StandupNotesInput & { startsAt: number }): string[] {
-  return rows
-    .flatMap((row) => {
-      const detail = detailsByItemId[row.item.id]
-      const changedAt = detail?.changedAt ? Date.parse(detail.changedAt) : Number.NaN
-      return detail?.reason && changedAt >= startsAt && !isOthersMoveToDone(row, detail, viewer) ? [{ row, detail, changedAt }] : []
-    })
-    .sort((left, right) => left.changedAt - right.changedAt || left.row.item.id - right.row.item.id)
-    .map(({ row, detail }) => {
-      const by = getChangerName(detail.changedBy, viewer, members)
-      return describeLine(row, by ? `${detail.reason} by ${by}` : detail.reason)
-    })
+/** A completion by another team member, which is theirs to report; the viewer's, or one nobody on the team made, is not. */
+function isOthersCompletion(completed: CompletedPullRequest, viewer: AssignmentsViewer, members: readonly IdentityRef[]): boolean {
+  const keys = toIdentityKeys(completed.closedBy)
+  return keys.length > 0
+    && !keys.some((key) => viewer.keys.has(key))
+    && members.some((member) => toIdentityKeys(member).some((key) => keys.includes(key)))
+}
+
+type Moment = { at: number; text: string }
+
+/**
+ * What the viewer did to an item yesterday: its own latest change, never a reviewer's vote, and a move into Done only
+ * when they made it. A "PR linked" change is left out when the same PR's publishing is announced instead.
+ */
+function getItemChangeMoments(
+  row: AssignmentRow,
+  detail: CardChangeDetail | undefined,
+  { viewer, members, startsAt, publishedIds }: { viewer: AssignmentsViewer; members: readonly IdentityRef[]; startsAt: number; publishedIds: ReadonlySet<number> },
+): Moment[] {
+  const reason = detail?.itemReason
+  const at = detail?.itemChangedAt ? Date.parse(detail.itemChangedAt) : Number.NaN
+  if (!detail || !reason || !(at >= startsAt) || isOthersMoveToDone(row, reason, detail.itemChangedBy, viewer)) {
+    return []
+  }
+
+  const linked = /^PR (\d+) linked$/.exec(reason)
+  if (linked && publishedIds.has(Number(linked[1]))) {
+    return []
+  }
+
+  const by = getChangerName(detail.itemChangedBy, viewer, members)
+  return [{ at, text: by ? `${reason} by ${by}` : reason }]
+}
+
+/** The viewer publishing or pushing to their own pull requests since `startsAt`, and which of them they published. */
+function getAuthoredPullRequestMoments(pullRequests: readonly TeamPullRequest[] | undefined, startsAt: number) {
+  const publishedIds = new Set<number>()
+  const moments: Moment[] = []
+  for (const pullRequest of pullRequests ?? []) {
+    const publishedAt = Date.parse(pullRequest.authorActivity?.publishedAt ?? '')
+    if (publishedAt >= startsAt) {
+      publishedIds.add(pullRequest.id)
+      moments.push({ at: publishedAt, text: `Published PR ${pullRequest.id}` })
+    }
+
+    const pushedAt = Date.parse(pullRequest.authorActivity?.pushedAt ?? '')
+    if (pushedAt >= startsAt) {
+      moments.push({ at: pushedAt, text: `Pushed to PR ${pullRequest.id}` })
+    }
+  }
+
+  return { publishedIds, moments }
+}
+
+function getYesterdayLines({ rows, detailsByItemId, viewer, members, startsAt, pullRequestsByItemId, completedPullRequests = [] }: StandupNotesInput & { startsAt: number }): string[] {
+  const completed = completedPullRequests.filter((pullRequest) => Date.parse(pullRequest.closedAt) >= startsAt && !isOthersCompletion(pullRequest, viewer, members))
+  const claimed = new Set<number>()
+  const lines: Array<{ at: number; id: number; text: string }> = []
+
+  for (const row of rows) {
+    const authored = getAuthoredPullRequestMoments(pullRequestsByItemId?.get(row.item.id), startsAt)
+    const done = completed.filter((pullRequest) => row.item.linkedPullRequestIds?.includes(pullRequest.id))
+    for (const pullRequest of done) {
+      claimed.add(pullRequest.id)
+    }
+
+    const moments = [
+      ...getItemChangeMoments(row, detailsByItemId[row.item.id], { viewer, members, startsAt, publishedIds: authored.publishedIds }),
+      ...authored.moments,
+      ...done.map((pullRequest) => ({ at: Date.parse(pullRequest.closedAt), text: `Completed PR ${pullRequest.id}` })),
+    ].sort((left, right) => left.at - right.at)
+    const latest = moments.at(-1)
+    if (latest) {
+      lines.push({ at: latest.at, id: row.item.id, text: describeLine(row, moments.map((moment) => moment.text).join('; ')) })
+    }
+  }
+
+  // A completed pull request that no listed item links to still happened, so it gets a line of its own.
+  for (const pullRequest of completed) {
+    if (!claimed.has(pullRequest.id)) {
+      lines.push({ at: Date.parse(pullRequest.closedAt), id: pullRequest.id, text: `- PR ${pullRequest.id} ${pullRequest.title} (Completed)` })
+    }
+  }
+
+  return lines.sort((left, right) => left.at - right.at || left.id - right.id).map((line) => line.text)
 }
 
 function getTodayLines(rows: readonly AssignmentRow[], currentIterationName: string | null): string[] {
@@ -146,9 +225,10 @@ function getWaitingLines(rows: readonly AssignmentRow[], currentIterationName: s
 }
 
 /**
- * The viewer's standup update, drafted from their assignments: what changed since the last working day, what they are
- * doing today, who they are waiting on, and what is blocked. A change is listed from the item's latest tracked change
- * only, and a move to Done only when the viewer made it. An item whose pull requests were all opened since the last
+ * The viewer's standup update, drafted from their assignments: what they did since the last working day, what they are
+ * doing today, who they are waiting on, and what is blocked. What they did is an item's own latest change (a move into
+ * Done only when the viewer made it), and publishing, pushing to, or completing their pull requests. Reviewers' votes
+ * and comments on those pull requests are not listed. An item whose pull requests were all opened since the last
  * working day is not yet waiting on anyone.
  */
 export function getStandupNotes(input: StandupNotesInput): StandupNotes {

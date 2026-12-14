@@ -8,7 +8,7 @@ const { addPullRequestComment, completePullRequest, fetchAllowedMergeStrategies,
 const { AdoWriteError } = await server.ssrLoadModule('/src/ado/httpClient.ts')
 const { isReadyForCurrentUser } = await server.ssrLoadModule('/src/features/standup/utils/teamPullRequestViews.ts')
 const { AdoQueryEngine } = await server.ssrLoadModule('/src/ado/queryEngine.ts')
-const { resolveLatestPullRequestActivity, resolveReviewerFeedback } = await server.ssrLoadModule('/src/ado/pullRequestActivity.ts')
+const { resolveAuthorPullRequestActivity, resolveLatestPullRequestActivity, resolveReviewerFeedback } = await server.ssrLoadModule('/src/ado/pullRequestActivity.ts')
 const { fetchTeamSubjectDescriptor } = await server.ssrLoadModule('/src/ado/teamSettingsApi.ts')
 
 const team = { orgName: 'pr-inbox-api-test', projectName: 'project', teamName: 'team', repoName: 'SharePortal' }
@@ -396,6 +396,60 @@ test('latest PR activity is the newest push, review vote, comment, or draft publ
     system('IsDraftUpdate', '2025-03-06T00:00:00Z', {}, 'Author marked the pull request as a draft'),
   ]), { kind: 'published', at: '2025-03-04T00:00:00Z' })
   assert.equal(resolveLatestPullRequestActivity([]), undefined)
+})
+
+test('author activity is when the author published their PR and last pushed to it since, ignoring everyone else', () => {
+  const system = (type: string, publishedDate: string, properties: Record<string, string> = {}, content = '') => ({
+    publishedDate,
+    properties: { CodeReviewThreadType: { $value: type }, ...Object.fromEntries(Object.entries(properties).map(([key, value]) => [key, { $value: value }])) },
+    comments: [{ publishedDate, commentType: 'system', content }],
+  })
+  const push = (by: string, publishedDate: string) => system('RefUpdate', publishedDate, { CodeReviewRefUpdatedByTfId: by })
+  const published = (publishedDate: string) => system('IsDraftUpdate', publishedDate, {}, 'Author published the pull request')
+  const vote = system('VoteUpdate', '2025-03-09T00:00:00Z', { CodeReviewVoteResult: '10', CodeReviewVotedByTfId: 'AUTHOR-ID' })
+  const created = '2025-03-01T00:00:00Z'
+
+  assert.deepEqual(resolveAuthorPullRequestActivity([push('author-id', '2025-03-04T00:00:00Z'), push('author-id', '2025-03-06T00:00:00Z'), push('other', '2025-03-08T00:00:00Z'), vote], 'AUTHOR-ID', { creationDate: created }),
+    { publishedAt: created, pushedAt: '2025-03-06T00:00:00Z' }, 'a PR that was never a draft was published when created; only the author\'s latest push counts')
+  assert.deepEqual(resolveAuthorPullRequestActivity([push('author-id', '2025-03-02T00:00:00Z'), published('2025-03-05T00:00:00Z'), push('author-id', '2025-03-04T00:00:00Z')], 'author-id', { creationDate: created }),
+    { publishedAt: '2025-03-05T00:00:00Z' }, 'pushes before publishing are not announced')
+  assert.deepEqual(resolveAuthorPullRequestActivity([published('2025-03-03T00:00:00Z'), published('2025-03-05T00:00:00Z')], 'author-id', { creationDate: created }),
+    { publishedAt: '2025-03-05T00:00:00Z' }, 'the latest publish')
+  assert.deepEqual(resolveAuthorPullRequestActivity([push('author-id', '2025-03-06T00:00:00Z'), published('2025-03-05T00:00:00Z')], 'author-id', { isDraft: true, creationDate: created }), {},
+    'a draft has not been published yet')
+  assert.deepEqual(resolveAuthorPullRequestActivity([{ ...push('author-id', '2025-03-06T00:00:00Z'), isDeleted: true }], 'author-id', {}), {})
+})
+
+test('only the signed-in user\'s own PRs carry author activity', async () => {
+  const pr = (id: number, authorId: string) => ({
+    pullRequestId: id, status: 'active', creationDate: '2025-03-01T00:00:00Z', repository: { id: 'repo-id', name: 'SharePortal' },
+    createdBy: { id: authorId, displayName: authorId }, reviewers: [{ id: teamId, isContainer: true, vote: 0 }],
+  })
+  const push = (by: string, publishedDate: string) => ({
+    publishedDate,
+    properties: { CodeReviewThreadType: { $value: 'RefUpdate' }, CodeReviewRefUpdatedByTfId: { $value: by } },
+    comments: [{ publishedDate, commentType: 'system' }],
+  })
+  const client = {
+    async request<T>(options: { path: string; params?: Record<string, unknown> }): Promise<T> {
+      if (options.path === '/project/_apis/git/repositories/SharePortal') return repository as T
+      if (options.path === teamPath) return { id: teamId } as T
+      if (options.path.endsWith('/connectionData')) return { authenticatedUser: { id: 'me' } } as T
+      if (options.path.endsWith('/repositories/repo-id/pullrequests')) {
+        return { value: listedBy(options.params) === teamId ? [pr(1, 'colleague'), pr(2, 'ME')] : [] } as T
+      }
+      if (options.path.endsWith('/pullRequests/1/threads')) return { value: [push('me', '2025-03-05T00:00:00Z')] } as T
+      if (options.path.endsWith('/pullRequests/2/threads')) return { value: [push('Me', '2025-03-05T00:00:00Z'), push('colleague', '2025-03-06T00:00:00Z')] } as T
+      if (/\/(policy\/evaluations|workitems)$/.test(options.path)) return { value: [] } as T
+      throw new Error(`Unexpected request: ${options.path}`)
+    },
+  }
+
+  const result = await fetchTeamPullRequestInbox(client, { ...team, orgName: 'pr-author-activity-test' })
+  assert.deepEqual(
+    result.items.map((item: { id: number; authorActivity?: object }) => [item.id, item.authorActivity]),
+    [[1, undefined], [2, { publishedAt: '2025-03-01T00:00:00Z', pushedAt: '2025-03-05T00:00:00Z' }]],
+  )
 })
 
 test('reviewer feedback waits on the author until someone else pushes, the author comments, or someone replies in the reviewer\'s threads', () => {

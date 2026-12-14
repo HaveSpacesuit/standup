@@ -54,10 +54,23 @@ function pullRequest(id: number, overrides: Partial<WorkItemPullRequestSummary> 
   }
 }
 
-function notesFor(items: WorkItemSummary[], detailsByItemId: Record<number, object> = {}, workItemAssignees = {}, now = NOW) {
+function notesFor(items: WorkItemSummary[], detailsByItemId: Record<number, object> = {}, workItemAssignees = {}, now = NOW, extra: object = {}) {
   const rows = getAssignmentRows(items, viewer, { currentIterationName: SPRINT, workItemAssignees })
-  return getStandupNotes({ rows, detailsByItemId, viewer, members, currentIterationName: SPRINT, now })
+  return getStandupNotes({ rows, detailsByItemId, viewer, members, currentIterationName: SPRINT, now, ...extra })
 }
+
+// The item's own latest change, as the history highlights name it apart from any later PR vote.
+const itemChange = (reason: string, changedAt: string, changedBy?: string) => ({
+  itemReason: reason,
+  itemChangedAt: changedAt,
+  ...(changedBy ? { itemChangedBy: changedBy } : {}),
+  idleDays: 1,
+  agingLevel: 0,
+})
+
+// What the inbox knows of a pull request the notes read: its ID and what its author did.
+const inboxPullRequest = (id: number, authorActivity?: { publishedAt?: string; pushedAt?: string }) => ({ id, ...(authorActivity ? { authorActivity } : {}) })
+const completedPullRequest = (id: number, closedAt: string, closedBy?: object) => ({ id, title: `Completed ${id}`, closedAt, ...(closedBy ? { closedBy } : {}) })
 
 const sectionLines = (notes: { sections: { heading: string; lines: string[] }[] }, heading: string) =>
   notes.sections.find((section) => section.heading === heading)?.lines
@@ -81,11 +94,11 @@ test('yesterday lists what changed since the last working day, oldest first, nam
   const notes = notesFor(
     [item({ id: 1 }), item({ id: 2 }), item({ id: 3 }), item({ id: 4 }), item({ id: 5, status: 'Done', state: 'Done' })],
     {
-      1: { reason: 'Moved to Testing', changedAt: at(19, 16), changedBy: 'grace@example.com', idleDays: 1, agingLevel: 0 },
-      2: { reason: 'Tags changed', changedAt: at(19, 10), changedBy: 'ada@example.com', idleDays: 1, agingLevel: 0 },
-      3: { reason: 'Approved', changedAt: at(20, 9), changedBy: 'stranger@example.com', idleDays: 0, agingLevel: 0 },
-      4: { reason: 'Updated', changedAt: at(18, 17), changedBy: 'ada@example.com', idleDays: 2, agingLevel: 0 },
-      5: { reason: 'Reassigned', changedAt: at(19, 12), idleDays: 1, agingLevel: 0 },
+      1: itemChange('Moved to Testing', at(19, 16), 'grace@example.com'),
+      2: itemChange('Tags changed', at(19, 10), 'ada@example.com'),
+      3: itemChange('Approved', at(20, 9), 'stranger@example.com'),
+      4: itemChange('Updated', at(18, 17), 'ada@example.com'),
+      5: itemChange('Reassigned', at(19, 12)),
     },
   )
 
@@ -98,13 +111,7 @@ test('yesterday lists what changed since the last working day, oldest first, nam
 })
 
 test('a move to Done is listed only when the viewer made it, not when QA or anyone else did', () => {
-  const change = (reason: string, hour: number, changedBy?: string) => ({
-    reason,
-    changedAt: at(19, hour),
-    ...(changedBy ? { changedBy } : {}),
-    idleDays: 1,
-    agingLevel: 0,
-  })
+  const change = (reason: string, hour: number, changedBy?: string) => itemChange(reason, at(19, hour), changedBy)
   const notes = notesFor(
     [
       item({ id: 1, status: 'Done', state: 'Done' }),
@@ -129,6 +136,82 @@ test('a move to Done is listed only when the viewer made it, not when QA or anyo
     '- 5 Item 5 (Reassigned)',
     '- 6 Item 6 (Moved to Active by Grace)',
   ])
+})
+
+test('a reviewer’s vote on the viewer’s pull request is not listed, and does not hide the item’s own earlier change', () => {
+  const vote = { reason: 'PR 55 approved', changedAt: at(20, 9), changedBy: 'grace@example.com' }
+  const notes = notesFor(
+    [item({ id: 1 }), item({ id: 2 }), item({ id: 3 })],
+    {
+      1: { ...itemChange('Moved to In Code Review', at(19, 11), 'ada@example.com'), ...vote, idleDays: 0 },
+      2: { ...vote, idleDays: 0, agingLevel: 0 },
+      3: { ...itemChange('Moved to In Code Review', at(15, 11)), ...vote },
+    },
+  )
+
+  assert.deepEqual(sectionLines(notes, 'Yesterday'), ['- 1 Item 1 (Moved to In Code Review)'])
+})
+
+test('yesterday announces the pull requests the viewer published, pushed to, or completed, beside the item’s own change', () => {
+  const notes = notesFor(
+    [
+      item({ id: 1, linkedPullRequestIds: [801] }),
+      item({ id: 2 }),
+      item({ id: 3, status: 'Done', state: 'Done', linkedPullRequestIds: [803] }),
+      item({ id: 4 }),
+    ],
+    { 2: itemChange('Moved to In Code Review', at(19, 8), 'ada@example.com') },
+    {},
+    NOW,
+    {
+      pullRequestsByItemId: new Map([
+        [1, [inboxPullRequest(801, { publishedAt: at(19, 9) })]],
+        [2, [inboxPullRequest(802, { publishedAt: at(15, 9), pushedAt: at(20, 8) })]],
+        [4, [inboxPullRequest(804, { publishedAt: at(15, 9), pushedAt: at(18, 9) })]],
+      ]),
+      completedPullRequests: [completedPullRequest(803, at(19, 14), me)],
+    },
+  )
+
+  assert.deepEqual(sectionLines(notes, 'Yesterday'), [
+    '- 1 Item 1 (Published PR 801)',
+    '- 3 Item 3 (Completed PR 803)',
+    '- 2 Item 2 (Moved to In Code Review; Pushed to PR 802)',
+  ])
+})
+
+test('publishing a pull request replaces the item’s "PR linked" change for that pull request only', () => {
+  const notes = notesFor(
+    [item({ id: 1, linkedPullRequestIds: [821] }), item({ id: 2, linkedPullRequestIds: [822] })],
+    {
+      1: itemChange('PR 821 linked', at(19, 9), 'ada@example.com'),
+      2: itemChange('PR 822 linked', at(19, 10), 'ada@example.com'),
+    },
+    {},
+    NOW,
+    { pullRequestsByItemId: new Map([[1, [inboxPullRequest(821, { publishedAt: at(19, 9) })]], [2, [inboxPullRequest(823, { publishedAt: at(19, 9) })]]]) },
+  )
+
+  assert.deepEqual(sectionLines(notes, 'Yesterday'), ['- 1 Item 1 (Published PR 821)', '- 2 Item 2 (Published PR 823; PR 822 linked)'])
+})
+
+test('a completed pull request is listed unless another team member completed it, and one no item links to gets its own line', () => {
+  const notes = notesFor(
+    [item({ id: 1, linkedPullRequestIds: [811] })],
+    {},
+    {},
+    NOW,
+    {
+      completedPullRequests: [
+        completedPullRequest(811, at(19, 9), members[1]),
+        completedPullRequest(812, at(19, 10), { displayName: 'Build Service', uniqueName: 'build@service' }),
+        completedPullRequest(813, at(19, 11)),
+        completedPullRequest(814, at(15, 11), me),
+      ],
+    },
+  )
+
+  assert.deepEqual(sectionLines(notes, 'Yesterday'), ['- PR 812 Completed 812 (Completed)', '- PR 813 Completed 813 (Completed)'])
 })
 
 test('today lists what to do first for the items in the viewer’s hands, most urgent first', () => {
@@ -195,7 +278,7 @@ test('blocked items are blockers with their reason, and are not also waiting on 
 test('the notes read as plain text with a blank line between the sections', () => {
   const text = formatStandupNotes(notesFor(
     [item({ id: 1, activePullRequests: [pullRequest(921, { checks: checks('failing') })] }), item({ id: 2, status: 'Blocked', state: 'Active', tags: ['Blocked: IMS'] })],
-    { 1: { reason: 'PR 921 linked', changedAt: at(19, 9), idleDays: 1, agingLevel: 0 } },
+    { 1: itemChange('PR 921 linked', at(19, 9)) },
   ))
 
   assert.equal(text, [

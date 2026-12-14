@@ -11,6 +11,7 @@ import { fetchIterationWindowInfo, fetchTeamIterations } from './teamIterationsA
 import { fetchSprintDaysOff } from './sprintDaysOffApi'
 import { fetchTeamMembers } from './teamMembersApi'
 import { fetchCurrentUser, type CurrentUser } from './currentUserApi'
+import { fetchCompletedPullRequests, type CompletedPullRequest } from './completedPullRequestsApi'
 import { fetchPullRequestCard, fetchUnlinkedActivePullRequestItems } from './teamPullRequestsApi'
 import { fetchTeamSubjectDescriptor } from './teamSettingsApi'
 import {
@@ -81,6 +82,7 @@ export type {
   TeamPullRequestInboxResult,
 } from './teamPullRequestInboxApi'
 export type { ProjectWorkItemState } from './workItemTypesApi'
+export type { CompletedPullRequest } from './completedPullRequestsApi'
 export type { SprintCloseoutCandidate, SprintCloseoutCandidates, SprintScopeChanges } from './workItemsApi'
 export type AttentionItemsResult = { items: WorkItemSummary[]; syncedAt: number }
 export type { WorkItemPatch, PullRequestPatch } from './workItemPatch'
@@ -988,6 +990,16 @@ export class AdoQueryEngine {
       () => fetchTeamPullRequestInbox(this.client, team),
       options?.forceRefresh,
     )
+  }
+
+  /** The user's own pull requests completed since `since`. Not cached: it is read fresh each time the standup notes open. */
+  async getCompletedPullRequests(
+    team: Pick<TeamProfile, 'orgName' | 'projectName'>,
+    userId: string,
+    since: Date,
+    signal?: AbortSignal,
+  ): Promise<CompletedPullRequest[]> {
+    return fetchCompletedPullRequests(this.client, team, userId, since, signal)
   }
 
   /**

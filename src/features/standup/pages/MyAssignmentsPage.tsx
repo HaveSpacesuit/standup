@@ -399,6 +399,10 @@ export function MyAssignmentsPage({
           viewer={viewer}
           members={members}
           currentIterationName={currentIterationName}
+          pullRequestsByItemId={inboxPullRequests}
+          queryEngine={patConfigured ? queryEngine : null}
+          team={team}
+          userId={currentUser.status === 'ready' ? currentUser.user.id : undefined}
           onClose={() => setNotesOpen(false)}
         />
       ) : null}

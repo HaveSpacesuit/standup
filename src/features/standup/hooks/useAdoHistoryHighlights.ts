@@ -22,6 +22,13 @@ export type CardChangeDetail = {
   changedAt?: string
   /** Who made the latest tracked change, as a unique name or display name; absent when ADO didn't say. */
   changedBy?: string
+  /**
+   * The latest change to the work item itself. Unlike reason, changedAt and changedBy, it is never replaced by a
+   * newer PR vote, so it only names something somebody did to the item.
+   */
+  itemReason?: string
+  itemChangedAt?: string
+  itemChangedBy?: string
   /** Whole days since the latest tracked change, or since the item's first revision when nothing is tracked. */
   idleDays: number
   /** 0-4, one step per quarter of the stale threshold; 4 means the card is stale. */
@@ -40,6 +47,10 @@ type HighlightResult = {
   trackedBy?: string
   baselineAt?: string
   reason?: string
+  /** The work item's own latest change before any PR vote is considered; primitives for the same reason as trackedBy. */
+  itemTrackedAt?: string
+  itemTrackedBy?: string
+  itemReason?: string
   justification: string
 }
 
@@ -159,7 +170,7 @@ function describeTrackedUpdate(change: {
 
 /** Days-idle measure behind the aging dots; reaches 4 exactly when getHighlightState would call the card stale. */
 export function getCardChangeDetail(
-  result: Pick<HighlightResult, 'trackedAt' | 'trackedBy' | 'baselineAt' | 'reason'> | undefined,
+  result: Pick<HighlightResult, 'trackedAt' | 'trackedBy' | 'baselineAt' | 'reason' | 'itemTrackedAt' | 'itemTrackedBy' | 'itemReason'> | undefined,
   now: number,
   options: CardHighlightOptions = DEFAULT_CARD_HIGHLIGHT_OPTIONS,
 ): CardChangeDetail {
@@ -171,6 +182,13 @@ export function getCardChangeDetail(
     reason: result?.trackedAt ? result.reason : undefined,
     changedAt: result?.trackedAt,
     ...(result?.trackedAt && result.trackedBy ? { changedBy: result.trackedBy } : {}),
+    ...(result?.itemTrackedAt && result.itemReason
+      ? {
+          itemReason: result.itemReason,
+          itemChangedAt: result.itemTrackedAt,
+          ...(result.itemTrackedBy ? { itemChangedBy: result.itemTrackedBy } : {}),
+        }
+      : {}),
     idleDays: Math.floor(idleMs / DAY_MS),
     agingLevel: Math.min(4, Math.floor((idleMs / staleWindowMs) * 4)),
   }
@@ -476,6 +494,13 @@ async function computeWorkItemHighlight(
     ...(trackedAt && lastChangeBy ? { trackedBy: lastChangeBy } : {}),
     baselineAt,
     reason: lastChangeReason,
+    ...(lastTrackedChangeAt && lastTrackedReason
+      ? {
+          itemTrackedAt: lastTrackedChangeAt,
+          itemReason: lastTrackedReason,
+          ...(lastTrackedBy ? { itemTrackedBy: lastTrackedBy } : {}),
+        }
+      : {}),
     justification:
       reasons.length > 0 || pullRequestVoteReasons.length > 0
         ? [...reasons, ...pullRequestVoteReasons].join(' | ')

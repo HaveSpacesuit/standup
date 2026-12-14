@@ -286,6 +286,9 @@ test('change details name the latest tracked change, preferring state over other
   assert.equal(changeDetailsByItemId[201].reason, 'Reassigned')
   assert.equal(changeDetailsByItemId[202].reason, 'Moved to In Code Review')
   assert.equal(changeDetailsByItemId[203].reason, 'PR 55 approved', 'a newer PR vote outranks an older state change')
+  assert.equal(changeDetailsByItemId[203].itemReason, 'Moved to In Code Review', 'but the item\'s own change stays available apart from the vote')
+  assert.equal(changeDetailsByItemId[201].itemReason, 'Reassigned')
+  assert.equal('itemReason' in changeDetailsByItemId[-9], false, 'a PR card has no work item change')
   assert.equal(changeDetailsByItemId[-9].reason, 'Waiting for author')
   assert.equal(changeDetailsByItemId[203].idleDays, 0)
   assert.equal(changeDetailsByItemId[203].agingLevel, 0)
@@ -351,6 +354,12 @@ test('change details name who made the latest tracked change, from a revision or
   assert.equal('changedBy' in changeDetailsByItemId[302], false, 'no key when ADO did not name an author')
   assert.equal(changeDetailsByItemId[303].reason, 'PR 55 approved')
   assert.equal(changeDetailsByItemId[303].changedBy, 'rae@example.com', 'a newer PR vote is credited to the reviewer, not the earlier editor')
+  assert.deepEqual(
+    [changeDetailsByItemId[303].itemReason, changeDetailsByItemId[303].itemChangedBy],
+    ['Moved to In Code Review', 'dev@example.com'],
+    'the item\'s own change keeps its own author',
+  )
+  assert.equal('itemChangedBy' in changeDetailsByItemId[302], false)
 })
 
 test('assignment change labels distinguish first assignment, reassignment, and clearing the assignee', async () => {

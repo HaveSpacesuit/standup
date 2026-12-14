@@ -35,6 +35,17 @@ function readProperty(thread: PullRequestThreadApiResponse, key: string): string
   return String(value).trim() || undefined
 }
 
+const PUBLISHED_COMMENT = /published the pull request\.?$/i
+
+/** The times a draft was published, from the system comments Azure DevOps leaves in its draft-update threads. */
+function readPublishTimes(thread: PullRequestThreadApiResponse): string[] {
+  if (readProperty(thread, 'CodeReviewThreadType') !== 'IsDraftUpdate') return []
+  return (thread.comments ?? []).flatMap((comment) => {
+    const at = comment.publishedDate ?? thread.publishedDate
+    return at && PUBLISHED_COMMENT.test(comment.content?.trim() ?? '') ? [at] : []
+  })
+}
+
 function voteKind(vote: number): PullRequestActivityKind | undefined {
   if (vote > 0) return 'approved'
   if (vote === -5) return 'waiting'
@@ -63,11 +74,7 @@ export function resolveLatestPullRequestActivity(threads: readonly PullRequestTh
       const kind = Number.isFinite(vote) ? voteKind(vote) : undefined
       if (kind) consider({ kind, vote, at: thread.publishedDate, actorName: readProperty(thread, 'CodeReviewVotedByDisplayName') })
     } else if (threadType === 'IsDraftUpdate') {
-      for (const comment of thread.comments ?? []) {
-        if (/published the pull request\.?$/i.test(comment.content?.trim() ?? '')) {
-          consider({ kind: 'published', at: comment.publishedDate ?? thread.publishedDate })
-        }
-      }
+      for (const at of readPublishTimes(thread)) consider({ kind: 'published', at })
     }
 
     for (const comment of thread.comments ?? []) {
@@ -77,6 +84,39 @@ export function resolveLatestPullRequestActivity(threads: readonly PullRequestTh
     }
   }
   return latest?.activity
+}
+
+/** What a PR's author did to it, for their standup: when they published it and when they last pushed to it since. */
+export type AuthorPullRequestActivity = {
+  /** The latest draft publish, or the creation of a PR that was never a draft. Absent while the PR is a draft. */
+  publishedAt?: string
+  /** The author's latest push after publishing. Pushes while the PR was a draft are not announced. */
+  pushedAt?: string
+}
+
+/**
+ * The author's own moves on their PR: publishing it, and pushing changes after that. Other people's pushes, votes and
+ * comments are not the author's activity, so they are left out.
+ */
+export function resolveAuthorPullRequestActivity(
+  threads: readonly PullRequestThreadApiResponse[],
+  authorId: string,
+  pullRequest: { isDraft?: boolean; creationDate?: string },
+): AuthorPullRequestActivity {
+  if (pullRequest.isDraft) return {}
+  const author = authorId.toLowerCase()
+  const live = threads.filter((thread) => !thread.isDeleted)
+  const latest = (times: readonly (string | undefined)[]) =>
+    times.reduce<string | undefined>((newest, at) => (timeOf(at) > timeOf(newest) ? at : newest), undefined)
+
+  const publishedAt = latest([...live.flatMap(readPublishTimes), pullRequest.creationDate])
+  const pushedAt = latest(live.flatMap((thread) =>
+    readProperty(thread, 'CodeReviewThreadType') === 'RefUpdate'
+      && readProperty(thread, 'CodeReviewRefUpdatedByTfId')?.toLowerCase() === author
+      && timeOf(thread.publishedDate) > timeOf(publishedAt)
+      ? [thread.publishedDate]
+      : []))
+  return { ...(publishedAt ? { publishedAt } : {}), ...(pushedAt ? { pushedAt } : {}) }
 }
 
 export type ReviewerFeedback = {

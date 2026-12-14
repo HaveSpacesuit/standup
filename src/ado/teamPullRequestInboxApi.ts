@@ -3,8 +3,10 @@ import { parseAssignedTo } from './identity'
 import { AdoWriteError, type AdoRequestClient } from './httpClient'
 import { mapWithConcurrency } from './concurrency'
 import {
+  resolveAuthorPullRequestActivity,
   resolveLatestPullRequestActivity,
   resolveReviewerFeedback,
+  type AuthorPullRequestActivity,
   type PullRequestActivity,
   type PullRequestThreadApiResponse,
   type ReviewerFeedback,
@@ -91,6 +93,11 @@ export type TeamPullRequest = {
    * happened since. Absent when they have none, on their own PRs, or when the threads could not be loaded.
    */
   currentUserFeedback?: ReviewerFeedback
+  /**
+   * When the signed-in user published their own PR and last pushed to it since. Absent on others' PRs, on drafts, or
+   * when the threads could not be loaded.
+   */
+  authorActivity?: AuthorPullRequestActivity
   /**
    * Neither the configured team nor the signed-in user is a reviewer: only the query for the user's own PRs found it,
    * so only My PRs shows it. Drafts usually land here, since publishing is what adds required reviewers.
@@ -387,6 +394,9 @@ async function loadPullRequestDetails(
       pullRequest.creationDate,
     )
     : undefined
+  const authorActivity = threads && user && authorId?.toLowerCase() === user
+    ? resolveAuthorPullRequestActivity(threads, user, pullRequest)
+    : undefined
   return {
     pullRequest,
     policies,
@@ -395,6 +405,7 @@ async function loadPullRequestDetails(
     activity: threads ? resolveLatestPullRequestActivity(threads) : undefined,
     activityUnavailable: !threads,
     feedback: feedback && (feedback.openThreadCount || feedback.state || feedback.updatedAt) ? feedback : undefined,
+    authorActivity: authorActivity && (authorActivity.publishedAt || authorActivity.pushedAt) ? authorActivity : undefined,
     author: author ? { ...author, ...(authorId ? { id: authorId } : {}) } : undefined,
     reviewers: (pullRequest.reviewers ?? []).flatMap((reviewer) => {
       const mapped = mapReviewer(reviewer, reviewerContext)
@@ -433,7 +444,7 @@ async function fetchLinkedWorkItems(
 
 function toTeamPullRequest(
   team: Team,
-  { pullRequest, policies, linkedWorkItemIds, workItemsUnavailable, activity, activityUnavailable, feedback, author, reviewers }: PullRequestDetails,
+  { pullRequest, policies, linkedWorkItemIds, workItemsUnavailable, activity, activityUnavailable, feedback, authorActivity, author, reviewers }: PullRequestDetails,
   workItems: LinkedWorkItems,
   inReviewQueue: boolean,
 ): TeamPullRequest | undefined {
@@ -471,6 +482,7 @@ function toTeamPullRequest(
     ...(activity ? { latestActivity: activity } : {}),
     ...(activityUnavailable ? { activityUnavailable: true } : {}),
     ...(feedback ? { currentUserFeedback: feedback } : {}),
+    ...(authorActivity ? { authorActivity } : {}),
     ...(inReviewQueue ? {} : { outsideReviewQueue: true }),
     ...(pullRequest.mergeStatus ? { mergeStatus: pullRequest.mergeStatus } : {}),
     ...(pullRequest.lastMergeSourceCommit?.commitId ? { lastMergeSourceCommitId: pullRequest.lastMergeSourceCommit.commitId } : {}),

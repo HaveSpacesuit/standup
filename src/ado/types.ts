@@ -86,6 +86,8 @@ export type PullRequestApiResponse = {
   isDraft?: boolean
   creationDate?: string
   closedDate?: string
+  /** Who completed or abandoned the pull request, which is not always the author. */
+  closedBy?: unknown
   /** Azure DevOps' trial merge of the latest push: `succeeded`, `conflicts`, `queued`, `rejectedByPolicy`, or `failure`. */
   mergeStatus?: string
   lastMergeSourceCommit?: { commitId?: string }
