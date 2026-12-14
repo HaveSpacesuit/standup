@@ -8,7 +8,7 @@ import {
   type NextStep,
   type StepOwner,
 } from '../components/developmentCardDisplay'
-import { getAssignmentCardStep, isPlannedForLaterSprint } from '../components/myAssignmentsDisplay'
+import { getAssignmentCardStep, isOnlyWaitingForQa, isPlannedForLaterSprint } from '../components/myAssignmentsDisplay'
 import { getFirstName } from '../components/standupOrder'
 import type { CardChangeDetail } from '../hooks/useAdoHistoryHighlights'
 import { groupAssignments, isAssignedToViewer, type AssignmentRow, type AssignmentsViewer } from './myAssignments'
@@ -261,7 +261,8 @@ function getWaitingLines(rows: readonly AssignmentRow[], currentIterationName: s
  * Done only when the viewer made it, an assignment only when they handed the item on), and publishing, pushing to, or
  * completing their pull requests. Reviewers' votes and comments on those pull requests are not listed. Today is what
  * is in their hands, plus items newly given to them and not started. An item whose pull requests were all opened
- * since the last working day is not yet waiting on anyone.
+ * since the last working day is not yet waiting on anyone, and neither is one only waiting for QA to pick it up: there
+ * is nothing for the developer to chase.
  */
 export function getStandupNotes(input: StandupNotesInput): StandupNotes {
   const { rows, currentIterationName, now, detailsByItemId } = input
@@ -269,7 +270,7 @@ export function getStandupNotes(input: StandupNotesInput): StandupNotes {
   const byGroup = new Map(groupAssignments(rows, 'move').map((group) => [group.key, group.rows]))
   const isBlocked = (row: AssignmentRow) => row.item.status === 'Blocked'
   const waiting = [
-    ...(byGroup.get('waiting') ?? []).filter((row) => !hasOnlyNewPullRequests(row, start.getTime())),
+    ...(byGroup.get('waiting') ?? []).filter((row) => !hasOnlyNewPullRequests(row, start.getTime()) && !isOnlyWaitingForQa(row, currentIterationName)),
     ...(byGroup.get('handed') ?? []),
   ]
   const today = [

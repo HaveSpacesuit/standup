@@ -106,6 +106,14 @@ function getHandedOffStep(row: AssignmentRow): NextStep | null {
   return { tone: 'neutral', iconHref: svgSend, text: 'Handed off', owner }
 }
 
+/** The step of an item handed to QA that no tester has taken yet and that has no pull request left to wait on. */
+export const WAITING_FOR_QA_STEP = 'Waiting for QA to pick it up'
+
+/** True for an item that is only waiting for a tester to take it: the developer has nothing left to do or chase. */
+export function isOnlyWaitingForQa(row: AssignmentRow, currentIterationName: string | null): boolean {
+  return getAssignmentCardStep(row, currentIterationName)?.text === WAITING_FOR_QA_STEP
+}
+
 /** True for an item scheduled in a sprint other than the current one. */
 export function isPlannedForLaterSprint(item: AssignmentRow['item'], currentIterationName: string | null): boolean {
   return Boolean(item.sprintName && currentIterationName && item.sprintName !== currentIterationName)
@@ -135,7 +143,7 @@ export function getAssignmentCardStep(row: AssignmentRow, currentIterationName: 
   }
 
   if (isWaitingOnQa(item)) {
-    return { tone: 'neutral', iconHref: svgInspection, text: 'Waiting for QA to pick it up' }
+    return { tone: 'neutral', iconHref: svgInspection, text: WAITING_FOR_QA_STEP }
   }
 
   if (item.status === 'Review') {

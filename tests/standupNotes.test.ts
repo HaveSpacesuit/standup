@@ -280,13 +280,16 @@ test('today lists what to do first for the items in the viewer’s hands, most u
   ])
 })
 
-test('waiting on names who each item waits on, and falls back to the step when nobody is named', () => {
+test('waiting on names who each item waits on, falls back to the step when nobody is named, and leaves out items only waiting for QA to pick them up', () => {
   const notes = notesFor(
     [
       item({ id: 1, activePullRequests: [pullRequest(911)] }),
       item({ id: 2, activePullRequests: [pullRequest(912, { checks: checks('pending') })] }),
       item({ id: 3, status: 'Review', state: 'Available for testing', assignedTo: qa }),
       item({ id: 4, status: 'Review', state: 'Available for testing' }),
+      item({ id: 5, status: 'Review', state: 'Ready to build' }),
+      item({ id: 6, activePullRequests: [pullRequest(913, { checks: undefined })] }),
+      item({ id: 7, status: 'Review', state: 'Available for testing', activePullRequests: [pullRequest(914)] }),
     ],
     {},
     { 3: { kind: 'team-member', label: 'Ada Lovelace' } },
@@ -295,7 +298,8 @@ test('waiting on names who each item waits on, and falls back to the step when n
   assert.deepEqual(sectionLines(notes, 'Waiting on'), [
     '- 1 Item 1 (Reviewers: needs 1 more approval, PR 911)',
     '- 2 Item 2 (Pipeline: waiting on build, PR 912)',
-    '- 4 Item 4 (Waiting for QA to pick it up)',
+    '- 6 Item 6 (Checks unavailable, PR 913)',
+    '- 7 Item 7 (Reviewers: needs 1 more approval, PR 914)',
     '- 3 Item 3 (Quinn: in testing)',
   ])
 })
