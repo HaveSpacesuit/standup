@@ -103,12 +103,18 @@ function getChangerName(changedBy: string | undefined, viewer: AssignmentsViewer
   return member?.displayName ? getFirstName(member.displayName) : null
 }
 
+/** A move into Done someone else made, such as QA finishing testing, which is theirs to report and not the viewer's. */
+function isOthersMoveToDone(row: AssignmentRow, detail: CardChangeDetail, viewer: AssignmentsViewer): boolean {
+  const movedToDone = row.item.status === 'Done' && Boolean(detail.reason?.startsWith('Moved to '))
+  return movedToDone && !(detail.changedBy && viewer.keys.has(detail.changedBy.toLowerCase()))
+}
+
 function getYesterdayLines({ rows, detailsByItemId, viewer, members, startsAt }: StandupNotesInput & { startsAt: number }): string[] {
   return rows
     .flatMap((row) => {
       const detail = detailsByItemId[row.item.id]
       const changedAt = detail?.changedAt ? Date.parse(detail.changedAt) : Number.NaN
-      return detail?.reason && changedAt >= startsAt ? [{ row, detail, changedAt }] : []
+      return detail?.reason && changedAt >= startsAt && !isOthersMoveToDone(row, detail, viewer) ? [{ row, detail, changedAt }] : []
     })
     .sort((left, right) => left.changedAt - right.changedAt || left.row.item.id - right.row.item.id)
     .map(({ row, detail }) => {
@@ -124,6 +130,11 @@ function getTodayLines(rows: readonly AssignmentRow[], currentIterationName: str
   })
 }
 
+/** True when every open pull request was opened since `startsAt`, which is too soon to call the item waiting on anyone. */
+function hasOnlyNewPullRequests(row: AssignmentRow, startsAt: number): boolean {
+  return row.openPullRequests.length > 0 && row.openPullRequests.every((pullRequest) => Date.parse(pullRequest.recentActivityAt ?? '') >= startsAt)
+}
+
 function getWaitingLines(rows: readonly AssignmentRow[], currentIterationName: string | null): string[] {
   return rows.map((row) => {
     const steps = getRowSteps(row, currentIterationName)
@@ -136,14 +147,19 @@ function getWaitingLines(rows: readonly AssignmentRow[], currentIterationName: s
 
 /**
  * The viewer's standup update, drafted from their assignments: what changed since the last working day, what they are
- * doing today, who they are waiting on, and what is blocked. A change is listed from the item's latest tracked change only.
+ * doing today, who they are waiting on, and what is blocked. A change is listed from the item's latest tracked change
+ * only, and a move to Done only when the viewer made it. An item whose pull requests were all opened since the last
+ * working day is not yet waiting on anyone.
  */
 export function getStandupNotes(input: StandupNotesInput): StandupNotes {
   const { rows, currentIterationName, now } = input
   const start = getStandupWindowStart(now)
   const byGroup = new Map(groupAssignments(rows, 'move').map((group) => [group.key, group.rows]))
   const isBlocked = (row: AssignmentRow) => row.item.status === 'Blocked'
-  const waiting = [...(byGroup.get('waiting') ?? []), ...(byGroup.get('handed') ?? [])]
+  const waiting = [
+    ...(byGroup.get('waiting') ?? []).filter((row) => !hasOnlyNewPullRequests(row, start.getTime())),
+    ...(byGroup.get('handed') ?? []),
+  ]
   const blockers = rows.filter(isBlocked).sort((left, right) => left.item.id - right.item.id)
 
   const sections: StandupNotesSection[] = [

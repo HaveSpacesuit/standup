@@ -81,7 +81,7 @@ test('yesterday lists what changed since the last working day, oldest first, nam
   const notes = notesFor(
     [item({ id: 1 }), item({ id: 2 }), item({ id: 3 }), item({ id: 4 }), item({ id: 5, status: 'Done', state: 'Done' })],
     {
-      1: { reason: 'Moved to Done', changedAt: at(19, 16), changedBy: 'grace@example.com', idleDays: 1, agingLevel: 0 },
+      1: { reason: 'Moved to Testing', changedAt: at(19, 16), changedBy: 'grace@example.com', idleDays: 1, agingLevel: 0 },
       2: { reason: 'Tags changed', changedAt: at(19, 10), changedBy: 'ada@example.com', idleDays: 1, agingLevel: 0 },
       3: { reason: 'Approved', changedAt: at(20, 9), changedBy: 'stranger@example.com', idleDays: 0, agingLevel: 0 },
       4: { reason: 'Updated', changedAt: at(18, 17), changedBy: 'ada@example.com', idleDays: 2, agingLevel: 0 },
@@ -92,8 +92,42 @@ test('yesterday lists what changed since the last working day, oldest first, nam
   assert.deepEqual(sectionLines(notes, 'Yesterday'), [
     '- 2 Item 2 (Tags changed)',
     '- 5 Item 5 (Reassigned)',
-    '- 1 Item 1 (Moved to Done by Grace)',
+    '- 1 Item 1 (Moved to Testing by Grace)',
     '- 3 Item 3 (Approved)',
+  ])
+})
+
+test('a move to Done is listed only when the viewer made it, not when QA or anyone else did', () => {
+  const change = (reason: string, hour: number, changedBy?: string) => ({
+    reason,
+    changedAt: at(19, hour),
+    ...(changedBy ? { changedBy } : {}),
+    idleDays: 1,
+    agingLevel: 0,
+  })
+  const notes = notesFor(
+    [
+      item({ id: 1, status: 'Done', state: 'Done' }),
+      item({ id: 2, status: 'Done', state: 'Done' }),
+      item({ id: 3, status: 'Done', state: 'Closed' }),
+      item({ id: 4, status: 'Done', state: 'Done' }),
+      item({ id: 5, status: 'Done', state: 'Done' }),
+      item({ id: 6 }),
+    ],
+    {
+      1: change('Moved to Done', 9, 'quinn@example.com'),
+      2: change('Moved to Done', 10, 'ADA@example.com'),
+      3: change('Moved to Closed', 11, 'quinn@example.com'),
+      4: change('Moved to Done', 12),
+      5: change('Reassigned', 13, 'quinn@example.com'),
+      6: change('Moved to Active', 14, 'grace@example.com'),
+    },
+  )
+
+  assert.deepEqual(sectionLines(notes, 'Yesterday'), [
+    '- 2 Item 2 (Moved to Done)',
+    '- 5 Item 5 (Reassigned)',
+    '- 6 Item 6 (Moved to Active by Grace)',
   ])
 })
 
@@ -131,6 +165,20 @@ test('waiting on names who each item waits on, and falls back to the step when n
     '- 2 Item 2 (Pipeline: waiting on build, PR 912)',
     '- 4 Item 4 (Waiting for QA to pick it up)',
     '- 3 Item 3 (Quinn: in testing)',
+  ])
+})
+
+test('an item whose pull requests were all opened since the last working day is not waiting on anyone yet', () => {
+  const notes = notesFor([
+    item({ id: 1, activePullRequests: [pullRequest(931, { recentActivityAt: at(19, 9) })] }),
+    item({ id: 2, activePullRequests: [pullRequest(932, { recentActivityAt: at(18, 17) })] }),
+    item({ id: 3, activePullRequests: [pullRequest(933, { recentActivityAt: at(15, 10) }), pullRequest(934, { recentActivityAt: at(20, 9) })] }),
+    item({ id: 4, activePullRequests: [pullRequest(935, { recentActivityAt: at(20, 8), checks: checks('pending') })] }),
+  ])
+
+  assert.deepEqual(sectionLines(notes, 'Waiting on'), [
+    '- 2 Item 2 (Reviewers: needs 1 more approval, PR 932)',
+    '- 3 Item 3 (Reviewers: needs 1 more approval, PR 933; Reviewers: needs 1 more approval, PR 934)',
   ])
 })
 
