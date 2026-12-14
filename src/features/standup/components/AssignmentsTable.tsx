@@ -14,7 +14,8 @@ import { getAssignmentPullRequests, getPullRequestKey } from '../utils/assignmen
 import type { AssignmentChange } from '../utils/assignmentChanges'
 import { formatEffortPoints } from '../utils/sprintEffortTotals'
 import type { BacklogSprint, BacklogSprintResolver } from '../utils/backlogSprint'
-import { DONE_WINDOWS, type AssignmentGroup, type AssignmentGroupKey, type AssignmentRow, type DoneWindow } from '../utils/myAssignments'
+import { ASSIGNMENT_GROUP_KEYS, DONE_WINDOWS, type AssignmentGroup, type AssignmentGroupKey, type AssignmentRow, type DoneWindow } from '../utils/myAssignments'
+import { loadAssignmentsCollapsedGroups, saveAssignmentsCollapsedGroups } from '../utils/lastViews'
 import { getEditableFields } from '../utils/workItemEditing'
 import { AppTooltip as Tooltip } from './AppTooltip'
 import { AssignmentPullRequestRow } from './AssignmentPullRequestRow'
@@ -456,14 +457,16 @@ export function AssignmentsTable({
   pullRequestActions?: AssignmentPullRequestActions
   reloadingPullRequests?: ReadonlySet<string>
 }) {
-  const [collapsed, setCollapsed] = useState<ReadonlySet<AssignmentGroupKey>>(() => new Set())
-  const toggle = (key: AssignmentGroupKey) => setCollapsed((current) => {
-    const next = new Set(current)
+  // Remembered across visits and views: a group left collapsed, such as Done, stays collapsed until it is opened again.
+  const [collapsed, setCollapsed] = useState<ReadonlySet<AssignmentGroupKey>>(() => loadAssignmentsCollapsedGroups(ASSIGNMENT_GROUP_KEYS))
+  const toggle = (key: AssignmentGroupKey) => {
+    const next = new Set(collapsed)
     if (!next.delete(key)) {
       next.add(key)
     }
-    return next
-  })
+    setCollapsed(next)
+    saveAssignmentsCollapsedGroups(next)
+  }
 
   return (
     <TableContainer

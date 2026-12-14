@@ -49,6 +49,9 @@ export type AssignmentGrouping = (typeof ASSIGNMENT_GROUPINGS)[number]
 
 export type AssignmentGroupKey = MoveGroup | StatusColumn
 
+/** Every group either view lists. The two views' keys never overlap, so one collapsed set can serve both. */
+export const ASSIGNMENT_GROUP_KEYS: readonly AssignmentGroupKey[] = [...MOVE_GROUPS, ...STATE_GROUPS]
+
 // Lower is more urgent. Anything above these waits on someone else, or on nothing at all.
 const URGENCY_BROKEN = 0
 const URGENCY_FEEDBACK = 1

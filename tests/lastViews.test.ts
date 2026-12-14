@@ -36,11 +36,14 @@ after(async () => {
   else Reflect.deleteProperty(globalThis, 'localStorage')
 })
 const {
+  ASSIGNMENTS_COLLAPSED_GROUPS_STORAGE_KEY,
   ASSIGNMENTS_DONE_WINDOW_STORAGE_KEY,
   REMEMBER_LAST_VIEW_STORAGE_KEY,
   LAST_PAGE_STORAGE_KEY,
+  loadAssignmentsCollapsedGroups,
   loadAssignmentsDoneWindow,
   loadLastPage,
+  saveAssignmentsCollapsedGroups,
   saveAssignmentsDoneWindow,
   saveLastPage,
   lastViewStorageKey,
@@ -190,6 +193,22 @@ test('the assignments done window is remembered whether or not the last view is,
   storageThrows = true
   assert.doesNotThrow(() => saveAssignmentsDoneWindow('none'))
   assert.equal(loadAssignmentsDoneWindow(windows), null)
+})
+
+test('collapsed assignment groups are remembered whether or not the last view is, and unknown or damaged values are ignored', () => {
+  const groups = ['move', 'done', 'Done'] as const
+  assert.deepEqual([...loadAssignmentsCollapsedGroups(groups)], [])
+  saveAssignmentsCollapsedGroups(new Set(['done', 'Done']))
+  assert.deepEqual([...loadAssignmentsCollapsedGroups(groups)], ['done', 'Done'])
+  storage.set(ASSIGNMENTS_COLLAPSED_GROUPS_STORAGE_KEY, JSON.stringify(['done', 'retired']))
+  assert.deepEqual([...loadAssignmentsCollapsedGroups(groups)], ['done'])
+  for (const damaged of ['not json', '"done"', '{"done":true}']) {
+    storage.set(ASSIGNMENTS_COLLAPSED_GROUPS_STORAGE_KEY, damaged)
+    assert.deepEqual([...loadAssignmentsCollapsedGroups(groups)], [], damaged)
+  }
+  storageThrows = true
+  assert.doesNotThrow(() => saveAssignmentsCollapsedGroups(['done']))
+  assert.deepEqual([...loadAssignmentsCollapsedGroups(groups)], [])
 })
 
 test('the window title names the active page, including a restored one, and follows navigation', async (t) => {

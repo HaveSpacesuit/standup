@@ -84,6 +84,26 @@ export function saveAssignmentsDoneWindow(choice: string): void {
   writeStoredValue(ASSIGNMENTS_DONE_WINDOW_STORAGE_KEY, choice)
 }
 
+export const ASSIGNMENTS_COLLAPSED_GROUPS_STORAGE_KEY = 'standup:assignments-collapsed-groups'
+
+/** The My assignments groups left collapsed, limited to `groups` so one a view no longer has is dropped. Kept whether or not the last view is remembered. */
+export function loadAssignmentsCollapsedGroups<Group extends string>(groups: readonly Group[]): ReadonlySet<Group> {
+  const stored = readStoredValue(ASSIGNMENTS_COLLAPSED_GROUPS_STORAGE_KEY)
+  if (stored === null) {
+    return new Set()
+  }
+  try {
+    const parsed: unknown = JSON.parse(stored)
+    return new Set(Array.isArray(parsed) ? groups.filter((group) => parsed.includes(group)) : [])
+  } catch {
+    return new Set()
+  }
+}
+
+export function saveAssignmentsCollapsedGroups(groups: Iterable<string>): void {
+  writeStoredValue(ASSIGNMENTS_COLLAPSED_GROUPS_STORAGE_KEY, JSON.stringify([...groups]))
+}
+
 const ASSIGNMENTS_VISIT_STORAGE_KEY_PREFIX = 'standup:assignments-visit'
 
 export function assignmentsVisitStorageKey(teamId: string): string {

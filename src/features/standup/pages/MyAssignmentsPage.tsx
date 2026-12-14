@@ -361,13 +361,13 @@ export function MyAssignmentsPage({
         <Box sx={{ ml: 'auto', display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', alignItems: 'center', gap: 1.25, minWidth: 0 }}>
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25 }}>
             <Typography variant="body-sm" sx={{ fontWeight: 700, whiteSpace: 'nowrap', '@container (max-width: 960px)': { display: 'none' } }}>
-              Group by
+              View
             </Typography>
             <ToggleButtonGroup
               size="small"
               exclusive
               value={grouping}
-              aria-label="Group assignments by"
+              aria-label="Assignments view"
               onChange={(_event, value: AssignmentGrouping | null) => {
                 if (value) setGrouping(value)
               }}
