@@ -218,10 +218,26 @@ function getYesterdayLines({ rows, detailsByItemId, viewer, members, startsAt, p
   return lines.sort((left, right) => left.at - right.at || left.id - right.id).map((line) => line.text)
 }
 
-function getTodayLines(rows: readonly AssignmentRow[], currentIterationName: string | null): string[] {
-  return rows.map((row) => {
+/** True when the viewer published one of the pull requests since `startsAt`, which "Yesterday" has already reported. */
+function wasPublishedSince(pullRequests: readonly TeamPullRequest[] | undefined, startsAt: number): boolean {
+  return (pullRequests ?? []).some((pullRequest) => Date.parse(pullRequest.authorActivity?.publishedAt ?? '') >= startsAt)
+}
+
+/**
+ * What to do first for each row. An item whose pull request the viewer published since the last working day is already
+ * reported under Yesterday, so it is left out unless something is broken or sent back, which is still theirs to fix.
+ */
+function getTodayLines(
+  rows: readonly AssignmentRow[],
+  currentIterationName: string | null,
+  { pullRequestsByItemId, startsAt }: { pullRequestsByItemId: StandupNotesInput['pullRequestsByItemId']; startsAt: number },
+): string[] {
+  return rows.flatMap((row) => {
     const [first] = getRowSteps(row, currentIterationName).sort((left, right) => TONE_RANK[left.step.tone] - TONE_RANK[right.step.tone])
-    return describeLine(row, first ? describeStep(first) : undefined)
+    const needsFixing = first?.step.tone === 'critical' || first?.step.tone === 'attention'
+    return wasPublishedSince(pullRequestsByItemId?.get(row.item.id), startsAt) && !needsFixing
+      ? []
+      : [describeLine(row, first ? describeStep(first) : undefined)]
   })
 }
 
@@ -260,7 +276,8 @@ function getWaitingLines(rows: readonly AssignmentRow[], currentIterationName: s
  * doing today, who they are waiting on, and what is blocked. What they did is an item's own latest change (a move into
  * Done only when the viewer made it, an assignment only when they handed the item on), and publishing, pushing to, or
  * completing their pull requests. Reviewers' votes and comments on those pull requests are not listed. Today is what
- * is in their hands, plus items newly given to them and not started. An item whose pull requests were all opened
+ * is in their hands, plus items newly given to them and not started; an item whose pull request they published since the
+ * last working day is left out of Today unless something needs fixing. An item whose pull requests were all opened
  * since the last working day is not yet waiting on anyone, and neither is one only waiting for QA to pick it up: there
  * is nothing for the developer to chase.
  */
@@ -282,7 +299,7 @@ export function getStandupNotes(input: StandupNotesInput): StandupNotes {
 
   const sections: StandupNotesSection[] = [
     { heading: 'Yesterday', lines: getYesterdayLines({ ...input, startsAt: start.getTime() }) },
-    { heading: 'Today', lines: getTodayLines(today, currentIterationName) },
+    { heading: 'Today', lines: getTodayLines(today, currentIterationName, { pullRequestsByItemId: input.pullRequestsByItemId, startsAt: start.getTime() }) },
     { heading: 'Waiting on', lines: getWaitingLines(waiting.filter((row) => !isBlocked(row)), currentIterationName) },
     { heading: 'Blockers', lines: blockers.map((row) => describeLine(row, getItemBlockedReason(row.item))) },
   ]

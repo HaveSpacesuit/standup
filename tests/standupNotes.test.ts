@@ -263,6 +263,35 @@ test('a completed pull request is listed unless another team member completed it
   assert.deepEqual(sectionLines(notes, 'Yesterday'), ['- PR 812 Completed 812 (Completed)', '- PR 813 Completed 813 (Completed)'])
 })
 
+test('today leaves out an item whose pull request was published since the last working day, unless something needs fixing', () => {
+  const ready = { checks: checks('passing'), approvalCount: 1, reviewPolicy: { requiredApprovals: 1, state: 'passing' } }
+  const notes = notesFor(
+    [
+      item({ id: 1, activePullRequests: [pullRequest(951, ready)] }),
+      item({ id: 2, activePullRequests: [pullRequest(952, ready)] }),
+      item({ id: 3, activePullRequests: [pullRequest(953, { checks: checks('failing') })] }),
+      item({ id: 4, activePullRequests: [pullRequest(954, ready)] }),
+    ],
+    {},
+    {},
+    NOW,
+    {
+      pullRequestsByItemId: new Map([
+        [1, [inboxPullRequest(951, { publishedAt: at(19, 10) })]],
+        [2, [inboxPullRequest(952, { publishedAt: at(15, 10) })]],
+        [3, [inboxPullRequest(953, { publishedAt: at(19, 11) })]],
+      ]),
+    },
+  )
+
+  assert.deepEqual(sectionLines(notes, 'Yesterday'), ['- 1 Item 1 (Published PR 951)', '- 3 Item 3 (Published PR 953)'])
+  assert.deepEqual(sectionLines(notes, 'Today'), [
+    '- 3 Item 3 (Fix failing check: build, PR 953)',
+    '- 2 Item 2 (Ready to complete, PR 952)',
+    '- 4 Item 4 (Ready to complete, PR 954)',
+  ])
+})
+
 test('today lists what to do first for the items in the viewer’s hands, most urgent first', () => {
   const notes = notesFor([
     item({ id: 1 }),
