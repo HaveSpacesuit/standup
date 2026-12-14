@@ -106,6 +106,11 @@ function getHandedOffStep(row: AssignmentRow): NextStep | null {
   return { tone: 'neutral', iconHref: svgSend, text: 'Handed off', owner }
 }
 
+/** True for an item scheduled in a sprint other than the current one. */
+export function isPlannedForLaterSprint(item: AssignmentRow['item'], currentIterationName: string | null): boolean {
+  return Boolean(item.sprintName && currentIterationName && item.sprintName !== currentIterationName)
+}
+
 /**
  * The line saying what the item itself needs, apart from its pull requests: blocked, sent back by QA, not started,
  * or with QA. Null when its pull requests say it all, or when it is done.
@@ -122,8 +127,7 @@ export function getAssignmentCardStep(row: AssignmentRow, currentIterationName: 
   }
 
   if (item.status === 'New') {
-    const planned = item.sprintName && currentIterationName && item.sprintName !== currentIterationName
-    return { tone: 'neutral', iconHref: svgCalendar, text: planned ? `Planned for ${item.sprintName}` : 'Not started' }
+    return { tone: 'neutral', iconHref: svgCalendar, text: isPlannedForLaterSprint(item, currentIterationName) ? `Planned for ${item.sprintName}` : 'Not started' }
   }
 
   if (row.openPullRequests.length > 0 || (row.draftPullRequestCount ?? 0) > 0) {

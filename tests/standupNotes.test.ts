@@ -98,13 +98,13 @@ test('yesterday lists what changed since the last working day, oldest first, nam
       2: itemChange('Tags changed', at(19, 10), 'ada@example.com'),
       3: itemChange('Approved', at(20, 9), 'stranger@example.com'),
       4: itemChange('Updated', at(18, 17), 'ada@example.com'),
-      5: itemChange('Reassigned', at(19, 12)),
+      5: itemChange('Updated', at(19, 12)),
     },
   )
 
   assert.deepEqual(sectionLines(notes, 'Yesterday'), [
     '- 2 Item 2 (Tags changed)',
-    '- 5 Item 5 (Reassigned)',
+    '- 5 Item 5 (Updated)',
     '- 1 Item 1 (Moved to Testing by Grace)',
     '- 3 Item 3 (Approved)',
   ])
@@ -126,16 +126,65 @@ test('a move to Done is listed only when the viewer made it, not when QA or anyo
       2: change('Moved to Done', 10, 'ADA@example.com'),
       3: change('Moved to Closed', 11, 'quinn@example.com'),
       4: change('Moved to Done', 12),
-      5: change('Reassigned', 13, 'quinn@example.com'),
+      5: change('Tags changed', 13, 'quinn@example.com'),
       6: change('Moved to Active', 14, 'grace@example.com'),
     },
   )
 
   assert.deepEqual(sectionLines(notes, 'Yesterday'), [
     '- 2 Item 2 (Moved to Done)',
-    '- 5 Item 5 (Reassigned)',
+    '- 5 Item 5 (Tags changed)',
     '- 6 Item 6 (Moved to Active by Grace)',
   ])
+})
+
+test('an assignment is listed only when the viewer handed the item on, not when it was given to them or a tester took it', () => {
+  const change = (reason: string, hour: number, changedBy?: string) => itemChange(reason, at(19, hour), changedBy)
+  const handedOff = { status: 'Review', state: 'Available for testing', assignedTo: qa } as const
+  const inMyRow = { kind: 'team-member', label: 'Ada Lovelace' }
+  const notes = notesFor(
+    [item({ id: 1 }), item({ id: 2 }), item({ id: 3 }), item({ id: 4, ...handedOff }), item({ id: 5, ...handedOff })],
+    {
+      1: change('Assigned', 9, 'ada@example.com'),
+      2: change('Reassigned', 10, 'grace@example.com'),
+      3: change('Assigned', 11),
+      4: change('Reassigned', 12, 'ada@example.com'),
+      5: change('Reassigned', 13, 'quinn@example.com'),
+    },
+    { 4: inMyRow, 5: inMyRow },
+  )
+
+  assert.deepEqual(sectionLines(notes, 'Yesterday'), ['- 4 Item 4 (Reassigned)'])
+})
+
+test('today also lists items given to the viewer since the last working day that are not started, except those planned for a later sprint', () => {
+  const change = (reason: string, day: number, hour: number) => itemChange(reason, at(day, hour), 'grace@example.com')
+  const notStarted = { status: 'New', state: 'New' } as const
+  const notes = notesFor(
+    [
+      item({ id: 1, ...notStarted }),
+      item({ id: 2, ...notStarted }),
+      item({ id: 3, ...notStarted }),
+      item({ id: 4, ...notStarted, sprintName: 'Sprint 6' }),
+      item({ id: 5, ...notStarted }),
+      item({ id: 6, ...notStarted }),
+      item({ id: 7 }),
+    ],
+    {
+      1: change('Assigned', 19, 9),
+      2: change('Assigned', 15, 9),
+      4: change('Assigned', 19, 10),
+      5: change('Reassigned', 20, 8),
+      6: change('Tags changed', 19, 11),
+    },
+  )
+
+  assert.deepEqual(sectionLines(notes, 'Today'), [
+    '- 7 Item 7 (No pull request yet)',
+    '- 1 Item 1 (Not started)',
+    '- 5 Item 5 (Not started)',
+  ])
+  assert.deepEqual(sectionLines(notes, 'Yesterday'), ['- 6 Item 6 (Tags changed by Grace)'])
 })
 
 test('a reviewer’s vote on the viewer’s pull request is not listed, and does not hide the item’s own earlier change', () => {

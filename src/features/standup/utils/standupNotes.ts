@@ -8,10 +8,10 @@ import {
   type NextStep,
   type StepOwner,
 } from '../components/developmentCardDisplay'
-import { getAssignmentCardStep } from '../components/myAssignmentsDisplay'
+import { getAssignmentCardStep, isPlannedForLaterSprint } from '../components/myAssignmentsDisplay'
 import { getFirstName } from '../components/standupOrder'
 import type { CardChangeDetail } from '../hooks/useAdoHistoryHighlights'
-import { groupAssignments, type AssignmentRow, type AssignmentsViewer } from './myAssignments'
+import { groupAssignments, isAssignedToViewer, type AssignmentRow, type AssignmentsViewer } from './myAssignments'
 
 export type StandupNotesInput = {
   rows: readonly AssignmentRow[]
@@ -115,6 +115,17 @@ function isOthersMoveToDone(row: AssignmentRow, reason: string, changedBy: strin
   return movedToDone && !(changedBy && viewer.keys.has(changedBy.toLowerCase()))
 }
 
+const ASSIGNMENT_REASONS: ReadonlySet<string> = new Set(['Assigned', 'Reassigned'])
+
+/**
+ * An assignment that is not work the viewer did: being given an item, or a tester taking one. Only the viewer handing
+ * an item on to someone else is.
+ */
+function isNotOwnHandoff(row: AssignmentRow, reason: string, changedBy: string | undefined, viewer: AssignmentsViewer): boolean {
+  const handedOnByViewer = !isAssignedToViewer(row.item, viewer) && Boolean(changedBy && viewer.keys.has(changedBy.toLowerCase()))
+  return ASSIGNMENT_REASONS.has(reason) && !handedOnByViewer
+}
+
 /** A completion by another team member, which is theirs to report; the viewer's, or one nobody on the team made, is not. */
 function isOthersCompletion(completed: CompletedPullRequest, viewer: AssignmentsViewer, members: readonly IdentityRef[]): boolean {
   const keys = toIdentityKeys(completed.closedBy)
@@ -126,8 +137,9 @@ function isOthersCompletion(completed: CompletedPullRequest, viewer: Assignments
 type Moment = { at: number; text: string }
 
 /**
- * What the viewer did to an item yesterday: its own latest change, never a reviewer's vote, and a move into Done only
- * when they made it. A "PR linked" change is left out when the same PR's publishing is announced instead.
+ * What the viewer did to an item yesterday: its own latest change, never a reviewer's vote, a move into Done only
+ * when they made it, and an assignment only when they handed the item on. A "PR linked" change is left out when the
+ * same PR's publishing is announced instead.
  */
 function getItemChangeMoments(
   row: AssignmentRow,
@@ -136,7 +148,11 @@ function getItemChangeMoments(
 ): Moment[] {
   const reason = detail?.itemReason
   const at = detail?.itemChangedAt ? Date.parse(detail.itemChangedAt) : Number.NaN
-  if (!detail || !reason || !(at >= startsAt) || isOthersMoveToDone(row, reason, detail.itemChangedBy, viewer)) {
+  if (!detail || !reason || !(at >= startsAt)) {
+    return []
+  }
+
+  if (isOthersMoveToDone(row, reason, detail.itemChangedBy, viewer) || isNotOwnHandoff(row, reason, detail.itemChangedBy, viewer)) {
     return []
   }
 
@@ -209,6 +225,21 @@ function getTodayLines(rows: readonly AssignmentRow[], currentIterationName: str
   })
 }
 
+/** Items given to the viewer since `startsAt` that are not started: new work they are likely to pick up today. */
+function getNewlyAssignedRows(
+  rows: readonly AssignmentRow[],
+  detailsByItemId: Readonly<Record<number, CardChangeDetail>>,
+  startsAt: number,
+  currentIterationName: string | null,
+): AssignmentRow[] {
+  return rows.filter((row) => {
+    const detail = detailsByItemId[row.item.id]
+    return ASSIGNMENT_REASONS.has(detail?.itemReason ?? '')
+      && Date.parse(detail?.itemChangedAt ?? '') >= startsAt
+      && !isPlannedForLaterSprint(row.item, currentIterationName)
+  })
+}
+
 /** True when every open pull request was opened since `startsAt`, which is too soon to call the item waiting on anyone. */
 function hasOnlyNewPullRequests(row: AssignmentRow, startsAt: number): boolean {
   return row.openPullRequests.length > 0 && row.openPullRequests.every((pullRequest) => Date.parse(pullRequest.recentActivityAt ?? '') >= startsAt)
@@ -227,12 +258,13 @@ function getWaitingLines(rows: readonly AssignmentRow[], currentIterationName: s
 /**
  * The viewer's standup update, drafted from their assignments: what they did since the last working day, what they are
  * doing today, who they are waiting on, and what is blocked. What they did is an item's own latest change (a move into
- * Done only when the viewer made it), and publishing, pushing to, or completing their pull requests. Reviewers' votes
- * and comments on those pull requests are not listed. An item whose pull requests were all opened since the last
- * working day is not yet waiting on anyone.
+ * Done only when the viewer made it, an assignment only when they handed the item on), and publishing, pushing to, or
+ * completing their pull requests. Reviewers' votes and comments on those pull requests are not listed. Today is what
+ * is in their hands, plus items newly given to them and not started. An item whose pull requests were all opened
+ * since the last working day is not yet waiting on anyone.
  */
 export function getStandupNotes(input: StandupNotesInput): StandupNotes {
-  const { rows, currentIterationName, now } = input
+  const { rows, currentIterationName, now, detailsByItemId } = input
   const start = getStandupWindowStart(now)
   const byGroup = new Map(groupAssignments(rows, 'move').map((group) => [group.key, group.rows]))
   const isBlocked = (row: AssignmentRow) => row.item.status === 'Blocked'
@@ -240,11 +272,16 @@ export function getStandupNotes(input: StandupNotesInput): StandupNotes {
     ...(byGroup.get('waiting') ?? []).filter((row) => !hasOnlyNewPullRequests(row, start.getTime())),
     ...(byGroup.get('handed') ?? []),
   ]
+  const today = [
+    ...(byGroup.get('move') ?? []),
+    ...(byGroup.get('progress') ?? []),
+    ...getNewlyAssignedRows(byGroup.get('next') ?? [], detailsByItemId, start.getTime(), currentIterationName),
+  ]
   const blockers = rows.filter(isBlocked).sort((left, right) => left.item.id - right.item.id)
 
   const sections: StandupNotesSection[] = [
     { heading: 'Yesterday', lines: getYesterdayLines({ ...input, startsAt: start.getTime() }) },
-    { heading: 'Today', lines: getTodayLines([...(byGroup.get('move') ?? []), ...(byGroup.get('progress') ?? [])], currentIterationName) },
+    { heading: 'Today', lines: getTodayLines(today, currentIterationName) },
     { heading: 'Waiting on', lines: getWaitingLines(waiting.filter((row) => !isBlocked(row)), currentIterationName) },
     { heading: 'Blockers', lines: blockers.map((row) => describeLine(row, getItemBlockedReason(row.item))) },
   ]
