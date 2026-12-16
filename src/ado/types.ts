@@ -50,6 +50,17 @@ export type SprintDaysOff = {
   members: Array<{ identity: IdentityRef & { id?: string }; days: string[] }>
 }
 
+export type SprintDaysOffTarget =
+  | { kind: 'team' }
+  | { kind: 'member'; memberId: string }
+
+export type SprintDaysOffChange = {
+  target: SprintDaysOffTarget
+  action: 'add' | 'remove'
+  startDate: string
+  finishDate: string
+}
+
 export type WorkItemPullRequestSummary = {
   id: number
   repositoryId?: string

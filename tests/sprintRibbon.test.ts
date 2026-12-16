@@ -41,6 +41,8 @@ const text = (html: string) => html.replace(/<style[^>]*>[^<]*<\/style>/g, '').r
 test('renders the sprint, progress, effort, forecast, and next sprint in one labelled section', () => {
   const html = render()
   assert.match(html, /<section[^>]*aria-label="Current sprint"/)
+  assert.match(html, /<button[^>]*aria-label="Open team calendar for Project\\Team\\Sprint 12"[^>]*aria-haspopup="dialog"/)
+  assert.doesNotMatch(html, /aria-label="Calendar"/)
   assert.match(text(html), /Sprint 12/)
   assert.match(text(html), /Sprint ended/)
   assert.match(text(html), /Current sprint effort: 31 pts/)

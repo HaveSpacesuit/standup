@@ -287,6 +287,7 @@ function App({ colorScheme, onToggleColorScheme }: AppProps) {
           rolledOverItemIds,
         }}
         teamAssignmentsPageProps={{
+          queryEngine,
           patConfigured,
           colorScheme,
           quickFilterInput,

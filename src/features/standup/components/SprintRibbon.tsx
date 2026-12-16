@@ -1,13 +1,12 @@
 import { useState } from 'react'
-import { Box, Button, Dialog, DialogContent, DialogTitle, Divider, IconButton, Skeleton, Typography } from '@mui/material'
+import { Box, Button, ButtonBase, Dialog, DialogContent, DialogTitle, Divider, IconButton, Skeleton, Typography } from '@mui/material'
 import { useTheme } from '@mui/material/styles'
 import { Icon } from '@stratakit/mui'
 import svgCalendar from '@stratakit/icons/calendar.svg'
 import svgDismiss from '@stratakit/icons/dismiss.svg'
 import svgReschedule from '@stratakit/icons/reschedule.svg'
 import svgWindowExpand from '@stratakit/icons/window-expand.svg'
-import type { IterationWindowInfo } from '../../../ado/queryEngine'
-import type { IterationInfo } from '../../../ado/types'
+import type { IterationInfo, IterationWindowInfo } from '../../../ado/types'
 import type { EffortFlowPoint } from '../hooks/useEffortFlowHistory'
 import { parseDateOnly } from '../utils/dateOnly'
 import { formatSprintDate, formatSprintDateRange, getSprintProgress, type SprintProgress } from '../utils/sprintDates'
@@ -20,6 +19,7 @@ import { EffortFlowChart } from './EffortFlowChart'
 import { SprintForecastChip, type RecoveryIdeasLink } from './SprintForecastChip'
 
 type SprintRibbonProps = {
+  onOpenCalendar?: () => void
   iterationWindow: IterationWindowInfo
   isLoading?: boolean
   error?: string | null
@@ -76,14 +76,40 @@ function RibbonDivider({ hideBelowWidth }: { hideBelowWidth?: number }) {
   )
 }
 
-function SprintIdentity({ current }: { current: IterationInfo | null }) {
+function SprintIdentity({
+  current,
+  onOpenCalendar,
+}: {
+  current: IterationInfo | null
+  onOpenCalendar?: () => void
+}) {
   const shortRange = formatSprintDateRange(current?.startDate, current?.finishDate, { short: true })
+  const fullRange = formatSprintDateRange(current?.startDate, current?.finishDate)
+  const accessibleName = current ? `Open team calendar for ${current.fullName}` : 'Open team calendar'
 
   return (
     <AppTooltip
-      title={current ? `${current.fullName} · ${formatSprintDateRange(current.startDate, current.finishDate)}` : undefined}
+      title={current ? `${accessibleName} · ${fullRange}` : accessibleName}
     >
-      <Box tabIndex={current ? 0 : undefined} sx={{ ...groupSx, flexShrink: 1, minWidth: 0 }}>
+      <ButtonBase
+        nativeButton
+        aria-label={accessibleName}
+        aria-haspopup="dialog"
+        disabled={!onOpenCalendar}
+        onClick={onOpenCalendar}
+        sx={{
+          ...groupSx,
+          flexShrink: 1,
+          minWidth: 0,
+          px: 1,
+          py: 0.5,
+          ml: -1,
+          borderRadius: 1,
+          '&:hover': { bgcolor: 'action.hover' },
+          '&:active': { bgcolor: 'action.selected' },
+          '&.Mui-focusVisible': { outline: '2px solid currentColor', outlineOffset: 1 },
+        }}
+      >
         <Icon href={svgCalendar} style={{ color: 'var(--stratakit-color-icon-neutral-secondary)', flexShrink: 0 }} />
         <Typography
           component="span"
@@ -95,7 +121,7 @@ function SprintIdentity({ current }: { current: IterationInfo | null }) {
         <Typography component="span" variant="body-sm" color="text.secondary">
           {shortRange}
         </Typography>
-      </Box>
+      </ButtonBase>
     </AppTooltip>
   )
 }
@@ -245,6 +271,7 @@ function CloseoutNudge({ message, unfinished, sprintName, onOpen, onHide }: Spri
 
 /** One-line sprint context above the Development board: dates, progress, effort, forecast, and flow. */
 export function SprintRibbon({
+  onOpenCalendar,
   iterationWindow,
   isLoading = false,
   error,
@@ -285,7 +312,7 @@ export function SprintRibbon({
 
   return (
     <Box component="section" aria-label="Current sprint" sx={ribbonSx}>
-      <SprintIdentity current={current} />
+      <SprintIdentity current={current} onOpenCalendar={onOpenCalendar} />
       <RibbonDivider />
       <SprintProgressSummary progress={progress} />
       <RibbonDivider />

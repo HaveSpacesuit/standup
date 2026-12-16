@@ -8,7 +8,7 @@ import type { IdentityRef } from './identity'
 import type { TagRule } from './workItemStatus'
 import { WorkItemAssigneeResolver } from './assigneeResolver'
 import { fetchIterationWindowInfo, fetchTeamIterations } from './teamIterationsApi'
-import { fetchSprintDaysOff } from './sprintDaysOffApi'
+import { fetchSprintDaysOff, fetchSprintDaysOffForCalendar, updateSprintDaysOffRange } from './sprintDaysOffApi'
 import { fetchTeamMembers } from './teamMembersApi'
 import { fetchCurrentUser, type CurrentUser } from './currentUserApi'
 import { fetchCompletedPullRequests, type CompletedPullRequest } from './completedPullRequestsApi'
@@ -44,7 +44,7 @@ import {
   type SprintScopeChanges,
 } from './workItemsApi'
 import { fetchProjectWorkItemTypeInfo, type ProjectWorkItemState, type ProjectWorkItemTypeInfo } from './workItemTypesApi'
-import type { BacklogBug, ClosedBug, CurrentIterationInfo, IterationInfo, IterationWindowInfo, LinkedPullRequests, ResolvedWorkItemAssignee, SprintDaysOff, TeamIterationOption, TeamMember, TeamMemberLookup, WorkItemPullRequestSummary, WorkItemSummary, WorkItemUpdate, WorkItemUpdatesResponse } from './types'
+import type { BacklogBug, ClosedBug, CurrentIterationInfo, IterationInfo, IterationWindowInfo, LinkedPullRequests, ResolvedWorkItemAssignee, SprintDaysOff, SprintDaysOffChange, TeamIterationOption, TeamMember, TeamMemberLookup, WorkItemPullRequestSummary, WorkItemSummary, WorkItemUpdate, WorkItemUpdatesResponse } from './types'
 import type { QualityAssuranceRawData } from './workItemsApi'
 import { applyTriagePatch, fetchTriageItems, readTriageFilledText } from './triageApi'
 import type { TriageResult, WorkItemPreview } from './types'
@@ -73,7 +73,7 @@ import { parseAttentionTags } from '../features/standup/utils/attentionTags'
 import { fetchSavedQuery, fetchSavedQueryLinks, fetchSavedQueryNames, fetchSavedQueryResults, searchSavedQueries } from './savedQueriesApi'
 import type { SavedQueryNames, SavedQueryResults, SavedQuerySearchResult, SavedQuerySummary, SavedQueryWorkItemLink } from './savedQueriesApi'
 
-export type { BacklogBug, ClosedBug, CurrentIterationInfo, IterationWindowInfo, SprintDaysOff, TeamIterationOption, TeamMember, WorkItemSummary, WorkItemPullRequestSummary, ResolvedWorkItemAssignee, WorkItemUpdate } from './types'
+export type { BacklogBug, ClosedBug, CurrentIterationInfo, IterationWindowInfo, SprintDaysOff, SprintDaysOffChange, SprintDaysOffTarget, TeamIterationOption, TeamMember, WorkItemSummary, WorkItemPullRequestSummary, ResolvedWorkItemAssignee, WorkItemUpdate } from './types'
 export type {
   PullRequestCompletion,
   PullRequestCompletionOptions,
@@ -196,6 +196,7 @@ export class AdoQueryEngine {
   private readonly projectWorkItemStatesCache = new Map<string, Promise<ProjectWorkItemTypeInfo>>()
   private readonly teamIterationsCache = new Map<string, Promise<TeamIterationOption[]>>()
   private readonly sprintDaysOffCache = new Map<string, Promise<SprintDaysOff>>()
+  private readonly sprintCalendarDaysOffCache = new Map<string, Promise<SprintDaysOff>>()
   private readonly workItemUpdatesCache = new Map<string, Promise<WorkItemUpdate[]>>()
   private readonly workItemPreviewCache = new Map<string, Promise<WorkItemPreview>>()
   private readonly attachmentCache = new Map<string, Promise<Blob>>()
@@ -282,6 +283,36 @@ export class AdoQueryEngine {
   ): Promise<SprintDaysOff> {
     const cacheKey = `${team.id}:${iteration.id ?? ''}`
     return this.getOrLoadCached(this.sprintDaysOffCache, cacheKey, () => fetchSprintDaysOff(this.client, team, iteration))
+  }
+
+  /** Complete, strict days-off data for the calendar; a failed endpoint must not look like an empty schedule. */
+  async getSprintDaysOffForCalendar(
+    team: Pick<TeamProfile, 'id' | 'orgName' | 'projectName' | 'teamName' | 'iterationPath'>,
+    iteration: Pick<IterationInfo, 'id' | 'startDate' | 'finishDate'>,
+    options?: { forceRefresh?: boolean },
+  ): Promise<SprintDaysOff> {
+    const cacheKey = `${team.id}:${iteration.id ?? ''}`
+    return this.getOrLoadCached(
+      this.sprintCalendarDaysOffCache,
+      cacheKey,
+      () => fetchSprintDaysOffForCalendar(this.client, team, iteration),
+      options?.forceRefresh,
+    )
+  }
+
+  /** Saves one sprint's team or member schedule, then invalidates both calendar and forecast reads. */
+  async updateSprintDaysOff(
+    team: Pick<TeamProfile, 'id' | 'orgName' | 'projectName' | 'teamName' | 'iterationPath'>,
+    iteration: Pick<IterationInfo, 'id' | 'startDate' | 'finishDate'>,
+    change: SprintDaysOffChange,
+  ): Promise<void> {
+    try {
+      await updateSprintDaysOffRange(this.client, team, iteration, change)
+    } finally {
+      const cacheKey = `${team.id}:${iteration.id ?? ''}`
+      this.sprintDaysOffCache.delete(cacheKey)
+      this.sprintCalendarDaysOffCache.delete(cacheKey)
+    }
   }
 
   async getTeamMembers(
@@ -431,6 +462,7 @@ export class AdoQueryEngine {
         }
       }
       clearTeamEntries(this.sprintDaysOffCache, teamId)
+      clearTeamEntries(this.sprintCalendarDaysOffCache, teamId)
       clearTeamEntries(this.doneItemsCache, teamId)
       this.clearTeamPullRequestInbox(teamId)
       return
@@ -440,6 +472,7 @@ export class AdoQueryEngine {
     this.doneItemsCache.clear()
     this.sprintScopeChangesCache.clear()
     this.sprintDaysOffCache.clear()
+    this.sprintCalendarDaysOffCache.clear()
     this.unlinkedPullRequestItemsCache.clear()
     this.teamPullRequestInboxCache.clear()
   }

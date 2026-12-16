@@ -26,7 +26,7 @@ export const ADO_AUTH_ERROR_MESSAGE =
   'Azure DevOps rejected the personal access token. It is likely expired, revoked, or missing the required scopes. Open Settings to enter a new PAT.'
 
 /** What a failed write was doing, which words its explanation. */
-export type AdoWriteAction = 'edit' | 'assignment' | 'requeue' | 'publish' | 'complete' | 'comment'
+export type AdoWriteAction = 'edit' | 'assignment' | 'daysOff' | 'requeue' | 'publish' | 'complete' | 'comment'
 
 /** Pull request writes, which need the Code scope rather than Work Items. */
 const CODE_WRITES: Partial<Record<AdoWriteAction, { task: string; permission: string }>> = {
@@ -45,7 +45,9 @@ function writeErrorMessage(status: number, action: AdoWriteAction): string {
         ? ['publish request', 'Publish', 'The draft was not published.']
         : action === 'complete'
           ? ['completion', 'Complete', 'The PR was not completed.']
-          : action === 'comment'
+          : action === 'daysOff'
+            ? ['days off', 'Editing sprint days off', 'No days off were changed.']
+            : action === 'comment'
             ? ['comment', 'Mentioning a reviewer', 'No comment was posted.']
             : ['change', 'Editing work items', 'Nothing was changed.']
   const codeWrite = CODE_WRITES[action]
@@ -60,7 +62,10 @@ function writeErrorMessage(status: number, action: AdoWriteAction): string {
     if (codeWrite) {
       return `Azure DevOps denied the ${noun} (HTTP 403). ${feature} needs the Code (Read & write) PAT scope and ${codeWrite.permission}. ${nothing}`
     }
-    return `Azure DevOps denied the ${noun} (HTTP 403). ${feature} needs the Work Items (Read & write) PAT scope and permission to edit this work item. ${QUICK_ASSIGN_PAT_FIX} ${nothing}`
+    const permission = action === 'daysOff'
+      ? 'permission to edit this team or member’s sprint capacity'
+      : 'permission to edit this work item'
+    return `Azure DevOps denied the ${noun} (HTTP 403). ${feature} needs the Work Items (Read & write) PAT scope and ${permission}. ${QUICK_ASSIGN_PAT_FIX} ${nothing}`
   }
   if (action === 'complete') {
     return `Azure DevOps refused the completion (HTTP ${status}). A newer push, a merge conflict, or a branch policy may be blocking it. Refresh before trying again, or complete it in Azure DevOps. ${nothing}`

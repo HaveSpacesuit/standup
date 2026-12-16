@@ -4,7 +4,8 @@ import { after, test, type TestContext } from 'node:test'
 import { act, createElement, type ComponentProps } from 'react'
 import { JSDOM } from 'jsdom'
 import { createServer } from 'vite'
-import { alex, billy, buildRecovery, casey, createEngine, hookSprint, items, nextSprint, team } from './sprintRecoveryScenario.ts'
+import type { SprintDaysOffChange } from '../src/ado/types.ts'
+import { alex, billy, buildRecovery, casey, createEngine, hookSprint, items, nextSprint, team, today } from './sprintRecoveryScenario.ts'
 
 const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' })
 for (const name of ['localStorage', 'sessionStorage'] as const) {
@@ -49,7 +50,7 @@ const atRisk = {
 const onTrack = { ...atRisk, projected: { complete: 95, inProgress: 5, notStarted: 0, total: 100 } } as const
 
 const baseProps: PageProps = {
-  patConfigured: true, colorScheme: 'light',
+  patConfigured: true, colorScheme: 'light', queryEngine: null,
   quickFilterInput: '', onQuickFilterInputChange: noop, onQuickFilterClear: noop, quickFilterInputRef: { current: null },
   selectedMemberFilter: '', memberFilterOptions: [], onMemberFilterChange: noop,
   teamOptions: [{ id: team.id, displayName: 'Team', orgName: 'org', projectName: 'Project', areaPath: '', iterationPath: '', teamName: 'Team', repoName: '' }],
@@ -178,4 +179,81 @@ test('the forecast follows the Development filters and the panel says so', async
   await render({ forecastFiltered: true })
   await openFromPopover(host)
   assert.match(panel(host)!.textContent!, /The forecast follows the Development filters/)
+})
+
+async function openCalendar(t: TestContext, save: (change: SprintDaysOffChange) => Promise<void>) {
+  t.mock.timers.enable({ apis: ['Date'], now: today.getTime() })
+  const props: Partial<PageProps> = {
+    teamIterations: [
+      { ...iterationWindow.current, id: 's1', path: hookSprint.fullName, timeFrame: 'current' },
+      { ...iterationWindow.next, id: 's2', path: nextSprint.fullName, timeFrame: 'future' },
+    ],
+    queryEngine: {
+      getCurrentUser: async () => baseProps.members[0],
+      getTeamMembers: async () => baseProps.members,
+      getSprintDaysOffForCalendar: async (_team, sprint) => ({
+        teamDays: [],
+        members: baseProps.members.map((identity) => ({
+          identity, days: identity.id === 'm1' && sprint.id === 's1' ? ['2026-10-19'] : [],
+        })),
+      }),
+      updateSprintDaysOff: (_team, _sprint, change) => save(change),
+    },
+  }
+  const { host, render } = await setup(t, props)
+  await click(host.querySelector('[aria-label^="Open team calendar"]')!)
+  const form = () => document.querySelector<HTMLFormElement>('[role="dialog"] form')!
+  const submit = () => form().querySelector<HTMLButtonElement>('button[type="submit"]')!
+  return { props, render, form, submit }
+}
+
+const setNativeValue = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value')!.set!
+async function typeInto(input: HTMLInputElement, value: string) {
+  await act(async () => input.focus())
+  await act(async () => {
+    setNativeValue.call(input, value)
+    input.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+  })
+}
+
+test('search invalidates the old recipient and an absence shortcut only prepares a removal', async (t) => {
+  const writes: SprintDaysOffChange[] = []
+  const { form, submit } = await openCalendar(t, async (change) => { writes.push(change) })
+  const picker = form().querySelector<HTMLInputElement>('[role="combobox"]')!
+  assert.equal(submit().disabled, false)
+  await typeInto(picker, 'B')
+  assert.equal(picker.value, 'B', 'the first character survives replacing the signed-in person')
+  assert.equal(submit().disabled, true, 'unconfirmed search text cannot save for the previous person')
+  await click(document.querySelector('[role="option"]')!)
+  assert.equal(picker.value, billy.displayName)
+  assert.equal(submit().disabled, true, 'Billy is already off')
+  await click(document.querySelector(`[aria-label="Edit time off for ${billy.displayName}"]`)!)
+  assert.deepEqual(writes, [])
+  await click(submit())
+  assert.deepEqual(writes, [{
+    action: 'remove', target: { kind: 'member', memberId: 'm1' }, startDate: '2026-10-19', finishDate: '2026-10-19',
+  }])
+})
+
+test('the editor follows week navigation and keeps only the failed sprint to retry across a board refresh', async (t) => {
+  const writes: string[] = []
+  const { props, render, form, submit } = await openCalendar(t, async (change) => {
+    writes.push(change.startDate)
+    if (writes.length === 2) throw new Error('Save failed')
+  })
+  await click(document.querySelector('[aria-label="Next week"]')!)
+  await click([...form().querySelectorAll('button')].find((button) => button.textContent === 'Use date range')!)
+  const dates = () => [...form().querySelectorAll<HTMLInputElement>('input[type="date"]')].map((input) => input.value)
+  assert.deepEqual(dates(), ['2026-10-26', '2026-10-26'])
+  await typeInto(form().querySelector('input[name="from"]')!, '2026-10-23')
+  await click(submit())
+  assert.deepEqual(writes, ['2026-10-23', '2026-10-26'])
+
+  await render({ ...props, teamIterationsLoading: true, teamIterations: [] })
+  assert.ok(form(), 'loading fresh sprint metadata must not unmount the editor')
+  await render(props)
+  assert.deepEqual(dates(), ['2026-10-23', '2026-10-26'])
+  assert.match(form().textContent!, /S2: Save failed/)
+  await click(submit())
+  assert.deepEqual(writes, ['2026-10-23', '2026-10-26', '2026-10-26'])
 })

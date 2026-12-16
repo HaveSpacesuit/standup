@@ -5,7 +5,8 @@ import type { AdoRequestOptions } from '../src/ado/httpClient.ts'
 
 const server = await createServer({ configFile: false, server: { middlewareMode: true, ws: false } })
 after(() => server.close())
-const { fetchSprintDaysOff } = await server.ssrLoadModule('/src/ado/sprintDaysOffApi.ts')
+const { fetchSprintDaysOff, fetchSprintDaysOffForCalendar, updateSprintDaysOffRange } =
+  await server.ssrLoadModule('/src/ado/sprintDaysOffApi.ts')
 
 const team = { orgName: 'org', projectName: 'Project', teamName: 'Team', iterationPath: 'Project\\Team' }
 // Oct 19 2026 is a Monday.
@@ -29,6 +30,34 @@ function createClient(responses: { capacities?: unknown; teamDaysOff?: unknown }
     requestPage: async () => { throw new Error('Unexpected paginated request') },
   }
   return { client, requests }
+}
+
+function createWriteClient() {
+  const requests: AdoRequestOptions[] = []
+  const capacities = {
+    teamMembers: [member('Alex', [{ start: '2026-10-20', end: '2026-10-20' }])],
+  }
+  const teamDaysOff = { daysOff: [{ start: '2026-10-28', end: '2026-10-28' }] }
+  const client = {
+    request: async <T>(options: AdoRequestOptions): Promise<T> => {
+      requests.push(options)
+      if (options.path.includes('/_apis/projects/')) return { id: 'team-guid' } as T
+      if (options.method === 'PATCH') {
+        const body = options.body as { activities?: unknown[]; daysOff: Array<{ start: string; end: string }> }
+        if (options.path.endsWith('/capacities/Alex-id')) {
+          capacities.teamMembers[0].daysOff = body.daysOff
+        } else if (options.path.endsWith('/teamdaysoff')) {
+          teamDaysOff.daysOff = body.daysOff
+        }
+        return {} as T
+      }
+      if (options.path.endsWith('/capacities')) return capacities as T
+      if (options.path.endsWith('/teamdaysoff')) return teamDaysOff as T
+      throw new Error(`Unexpected request: ${options.method} ${options.path}`)
+    },
+    requestPage: async () => { throw new Error('Unexpected paginated request') },
+  }
+  return { client, requests, capacities }
 }
 
 const member = (name: string, daysOff: Array<{ start: string; end: string }>, extra: Record<string, unknown> = {}) => ({
@@ -124,4 +153,93 @@ test('refuses to read a sprint without an ID or dates, without calling ADO', asy
   await assert.rejects(() => fetchSprintDaysOff(client, team, { ...iteration, id: undefined }))
   await assert.rejects(() => fetchSprintDaysOff(client, team, { ...iteration, finishDate: undefined }))
   assert.equal(requests.length, 0)
+})
+
+test('calendar retains the capacity photo for people without a roster photo', async () => {
+  const alex = member('Alex', [{ start: '2026-10-20', end: '2026-10-20' }])
+  const imageUrl = 'https://dev.azure.com/org/_apis/profile/MemberAvatars/alex'
+  const { client } = createClient({
+    capacities: { teamMembers: [{ ...alex, teamMember: { ...alex.teamMember, imageUrl } }] },
+    teamDaysOff: { daysOff: [] },
+  })
+
+  const result = await fetchSprintDaysOffForCalendar(client, team, iteration)
+  assert.equal(result.members[0].identity.imageUrl, imageUrl)
+})
+
+test('calendar reads require both complete endpoint payloads', async () => {
+  const missingCapacity = createClient({
+    capacities: {},
+    teamDaysOff: { daysOff: [] },
+  })
+  await assert.rejects(
+    () => fetchSprintDaysOffForCalendar(missingCapacity.client, team, iteration),
+    /incomplete sprint capacity data/,
+  )
+
+  const missingTeamDays = createClient({
+    capacities: { teamMembers: [] },
+    teamDaysOff: {},
+  })
+  await assert.rejects(
+    () => fetchSprintDaysOffForCalendar(missingTeamDays.client, team, iteration),
+    /incomplete sprint capacity data/,
+  )
+})
+
+test('calendar reads reject malformed days-off data instead of treating it as empty', async () => {
+  const { client } = createClient({
+    capacities: { teamMembers: [member('Alex', [{ start: 'not-a-date', end: 'not-a-date' }])] },
+    teamDaysOff: { daysOff: [] },
+  })
+
+  await assert.rejects(() => fetchSprintDaysOffForCalendar(client, team, iteration), /invalid start date/)
+})
+
+test('member updates preserve existing days off and activities, then confirm the write', async () => {
+  const { client, requests, capacities } = createWriteClient()
+  const activitiesBefore = capacities.teamMembers[0].activities
+
+  await updateSprintDaysOffRange(
+    client,
+    { ...team, id: 'team-guid' },
+    iteration,
+    {
+      target: { kind: 'member', memberId: 'Alex-id' },
+      action: 'add',
+      startDate: '2026-10-22',
+      finishDate: '2026-10-22',
+    },
+  )
+
+  const patch = requests.find((request) => request.method === 'PATCH')
+  assert.ok(patch)
+  assert.equal(patch.path.endsWith('/capacities/Alex-id'), true)
+  assert.deepEqual((patch.body as { activities: unknown[] }).activities, activitiesBefore)
+  assert.deepEqual(capacities.teamMembers[0].daysOff, [
+    { start: '2026-10-20T00:00:00Z', end: '2026-10-20T00:00:00Z' },
+    { start: '2026-10-22T00:00:00Z', end: '2026-10-22T00:00:00Z' },
+  ])
+})
+
+test('a Friday through Monday edit only changes the two weekdays in the preview', async () => {
+  const { client, capacities } = createWriteClient()
+  const profile = { ...team, id: 'team-guid' }
+  const person = capacities.teamMembers[0]
+  person.daysOff = []
+  const change = {
+    target: { kind: 'member', memberId: 'Alex-id' },
+    startDate: '2026-10-23',
+    finishDate: '2026-10-26',
+  } as const
+
+  await updateSprintDaysOffRange(client, profile, iteration, { ...change, action: 'add' })
+  assert.deepEqual(person.daysOff, [
+    { start: '2026-10-23T00:00:00Z', end: '2026-10-23T00:00:00Z' },
+    { start: '2026-10-26T00:00:00Z', end: '2026-10-26T00:00:00Z' },
+  ])
+
+  person.daysOff = [{ start: '2026-10-23', end: '2026-10-26' }]
+  await updateSprintDaysOffRange(client, profile, iteration, { ...change, action: 'remove' })
+  assert.deepEqual(person.daysOff, [{ start: '2026-10-24T00:00:00Z', end: '2026-10-25T00:00:00Z' }])
 })

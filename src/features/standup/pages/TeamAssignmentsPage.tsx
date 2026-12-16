@@ -15,6 +15,7 @@ import { KanbanBoard } from '../components/KanbanBoard'
 import { HiddenTagsDialog } from '../components/HiddenTagsDialog'
 import { PatMissingNotice } from '../components/PatMissingNotice'
 import { SprintRibbon } from '../components/SprintRibbon'
+import { SprintCalendarDialog, type SprintCalendarEngine } from '../components/SprintCalendarDialog'
 import { SprintRecoveryPanel } from '../components/SprintRecoveryPanel'
 import { SprintCloseoutBanner, SprintCloseoutDialog, SprintCloseoutNoticeToast } from '../components/SprintCloseoutDialog'
 import { SprintReplayBar, type SprintReplayStatus } from '../components/SprintReplayBar'
@@ -62,6 +63,7 @@ type TeamAssignmentsPageProps = {
   onTeamChange: (value: string) => void
   teamManagementUrl: string
   onRefresh: () => void
+  queryEngine: SprintCalendarEngine | null
   isTeamDataLoading: boolean
   teamDataSyncedAt?: number | null
   membersError: string | null
@@ -142,6 +144,7 @@ export function TeamAssignmentsPage({
   onTeamChange,
   teamManagementUrl,
   onRefresh,
+  queryEngine,
   isTeamDataLoading,
   teamDataSyncedAt = null,
   membersError,
@@ -200,6 +203,8 @@ export function TeamAssignmentsPage({
   rememberLastView = false,
 }: TeamAssignmentsPageProps) {
   const [tagRulesDialogOpen, setTagRulesDialogOpen] = useState(false)
+  // A save reloads the ribbon and temporarily clears its sprints. Keep the editor and its retry state mounted.
+  const [calendar, setCalendar] = useState<{ team: TeamOption; iterations: TeamIterationOption[] } | null>(null)
   const [lens, setLens] = useRememberedView('development', DEVELOPMENT_VIEWS, rememberLastView)
   const isSprintView = lens === 'sprint'
   const [standupActive, setStandupActive] = useState(false)
@@ -215,6 +220,7 @@ export function TeamAssignmentsPage({
   const closeRecovery = useCallback(() => setRecoveryOpen(false), [])
   const hasConfiguredTeams = teamOptions.length > 0
   const standupLive = standupActive && !isSprintView && !teamIterationsError
+  const selectedTeam = teamOptions.find((team) => team.id === selectedTeamId) ?? null
   const sprintEffortTotals = useMemo(
     () => getCurrentSprintEffortTotals(workItems, currentIterationName),
     [workItems, currentIterationName],
@@ -249,6 +255,7 @@ export function TeamAssignmentsPage({
   }
   const handleTeamChange = (value: string) => {
     setStandupActive(false)
+    setCalendar(null)
     resetReplay()
     setExpandRequest(null)
     setRevealRequest(null)
@@ -265,7 +272,7 @@ export function TeamAssignmentsPage({
   const applyCloseout = () => {
     if (sprintCloseout?.apply()) showMovedItems()
   }
-  const teamName = teamOptions.find((team) => team.id === selectedTeamId)?.displayName ?? ''
+  const teamName = selectedTeam?.displayName ?? ''
   const recoverySprint = iterationWindow.current
   const recoveryForecast = sprintForecast.status === 'ready' ? sprintForecast : sprintForecast.status === 'loading' ? heldForecast : null
   const recoveryAvailable = Boolean(
@@ -310,6 +317,7 @@ export function TeamAssignmentsPage({
       ) : (
         <Box component="main" sx={{ flex: 1, minHeight: 0, p: 0, display: 'flex', flexDirection: 'column' }}>
           <SprintRibbon
+            onOpenCalendar={queryEngine && selectedTeam ? () => setCalendar({ team: selectedTeam, iterations: teamIterations }) : undefined}
             iterationWindow={iterationWindow}
             isLoading={iterationLoading || teamIterationsLoading}
             error={teamIterationsError}
@@ -459,6 +467,16 @@ export function TeamAssignmentsPage({
               />
             ) : null}
           </Box>
+
+          {calendar && calendar.team.id === selectedTeamId && queryEngine ? (
+            <SprintCalendarDialog
+              onClose={() => setCalendar(null)}
+              onSaved={onRefresh}
+              queryEngine={queryEngine}
+              team={calendar.team}
+              iterations={teamIterationsLoading ? calendar.iterations : teamIterations}
+            />
+          ) : null}
 
           <HiddenTagsDialog
             open={tagRulesDialogOpen}
