@@ -142,6 +142,9 @@ export function QaAttentionView({ attention, tags, representedIds, selectedTag, 
           : unavailable ? <Typography role="status" sx={{ p: 2 }}>Checking open tagged items...</Typography>
             : (
               <>
+                {attention.itemRefreshWarning ? (
+                  <Alert severity="warning" role="alert" action={<Button onClick={onRetry}>Retry</Button>}>{attention.itemRefreshWarning}</Alert>
+                ) : null}
                 <Box role="group" aria-label="Filter attention tags" sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, p: 2 }}>
                   <Button size="small" aria-pressed={!selectedTag} variant={!selectedTag ? 'contained' : 'text'} onClick={() => onTagChange(null)}>All tags · {attention.items.length}</Button>
                   {tags.map((tag) => (

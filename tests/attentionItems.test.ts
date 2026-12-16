@@ -10,7 +10,7 @@ import { parseStoredQaOptionsWithRecovery } from '../src/features/standup/utils/
 const server = await createServer({ configFile: false, server: { middlewareMode: true, ws: false } })
 after(() => server.close())
 const { buildAttentionItemsWiql } = await server.ssrLoadModule('/src/ado/wiql.ts')
-const { fetchAttentionItems } = await server.ssrLoadModule('/src/ado/workItemsApi.ts')
+const { fetchAttentionItems, fetchAttentionItemsByIds } = await server.ssrLoadModule('/src/ado/workItemsApi.ts')
 const { AdoQueryEngine } = await server.ssrLoadModule('/src/ado/queryEngine.ts')
 const metadata: ProjectWorkItemTypeInfo = {
   states: [], workItemTypes: ['Bug', 'Task'],
@@ -111,6 +111,24 @@ test('incomplete query, missing batch items, and unknown states fail instead of 
     fixture([raw(1, { 'System.State': 'Unknown' })]),
   ]
   for (const { client } of cases) await assert.rejects(fetchAttentionItems(client, team, ['Release'], metadata), /invalid|incomplete|could not be verified/)
+})
+
+test('a targeted Attention read uses one work item ID and rechecks area, tags and state', async () => {
+  const rows = [raw(1), raw(2)]
+  const { client, requests } = fixture(rows)
+  const read = () => fetchAttentionItemsByIds(client, team, [1], ['Release'], metadata)
+  assert.deepEqual((await read()).map((item: WorkItemSummary) => item.id), [1])
+  for (const fields of [
+    { 'System.AreaPath': 'Project\\Teammate' },
+    { 'System.Tags': 'Release candidate' },
+    { 'System.State': 'Closed' },
+  ]) {
+    rows[0] = raw(1, fields)
+    assert.deepEqual(await read(), [])
+  }
+  assert.equal(requests.some((request) => request.path.endsWith('/wiql')), false)
+  assert.deepEqual(requests.filter((request) => request.path.endsWith('/workitemsbatch'))
+    .map((request) => (request.body as { ids: number[] }).ids), [[1], [1], [1], [1]])
 })
 
 test('engine keys the full scope and tag set, preserves checked time, and refreshes pending reads after a saved change', { timeout: 10000 }, async (t) => {

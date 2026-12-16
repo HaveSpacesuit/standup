@@ -611,6 +611,16 @@ export async function fetchAttentionItems(
   if (!tags.length) return []
   const query = buildAttentionItemsWiql(team.projectName, team.areaPath, tags, metadata)
   const ids = [...new Set(await fetchWorkItemIdsByWiql(client, team, query, undefined, true))]
+  return fetchAttentionItemsByIds(client, team, ids, tags, metadata)
+}
+
+export async function fetchAttentionItemsByIds(
+  client: AdoRequestClient,
+  team: Pick<TeamProfile, 'orgName' | 'projectName' | 'areaPath'>,
+  ids: number[],
+  tags: readonly string[],
+  metadata: ProjectWorkItemTypeInfo,
+): Promise<WorkItemSummary[]> {
   const items = await fetchWorkItemSummariesByIds(client, team, ids, undefined, { includePullRequests: false, strictAreaPath: team.areaPath })
   for (const item of items) {
     if (!attentionStateCategory(item, metadata.statesByType)) {

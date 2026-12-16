@@ -9,6 +9,7 @@ import type { AttentionItemsState } from '../src/features/standup/hooks/useAtten
 import type { WorkItemPreviewSource } from '../src/features/standup/hooks/useWorkItemPreview.ts'
 import type { WorkItemEditor } from '../src/features/standup/hooks/useWorkItemEditor.ts'
 import type { WorkItemFieldChanges } from '../src/ado/workItemUpdateApi.ts'
+import type { WorkItemPatch } from '../src/ado/workItemPatch.ts'
 
 const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' })
 for (const name of ['localStorage', 'sessionStorage'] as const) {
@@ -188,6 +189,55 @@ test('attention hook hides old team data immediately, ignores late replies, and 
   await act(async () => root.render(createElement(StableHarness, { teamId: 'b', tags: [] })))
   assert.equal(host.textContent, '')
   assert.equal(replies.length, 2)
+})
+
+test('QA Attention refreshes saved rows in place and updates membership without reloading the table', async (t) => {
+  const { host, root } = await hostFor(t)
+  const engine = new AdoQueryEngine('nonfunctional-test-token')
+  const listRead = t.mock.method(engine, 'getAttentionItems', async () => attention)
+  const replies: Array<{ resolve: (item: WorkItemSummary | null) => void; reject: (error: Error) => void }> = []
+  const rowRead = t.mock.method(engine, 'getAttentionItem', (_team: typeof team, _id: number) =>
+    new Promise<WorkItemSummary | null>((resolve, reject) => { replies.push({ resolve, reject }) }))
+  let publish!: (patch: WorkItemPatch) => void
+  t.mock.method(engine, 'subscribeWorkItemPatches', (listener: typeof publish) => { publish = listener; return () => {} })
+  const page = props()
+  function Harness() {
+    const state = useAttentionItems({ engine, team, enabled: true, reloadNonce: 0 })
+    return createElement(QualityAssurancePage, { ...page, attention: state })
+  }
+  const save = (id: number, tags: string[] = ['Release']) => act(async () => publish({
+    id, workItemUrl: `https://dev.azure.com/org/Project/_workitems/edit/${id}`, fields: { title: `Saved ${id}`, tags },
+  }))
+  const row = (title: string) => [...host.querySelectorAll('tbody tr')].find((entry) => entry.textContent?.includes(title))
+  await act(async () => root.render(createElement(Root, null, createElement(Harness))))
+  await click(button(host, 'Review 2 open items'))
+  const table = host.querySelector('table')
+  const original = row(items[0].title)
+  const other = row(items[1].title)
+  assert.ok(table && original && other)
+
+  await save(1)
+  await save(1)
+  assert.equal(host.querySelector('table'), table, 'the table stays mounted while a row read is pending')
+  await act(async () => replies[1].resolve({ ...items[0], title: 'Updated bug' }))
+  await act(async () => replies[0].resolve({ ...items[0], title: 'Stale bug' }))
+  assert.equal(row('Updated bug'), original, 'an older response cannot overwrite the updated row')
+  assert.equal(row(items[1].title), other)
+
+  await save(1, [])
+  await act(async () => replies[2].resolve(null))
+  assert.equal(row('Updated bug'), undefined)
+  await save(3)
+  await act(async () => replies[3].resolve({ ...items[0], id: 3, title: 'Newly tagged bug' }))
+  assert.ok(row('Newly tagged bug'))
+
+  await save(3)
+  await act(async () => replies[4].reject(new Error('Read failed')))
+  assert.match(host.textContent!, /Couldn't refresh #3.*Read failed/)
+  assert.equal(host.querySelector('table'), table)
+  assert.equal(row(items[1].title), other)
+  assert.deepEqual(rowRead.mock.calls.map((call) => call.arguments[1]), [1, 1, 1, 3, 3])
+  assert.equal(listRead.mock.callCount(), 1)
 })
 
 test('Backlog-style Attention rows open and save each cell editor without opening the preview', async (t) => {

@@ -68,7 +68,7 @@ import {
   type WorkItemLinkType,
 } from './workItemLinksApi'
 import { getTriageQueryOptions, hasTriageRules, parseTriageOptions, type TriageQueryOptions } from '../features/standup/utils/triageOptions'
-import { fetchAttentionItems } from './workItemsApi'
+import { fetchAttentionItems, fetchAttentionItemsByIds } from './workItemsApi'
 import { parseAttentionTags } from '../features/standup/utils/attentionTags'
 import { fetchSavedQuery, fetchSavedQueryLinks, fetchSavedQueryNames, fetchSavedQueryResults, searchSavedQueries } from './savedQueriesApi'
 import type { SavedQueryNames, SavedQueryResults, SavedQuerySearchResult, SavedQuerySummary, SavedQueryWorkItemLink } from './savedQueriesApi'
@@ -514,6 +514,16 @@ export class AdoQueryEngine {
       // A save can admit an item absent from the old result or move one out of this area.
     } while (revision !== this.attentionRevision)
     return result
+  }
+
+  /** Rechecks one changed item against the team's Attention rules without rerunning the list query. */
+  async getAttentionItem(
+    team: Pick<TeamProfile, 'orgName' | 'projectName' | 'areaPath'>,
+    id: number,
+    tags: readonly string[],
+  ): Promise<WorkItemSummary | null> {
+    const [item] = await fetchAttentionItemsByIds(this.client, team, [id], tags, await this.getProjectWorkItemTypeInfo(team))
+    return item ?? null
   }
 
   clearBacklogDataCache(teamId?: string): void {

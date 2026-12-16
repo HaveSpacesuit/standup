@@ -397,7 +397,8 @@ for an item type stay read-only. Unassigned items come first.
 Filter by one tag or search without changing the ordinary board filters.
 Use the existing preview and item actions to inspect or edit work. Completed and removed state
 categories, or removal of the last matching tag, take items off the list. A reopened tagged item
-qualifies again. In-app saves recheck the list; external changes appear on refresh.
+qualifies again. In-app saves recheck only the changed item and update the Attention table in place;
+external changes appear on refresh.
 Loading and failed checks never display a successful zero. **No open matches is not a
 release-readiness verdict.** The normal QA board remains usable if the attention check fails.
 
