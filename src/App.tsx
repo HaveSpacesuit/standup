@@ -218,6 +218,7 @@ function App({ colorScheme, onToggleColorScheme }: AppProps) {
 
   const { activeView } = useAppNavigation({
     patConfigured,
+    teamDisplayName: selectedProfile?.displayName,
     memberFilterOptions,
     selectedMemberFilter,
     onMemberFilterChange,

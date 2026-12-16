@@ -1243,7 +1243,8 @@ Unreadable saved team profiles or QA options produce a recovery warning. Only re
 - keyboard shortcut: / or Ctrl/Cmd + F focuses the quick filter on Development, Quality Assurance, Triage, Queries, Pull requests, Backlog, and Pipelines
 - keyboard shortcut: Ctrl + Up/Down cycles the Development member filter, or moves between speakers during a standup
 - navigation between Development, Quality Assurance, Triage, Queries, Pull requests, Backlog, Tests, and Pipelines pages
-- the browser window title follows the current page, for example `ADO Team Explorer | Pull requests`
+- the browser window title shows the selected team's display name and current page, for example
+  `ADO Team Explorer | Team Alpha | Pull requests`. With no team selected, it shows `ADO Team Explorer | Pull requests`.
 
 ### Pull request behavior
 

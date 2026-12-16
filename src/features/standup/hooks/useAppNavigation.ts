@@ -18,12 +18,13 @@ const APP_VIEW_LABELS: Record<AppView, string> = {
   pipelines: 'Pipelines',
 }
 
-export function getAppViewTitle(view: AppView): string {
-  return `${APP_TITLE} | ${APP_VIEW_LABELS[view]}`
+export function getAppViewTitle(view: AppView, teamDisplayName?: string): string {
+  return `${APP_TITLE} | ${teamDisplayName ? `${teamDisplayName} | ` : ''}${APP_VIEW_LABELS[view]}`
 }
 
 type UseAppNavigationArgs = {
   patConfigured: boolean
+  teamDisplayName?: string
   memberFilterOptions: string[]
   selectedMemberFilter: string
   onMemberFilterChange: (memberLabel: string) => void
@@ -105,6 +106,7 @@ export function useActiveAppView(): AppView {
 
 export function useAppNavigation({
   patConfigured,
+  teamDisplayName,
   memberFilterOptions,
   selectedMemberFilter,
   onMemberFilterChange,
@@ -125,8 +127,8 @@ export function useAppNavigation({
   }, [memberFilterOptions, onMemberFilterChange, patConfigured, selectedMemberFilter])
 
   useEffect(() => {
-    document.title = getAppViewTitle(activeView)
-  }, [activeView])
+    document.title = getAppViewTitle(activeView, teamDisplayName)
+  }, [activeView, teamDisplayName])
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {

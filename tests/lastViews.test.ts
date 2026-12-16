@@ -211,10 +211,11 @@ test('collapsed assignment groups are remembered whether or not the last view is
   assert.deepEqual([...loadAssignmentsCollapsedGroups(groups)], [])
 })
 
-test('the window title names the active page, including a restored one, and follows navigation', async (t) => {
-  function Harness() {
+test('the window title follows the selected team and active page, including a restored page', async (t) => {
+  function Harness({ teamDisplayName }: { teamDisplayName?: string }) {
     useAppNavigation({
       patConfigured: true,
+      teamDisplayName,
       memberFilterOptions: [],
       selectedMemberFilter: '',
       onMemberFilterChange: () => {},
@@ -226,22 +227,27 @@ test('the window title names the active page, including a restored one, and foll
   saveLastPage('tests')
   const root = createRoot(document.createElement('div'))
   t.after(() => act(() => root.unmount()))
-  await act(async () => root.render(createElement(Harness)))
-  assert.equal(document.title, 'ADO Team Explorer | Tests')
+  const render = (teamDisplayName?: string) => act(async () => root.render(createElement(Harness, { teamDisplayName })))
+  await render('Team Alpha')
+  assert.equal(document.title, 'ADO Team Explorer | Team Alpha | Tests')
+  await render('Team Beta')
+  assert.equal(document.title, 'ADO Team Explorer | Team Beta | Tests')
 
   for (const [hash, title] of [
-    ['#pipelines', 'ADO Team Explorer | Pipelines'],
-    ['#tests', 'ADO Team Explorer | Tests'],
-    ['#pull-requests', 'ADO Team Explorer | Pull requests'],
-    ['#assignments', 'ADO Team Explorer | My assignments'],
-    ['#qa-activity', 'ADO Team Explorer | Quality Assurance'],
-    ['#unknown', 'ADO Team Explorer | Development'],
-    ['#queries', 'ADO Team Explorer | Queries'],
+    ['#pipelines', 'Pipelines'],
+    ['#tests', 'Tests'],
+    ['#pull-requests', 'Pull requests'],
+    ['#assignments', 'My assignments'],
+    ['#qa-activity', 'Quality Assurance'],
+    ['#unknown', 'Development'],
+    ['#queries', 'Queries'],
   ]) {
     dom.window.history.replaceState(null, '', `/${hash}`)
     await act(async () => dom.window.dispatchEvent(new dom.window.HashChangeEvent('hashchange')))
-    assert.equal(document.title, title, hash)
+    assert.equal(document.title, `ADO Team Explorer | Team Beta | ${title}`, hash)
   }
+  await render()
+  assert.equal(document.title, 'ADO Team Explorer | Queries')
 })
 
 async function renderView(t: { after: (fn: () => unknown) => void }, page: 'development' | 'qa-activity' | 'backlog' | 'tests', views: readonly [string, ...string[]], remember: boolean) {
