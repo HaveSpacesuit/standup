@@ -31,7 +31,7 @@ export type SprintRecoveryLane = {
   key: string
   /** Null when there's nothing neutral to say, such as someone out today. */
   label: LoadLabel | null
-  /** "Out today", "Out Thu–Fri": the next absence starting today or within seven calendar days. */
+  /** "Out today", "Out Thu–Fri", "Out next Wed–Thu": an absence starting within seven calendar days. */
   daysOff: string | null
 }
 
@@ -91,7 +91,9 @@ export function describeMemberDaysOff(daysOff: readonly string[], today: Date, f
   if (formatDateKey(first) === formatDateKey(start)) {
     return run.length > 1 ? `Out until ${WEEKDAY_FORMAT.format(last)}` : 'Out today'
   }
-  return run.length > 1 ? `Out ${WEEKDAY_FORMAT.format(first)}–${WEEKDAY_FORMAT.format(last)}` : `Out ${WEEKDAY_FORMAT.format(first)}`
+  const nextMonday = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 8 - (start.getDay() || 7))
+  const prefix = first >= nextMonday ? 'Out next' : 'Out'
+  return run.length > 1 ? `${prefix} ${WEEKDAY_FORMAT.format(first)}–${WEEKDAY_FORMAT.format(last)}` : `${prefix} ${WEEKDAY_FORMAT.format(first)}`
 }
 
 type PlanningLanesArgs = {

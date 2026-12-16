@@ -50,15 +50,23 @@ test('upcoming absence labels appear only within seven calendar days, regardless
     const today = new Date(2026, 9, 19, hour)
     assert.equal(describeMemberDaysOff(['2026-10-28', '2026-10-29'], today, finish), null)
     assert.equal(describeMemberDaysOff(['2026-10-27'], today, finish), null)
-    assert.equal(describeMemberDaysOff(['2026-10-26'], today, finish), 'Out Mon')
-    assert.equal(describeMemberDaysOff(['2026-10-26', '2026-10-27'], today, finish), 'Out Mon–Tue')
+    assert.equal(describeMemberDaysOff(['2026-10-26'], today, finish), 'Out next Mon')
+    assert.equal(describeMemberDaysOff(['2026-10-26', '2026-10-27'], today, finish), 'Out next Mon–Tue')
   }
+})
+
+test('next week is named even before the seven-day limit, while this week keeps the short label', () => {
+  const wednesday = new Date(2026, 11, 16, 10)
+  const finish = new Date(2026, 11, 25)
+  assert.equal(describeMemberDaysOff(['2026-12-17'], wednesday, finish), 'Out Thu')
+  assert.equal(describeMemberDaysOff(['2026-12-21'], wednesday, finish), 'Out next Mon')
+  assert.equal(describeMemberDaysOff(['2026-12-23', '2026-12-24'], wednesday, finish), 'Out next Wed–Thu')
 })
 
 test('the seven-day window follows calendar dates across month and daylight-saving boundaries', () => {
   const today = new Date(2026, 9, 26)
   const finish = new Date(2026, 10, 6)
-  assert.equal(describeMemberDaysOff(['2026-11-02'], today, finish), 'Out Mon')
+  assert.equal(describeMemberDaysOff(['2026-11-02'], today, finish), 'Out next Mon')
   assert.equal(describeMemberDaysOff(['2026-11-03'], today, finish), null)
 })
 
