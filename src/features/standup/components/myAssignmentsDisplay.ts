@@ -153,8 +153,6 @@ export function getAssignmentCardStep(row: AssignmentRow, currentIterationName: 
   return item.status === 'Active' ? { tone: 'neutral', iconHref: svgGitBranch, text: describeMissingPullRequest(row) } : null
 }
 
-export type HandoffStage = { key: 'developed' | 'merged' | 'testing' | 'done'; label: string; state: 'done' | 'current' | 'todo' }
-
 /**
  * The line to show on a pull request's row in place of the board's own step, or undefined to keep the board's. It
  * differs where the quick actions make another line the true one: a draft waiting to be published, and expired
@@ -172,29 +170,4 @@ export function getAssignmentPullRequestStep(
 
   const { tone, iconHref, text, tooltip } = getPullRequestTableStep(pullRequest, currentUserId)
   return { tone, iconHref, text, tooltip }
-}
-
-/**
- * Where a handed-off item is on its way to Done: developed, merged, tested. Null for any other row. The board lists
- * only open pull requests, so an item with none is taken to be merged.
- */
-export function getHandoffTrail(row: AssignmentRow): HandoffStage[] | null {
-  if (!row.handedOff) {
-    return null
-  }
-
-  const testing = normalizeStateName(row.item.state) === 'available for testing'
-  // A draft is not merged either, and the board leaves it out of the open pull requests.
-  const merged = testing || (row.openPullRequests.length === 0 && (row.draftPullRequestCount ?? 0) === 0)
-  return [
-    { key: 'developed', label: 'Developed', state: 'done' },
-    { key: 'merged', label: 'Merged', state: merged ? 'done' : 'current' },
-    { key: 'testing', label: 'Testing', state: testing ? 'current' : 'todo' },
-    { key: 'done', label: 'Done', state: 'todo' },
-  ]
-}
-
-export function describeHandoffTrail(stages: readonly HandoffStage[]): string {
-  const states = { done: 'done', current: 'current', todo: 'to do' } as const
-  return `Progress: ${stages.map((stage) => `${stage.label} (${states[stage.state]})`).join(', ')}`
 }

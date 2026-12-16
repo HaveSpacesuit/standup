@@ -29,13 +29,10 @@ import { WorkItemTitle } from './WorkItemTitle'
 import { formatShortAge, TERTIARY_TEXT_COLOR, visuallyHiddenSx } from './developmentCardDisplay'
 import {
   ASSIGNMENT_GROUP_META,
-  describeHandoffTrail,
   DONE_EMPTY_NOTES,
   DONE_WINDOW_LABELS,
   DONE_WINDOW_SUMMARIES,
   getAssignmentCardStep,
-  getHandoffTrail,
-  type HandoffStage,
 } from './myAssignmentsDisplay'
 import { getEditableRowProps, useWorkItemEditing } from './workItemEditingContext'
 import { revealPreviewToggles } from './workItemPreviewDisplay'
@@ -75,67 +72,6 @@ const groupHeadSx: SxProps<Theme> = {
     fontVariantNumeric: 'tabular-nums',
   },
   '& .assignment-group-effort': { color: TERTIARY_TEXT_COLOR, fontVariantNumeric: 'tabular-nums' },
-}
-
-const PIP_COLOR = 'var(--stratakit-color-border-neutral-base)'
-const INFO_COLOR = 'var(--stratakit-color-bg-info-base)'
-
-const trailSx: SxProps<Theme> = {
-  display: 'flex',
-  alignItems: 'center',
-  flexWrap: 'wrap',
-  gap: '2px',
-  fontSize: 11,
-  color: TERTIARY_TEXT_COLOR,
-  '& .trail-stage': { display: 'inline-flex', alignItems: 'center', gap: '3px', whiteSpace: 'nowrap' },
-  '& .trail-pip': {
-    width: 12,
-    height: 12,
-    borderRadius: '50%',
-    border: `1.5px solid ${PIP_COLOR}`,
-    display: 'grid',
-    placeItems: 'center',
-    boxSizing: 'border-box',
-  },
-  // Drawn in CSS because the StrataKit Icon's own size and color rules outrank sx.
-  '& .trail-stage[data-state="done"] .trail-pip::after': {
-    content: '""',
-    width: 3,
-    height: 6,
-    marginTop: '-1px',
-    border: 'solid #fff',
-    borderWidth: '0 1.5px 1.5px 0',
-    transform: 'rotate(45deg)',
-  },
-  '& .trail-stage[data-state="done"] .trail-pip': { bgcolor: 'var(--stratakit-color-bg-positive-base)', borderColor: 'transparent' },
-  '& .trail-stage[data-state="current"]': { color: 'text.primary', fontWeight: 600 },
-  '& .trail-stage[data-state="current"] .trail-pip': {
-    borderColor: INFO_COLOR,
-    boxShadow: `inset 0 0 0 2px var(--stratakit-mui-palette-background-paper), inset 0 0 0 6px ${INFO_COLOR}`,
-  },
-  '& .trail-link': { width: 12, height: '1px', bgcolor: PIP_COLOR },
-  '@media (forced-colors: active)': {
-    '& .trail-stage[data-state="done"] .trail-pip': { bgcolor: 'Highlight', borderColor: 'Highlight' },
-    '& .trail-stage[data-state="done"] .trail-pip::after': { borderColor: 'HighlightText' },
-    '& .trail-stage[data-state="current"] .trail-pip': { borderColor: 'Highlight', boxShadow: 'none', bgcolor: 'Canvas', borderWidth: 3 },
-  },
-}
-
-/** Developed, merged, tested, done: how far a handed-off item is. The state is also in text, so color is not the only cue. */
-function HandoffTrail({ stages }: { stages: readonly HandoffStage[] }) {
-  return (
-    <Box role="img" aria-label={describeHandoffTrail(stages)} sx={trailSx}>
-      {stages.map((stage, index) => (
-        <Box key={stage.key} component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: '2px' }}>
-          {index > 0 ? <span className="trail-link" /> : null}
-          <span className="trail-stage" data-state={stage.state}>
-            <span className="trail-pip" />
-            {stage.label}
-          </span>
-        </Box>
-      ))}
-    </Box>
-  )
 }
 
 type AssignmentRowViewProps = {
@@ -213,7 +149,6 @@ const AssignmentRowView = memo(function AssignmentRowView({
   const editableItem = useMemo(() => ({ ...item, workItemUrl }), [item, workItemUrl])
   const editableFields = editable ? getEditableFields(editableItem) : []
   const step = getAssignmentCardStep(row, currentIterationName)
-  const trail = getHandoffTrail(row)
   const age = formatShortAge(item.recentActivityAt)
   const pullRequests = useMemo(() => getAssignmentPullRequests(openPullRequests, inboxPullRequests), [openPullRequests, inboxPullRequests])
   const repositories = new Set(pullRequests.map(({ summary }) => summary.repositoryName))
@@ -266,7 +201,6 @@ const AssignmentRowView = memo(function AssignmentRowView({
       <TableCell>
         <Box sx={{ display: 'grid', gap: 0.75, minWidth: 0 }}>
           {step ? <Box sx={{ '& > *': { mt: 0 } }}><DevelopmentCardStep step={step} /></Box> : null}
-          {trail ? <HandoffTrail stages={trail} /> : null}
           {pullRequests.map((pullRequest) => {
             const key = getPullRequestKey(pullRequest.summary)
             return (

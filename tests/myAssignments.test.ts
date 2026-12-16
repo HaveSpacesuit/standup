@@ -15,7 +15,7 @@ const {
   resolveViewer,
   trackGroupPins,
 } = await server.ssrLoadModule('/src/features/standup/utils/myAssignments.ts')
-const { getAssignmentCardStep, getHandoffTrail } = await server.ssrLoadModule('/src/features/standup/components/myAssignmentsDisplay.ts')
+const { getAssignmentCardStep } = await server.ssrLoadModule('/src/features/standup/components/myAssignmentsDisplay.ts')
 const { getPreviousSprint } = await server.ssrLoadModule('/src/features/standup/utils/sprintLens.ts')
 const { buildDoneItemsEverAssignedToMeWiql } = await server.ssrLoadModule('/src/ado/wiql.ts')
 const { buildTeamMemberLookup } = await server.ssrLoadModule('/src/ado/assigneeResolver.ts')
@@ -230,7 +230,7 @@ test('sprint effort splits into done, in review, with QA and open for the curren
   assert.deepEqual(getSprintEffortSegments(rows, SPRINT), { done: 3, review: 2, withQa: 4, open: 6, total: 15 })
 })
 
-test('a handed-off item keeps its blocker or names who has it, and its trail follows the item to Done', () => {
+test('a handed-off item keeps its blocker or names who has it', () => {
   const asMember = viewerOf('Ada Lovelace')
   const qa = { displayName: 'Quinn Tester', uniqueName: 'quinn@example.com' }
   const handed = (overrides: Partial<WorkItemSummary> & { id: number }) => getAssignmentRows(
@@ -239,25 +239,20 @@ test('a handed-off item keeps its blocker or names who has it, and its trail fol
     { ...options, workItemAssignees: { [overrides.id]: { kind: 'team-member', label: 'Ada Lovelace' } } },
   )[0]
   const step = (row: unknown) => getAssignmentCardStep(row, SPRINT)
-  const stages = (row: unknown) => getHandoffTrail(row)?.map((stage: { label: string; state: string }) => `${stage.label} (${stage.state})`)
 
   const testing = handed({ id: 1 })
   assert.equal(step(testing)?.text, 'In testing')
   assert.equal(step(testing)?.tone, 'neutral')
-  assert.deepEqual(stages(testing), ['Developed (done)', 'Merged (done)', 'Testing (current)', 'Done (todo)'])
 
   const waitingForBuild = handed({ id: 2, state: 'Ready to build' })
   assert.equal(step(waitingForBuild)?.text, 'Waiting for the next build')
-  assert.deepEqual(stages(waitingForBuild), ['Developed (done)', 'Merged (done)', 'Testing (todo)', 'Done (todo)'])
 
   const stillMerging = handed({ id: 3, status: 'Active', state: 'Active', activePullRequests: [pullRequest()] })
   assert.equal(step(stillMerging)?.text, 'Handed off')
-  assert.deepEqual(stages(stillMerging), ['Developed (done)', 'Merged (current)', 'Testing (todo)', 'Done (todo)'])
 
   const blocked = handed({ id: 4, status: 'Blocked', state: 'On hold' })
   assert.equal(step(blocked)?.tone, 'critical')
   assert.deepEqual(step(blocked)?.owner, { kind: 'person', identity: qa })
-  assert.equal(getHandoffTrail(getAssignmentRows([item({ id: 5 })], viewer, options)[0]), null, 'only handed-off rows have a trail')
 })
 
 test('the card step names QA, a planned sprint, and a missing pull request without guessing it was merged', () => {
@@ -272,26 +267,9 @@ test('the card step names QA, a planned sprint, and a missing pull request witho
   assert.equal(step(item({ id: 8, activePullRequests: [pullRequest()] })), null)
 })
 
-test('an item whose only pull request is an unpublished draft is not told to open one, nor taken to be merged', () => {
-  const asMember = viewerOf('Ada Lovelace')
-  const qa = { displayName: 'Quinn Tester', uniqueName: 'quinn@example.com' }
+test('an item whose only pull request is an unpublished draft is not told to open one', () => {
   const [mine] = getAssignmentRows([item({ id: 1 })], viewer, options)
   assert.equal(getAssignmentCardStep({ ...mine, draftPullRequestCount: 1 }, SPRINT), null)
-
-  const [handed] = getAssignmentRows(
-    [item({ id: 2, assignedTo: qa, status: 'Review', state: 'Available for testing' })],
-    asMember,
-    { ...options, workItemAssignees: { 2: { kind: 'team-member', label: 'Ada Lovelace' } } },
-  )
-  const [handedActive] = getAssignmentRows(
-    [item({ id: 3, assignedTo: qa, status: 'Active', state: 'Active' })],
-    asMember,
-    { ...options, workItemAssignees: { 3: { kind: 'team-member', label: 'Ada Lovelace' } } },
-  )
-  const merged = (row: unknown) => getHandoffTrail(row)?.find((stage: { key: string }) => stage.key === 'merged')?.state
-  assert.equal(merged(handedActive), 'done')
-  assert.equal(merged({ ...handedActive, draftPullRequestCount: 1 }), 'current')
-  assert.equal(merged({ ...handed, draftPullRequestCount: 1 }), 'done', 'an item already in testing was merged')
 })
 
 test('an edited row stays in its group until the next refresh, and its pending move names where it goes', () => {
