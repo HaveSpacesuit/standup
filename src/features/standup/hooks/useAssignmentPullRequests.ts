@@ -34,6 +34,8 @@ type UseAssignmentPullRequestsOptions = {
   reloadKey: number | null
   /** Refreshes the board, which decides what the page lists as open, after an action changes it. */
   onBoardRefresh: () => void
+  /** Counts the page's own refreshes, for a page that has no board refresh to follow: from 1 up, each read skips the engine's cache. */
+  refreshNonce?: number
 }
 
 /**
@@ -41,7 +43,7 @@ type UseAssignmentPullRequestsOptions = {
  * queue or re-run its validations, publish it, complete it. An action reads just its pull request again, so the rest
  * of the list stays in place.
  */
-export function useAssignmentPullRequests({ queryEngine, team, enabled, reloadKey, onBoardRefresh }: UseAssignmentPullRequestsOptions) {
+export function useAssignmentPullRequests({ queryEngine, team, enabled, reloadKey, onBoardRefresh, refreshNonce = 0 }: UseAssignmentPullRequestsOptions) {
   const [stored, setStored] = useState<StoredInbox | null>(null)
   const [attempt, setAttempt] = useState(0)
   const [reloading, setReloading] = useState<ReadonlyMap<string, number>>(() => new Map())
@@ -64,7 +66,7 @@ export function useAssignmentPullRequests({ queryEngine, team, enabled, reloadKe
     // A reload keeps the pull requests on screen; a different team starts empty.
     const resultFrom = (current: StoredInbox | null) => (current?.scope === scope ? current.result : null)
     setStored((current) => ({ scope, status: 'loading', result: resultFrom(current), error: null }))
-    queryEngine.getTeamPullRequestInbox(team, controller.signal)
+    queryEngine.getTeamPullRequestInbox(team, controller.signal, { forceRefresh: refreshNonce > 0 })
       .then((result) => {
         if (!controller.signal.aborted) {
           setStored({ scope, status: 'ready', result, error: null })
@@ -84,7 +86,7 @@ export function useAssignmentPullRequests({ queryEngine, team, enabled, reloadKe
       })
 
     return () => controller.abort()
-  }, [queryEngine, team, scope, reloadKey, attempt])
+  }, [queryEngine, team, scope, reloadKey, attempt, refreshNonce])
 
   const current = scope && stored?.scope === scope ? stored : null
   const result = current?.result ?? null
@@ -171,6 +173,9 @@ export function useAssignmentPullRequests({ queryEngine, team, enabled, reloadKe
     currentUserId,
     /** Nothing has been read yet. */
     loading: current?.status === 'loading' && result === null,
+    /** A read is under way, whether or not the pull requests on screen came from an earlier one. */
+    reading: current?.status === 'loading',
+    syncedAt: result?.syncedAt ?? null,
     error: current?.error ?? null,
     retry,
     reloadingKeys,

@@ -184,6 +184,20 @@ test('global preferences, PAT, team edits and reorder stay local until Save; all
   }
 })
 
+test('start on the Inbox is a draft until Save, then travels with the saved settings', () => {
+  const saved: any[] = []
+  const ui = setup({ startOnInbox: false, onSaveSettings: (draft: any) => saved.push(draft) })
+  ui.tab('display')
+  const startOnInbox = () => ui.node(node => node.type === 'Switch' && node.props.slotProps?.input?.['aria-describedby'] === 'settings-start-on-inbox-help')
+  assert.equal(startOnInbox().props.checked, false)
+  startOnInbox().props.onChange(null, true)
+  assert.equal(startOnInbox().props.checked, true)
+  assert.deepEqual(saved, [])
+  ui.click('Save')
+  assert.equal(saved.length, 1)
+  assert.equal(saved[0].startOnInbox, true)
+})
+
 test('global Save commits valid drafts including un-staged editor changes; clearing PAT waits for Save', () => {
   const ui = setup()
   ui.click('Clear PAT')

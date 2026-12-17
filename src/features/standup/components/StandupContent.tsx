@@ -2,6 +2,7 @@ import { Alert, Box } from '@mui/material'
 import { useEffect, useState, type ComponentProps, type ReactNode } from 'react'
 import type { AppView } from '../hooks/useAppNavigation'
 import { BacklogPage } from '../pages/BacklogPage'
+import { InboxPage } from '../pages/InboxPage'
 import { MyAssignmentsPage } from '../pages/MyAssignmentsPage'
 import { QualityAssurancePage } from '../pages/QualityAssurancePage'
 import { TeamAssignmentsPage } from '../pages/TeamAssignmentsPage'
@@ -19,6 +20,7 @@ type QueriesPageProps = ComponentProps<typeof QueriesPage>
 type StandupContentProps = {
   activeView: AppView
   teamProfilesUnreadable?: boolean
+  inboxPageProps: ComponentProps<typeof InboxPage>
   myAssignmentsPageProps: ComponentProps<typeof MyAssignmentsPage>
   teamAssignmentsPageProps: TeamAssignmentsPageProps
   qualityAssurancePageProps: QualityAssurancePageProps
@@ -44,6 +46,7 @@ function RetainedPage({ active, resetKey, children }: { active: boolean; resetKe
 export function StandupContent({
   activeView,
   teamProfilesUnreadable,
+  inboxPageProps,
   myAssignmentsPageProps,
   teamAssignmentsPageProps,
   qualityAssurancePageProps,
@@ -64,7 +67,9 @@ export function StandupContent({
         </Alert>
       ) : null}
       <ContentErrorBoundary resetKey={`${activeView}:${teamAssignmentsPageProps.selectedTeamId}`}>
-        {activeView === 'assignments' ? (
+        {activeView === 'inbox' ? (
+          <InboxPage key={inboxPageProps.selectedTeamId} {...inboxPageProps} />
+        ) : activeView === 'assignments' ? (
           <MyAssignmentsPage key={myAssignmentsPageProps.selectedTeamId} {...myAssignmentsPageProps} />
         ) : activeView === 'development' ? (
           <TeamAssignmentsPage {...teamAssignmentsPageProps} />

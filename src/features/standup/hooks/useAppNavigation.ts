@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useState, type RefObject } from 'react'
-import { loadLastPage, loadRememberLastView, saveLastPage } from '../utils/lastViews'
+import { loadLastPage, loadRememberLastView, loadStartOnInbox, saveLastPage } from '../utils/lastViews'
 
-export type AppView = 'assignments' | 'development' | 'qa-activity' | 'triage' | 'backlog' | 'queries' | 'tests' | 'pipelines' | 'pull-requests'
+export type AppView = 'inbox' | 'assignments' | 'development' | 'qa-activity' | 'triage' | 'backlog' | 'queries' | 'tests' | 'pipelines' | 'pull-requests'
 
 const APP_TITLE = 'ADO Team Explorer'
 
 // The page names the navigation rail shows; typed per view so a new page can't ship without a window title.
 const APP_VIEW_LABELS: Record<AppView, string> = {
+  inbox: 'Inbox',
   assignments: 'My assignments',
   development: 'Development',
   'qa-activity': 'Quality Assurance',
@@ -37,8 +38,14 @@ type UseAppNavigationResult = {
 }
 
 function getViewFromHash(hash: string): AppView {
-  if (!hash && loadRememberLastView()) {
-    return loadLastPage() ?? 'development'
+  if (!hash) {
+    // The Inbox is where everyone lands unless they chose to reopen the last page.
+    if (loadStartOnInbox() || !loadRememberLastView()) return 'inbox'
+    return loadLastPage() ?? 'inbox'
+  }
+
+  if (hash === '#inbox') {
+    return 'inbox'
   }
 
   if (hash === '#assignments') {
@@ -70,11 +77,11 @@ function getViewFromHash(hash: string): AppView {
     return 'triage'
   }
 
-  if (hash === '#development' || !hash) {
+  if (hash === '#development') {
     return 'development'
   }
 
-  return 'development'
+  return 'inbox'
 }
 
 /** Tracks the URL-hash-driven active page, independent of the rest of the navigation
@@ -86,7 +93,7 @@ export function useActiveAppView(): AppView {
     const handleHashChange = () => {
       const view = getViewFromHash(window.location.hash)
       // Give both navigation readers the same explicit route after restoring a saved page.
-      if (!window.location.hash && loadRememberLastView() && loadLastPage()) {
+      if (!window.location.hash && !loadStartOnInbox() && loadRememberLastView() && loadLastPage()) {
         window.history.replaceState(window.history.state, '', `#${view}`)
       }
       setActiveView(view)

@@ -26,6 +26,7 @@ import { AppTooltip as Tooltip } from './AppTooltip'
 import { Icon } from '@stratakit/mui'
 import { unstable_NavigationRail as NavigationRail } from '@stratakit/structures'
 import svgDeveloper from '@stratakit/icons/developer.svg'
+import svgInbox from '@stratakit/icons/inbox.svg'
 import svgUser from '@stratakit/icons/user.svg'
 import svgGitMerge from '@stratakit/icons/git-merge.svg'
 import svgInspection from '@stratakit/icons/inspection.svg'
@@ -68,6 +69,7 @@ type AppNavigationRailProps = {
   activeView: AppView
   colorScheme: 'light' | 'dark'
   rememberLastView: boolean
+  startOnInbox: boolean
   autoRefresh?: AutoRefreshOptions
   autoRefreshError?: string | null
   patConfigured: boolean
@@ -82,6 +84,7 @@ type AppNavigationRailProps = {
 type SettingsTab = 'azure-devops' | 'teams' | 'display'
 
 const REMEMBER_LAST_VIEW_HELP_ID = 'settings-remember-last-view-help'
+const START_ON_INBOX_HELP_ID = 'settings-start-on-inbox-help'
 
 const EMPTY_TEAM_PROFILE_FIELDS = {
   orgName: '',
@@ -118,6 +121,7 @@ export function AppNavigationRail({
   activeView,
   colorScheme,
   rememberLastView,
+  startOnInbox,
   autoRefresh = DEFAULT_AUTO_REFRESH,
   autoRefreshError = null,
   patConfigured,
@@ -142,6 +146,7 @@ export function AppNavigationRail({
   const [draftTeamProfiles, setDraftTeamProfiles] = useState(teamProfiles)
   const [draftColorScheme, setDraftColorScheme] = useState(colorScheme)
   const [draftRememberLastView, setDraftRememberLastView] = useState(rememberLastView)
+  const [draftStartOnInbox, setDraftStartOnInbox] = useState(startOnInbox)
   const [draftAutoRefresh, setDraftAutoRefresh] = useState(autoRefresh)
   const [draftRefreshMinutes, setDraftRefreshMinutes] = useState(String(autoRefresh.minutes))
   const [isTeamDirty, setIsTeamDirty] = useState(false)
@@ -160,6 +165,7 @@ export function AppNavigationRail({
     setDraftTeamProfiles(teamProfiles)
     setDraftColorScheme(colorScheme)
     setDraftRememberLastView(rememberLastView)
+    setDraftStartOnInbox(startOnInbox)
     setDraftAutoRefresh(autoRefresh)
     setDraftRefreshMinutes(String(autoRefresh.minutes))
     setDraftImports({})
@@ -436,6 +442,7 @@ export function AppNavigationRail({
         imports: pendingImports,
         selectedTeamId,
         rememberLastView: draftRememberLastView,
+        startOnInbox: draftStartOnInbox,
         autoRefresh: nextAutoRefresh,
         colorScheme: draftColorScheme !== colorScheme ? draftColorScheme : undefined,
         pat: isPatCleared && patConfigured ? null : trimmedPat !== patValue && trimmedPat ? trimmedPat : undefined,
@@ -472,6 +479,15 @@ export function AppNavigationRail({
 
       <NavigationRail.Content>
         <NavigationRail.List>
+          <NavigationRail.ListItem>
+            <NavigationRail.Anchor
+              href="#inbox"
+              label="Inbox"
+              icon={`${svgInbox}#icon-large`}
+              active={activeView === 'inbox'}
+              style={{inlineSize: 'unset'}}
+            />
+          </NavigationRail.ListItem>
           <NavigationRail.ListItem>
             <NavigationRail.Anchor
               href="#assignments"
@@ -1009,7 +1025,24 @@ export function AppNavigationRail({
                     label={<Typography variant="body-sm">Remember last page and view</Typography>}
                   />
                   <Typography id={REMEMBER_LAST_VIEW_HELP_ID} variant="body-sm" color="text.secondary" sx={{ mt: 0.5 }}>
-                    When opening the site without a page route, return to your last page. Also reopen each page on its last view, such as Sprint, Flow, Inbox, Map, or Calendar. Explicit page routes take precedence. When off, the site defaults to Development and pages open on Developers, Testers, Table, List, and Rows.
+                    When opening the site without a page route, return to your last page. Also reopen each page on its last view, such as Sprint, Flow, Inbox, Map, or Calendar. Explicit page routes take precedence. When off, the site opens on the Inbox and pages open on Developers, Testers, Table, List, and Rows.
+                  </Typography>
+                </Box>
+                <Box>
+                  <FormControlLabel
+                    sx={{ m: 0 }}
+                    control={(
+                      <Switch
+                        size="small"
+                        checked={draftStartOnInbox}
+                        onChange={(_event, checked) => setDraftStartOnInbox(checked)}
+                        slotProps={{ input: { 'aria-describedby': START_ON_INBOX_HELP_ID } }}
+                      />
+                    )}
+                    label={<Typography variant="body-sm">Start on the Inbox</Typography>}
+                  />
+                  <Typography id={START_ON_INBOX_HELP_ID} variant="body-sm" color="text.secondary" sx={{ mt: 0.5 }}>
+                    When opening the site without a page route, always land on the Inbox, even when the last page is remembered. Also available from the Inbox's Customize dialog.
                   </Typography>
                 </Box>
                 <AutoRefreshSettings

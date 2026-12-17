@@ -30,6 +30,13 @@ function readVisit(teamId: string): StoredVisit | null {
   }
 }
 
+const getBaseline = (stored: StoredVisit | null, day: string) => stored?.day === day ? stored.baseline : stored?.lastSeen ?? null
+
+/** What `recordTriageVisit` would return now, without noting a visit, so the Inbox can count what is new without using it up. */
+export function peekTriageVisit(teamId: string, now = Date.now()): number | null {
+  return getBaseline(readVisit(teamId), dayKey(now))
+}
+
 /**
  * Notes that the team's Triage page is open now and returns when the previous visit was, for the Inbox's "New since your
  * last visit". Visits count by day: every visit on the same day returns the same answer, the last time Triage was open on
@@ -39,7 +46,7 @@ function readVisit(teamId: string): StoredVisit | null {
 export function recordTriageVisit(teamId: string, now = Date.now()): number | null {
   const stored = readVisit(teamId)
   const day = dayKey(now)
-  const baseline = stored?.day === day ? stored.baseline : stored?.lastSeen ?? null
+  const baseline = getBaseline(stored, day)
   try {
     localStorage.setItem(triageVisitStorageKey(teamId), JSON.stringify({ day, lastSeen: now, baseline } satisfies StoredVisit))
   } catch {

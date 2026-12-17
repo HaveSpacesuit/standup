@@ -64,7 +64,19 @@ type UseBoardViewModelArgs = {
   assignmentOptionsByTeam?: Record<string, AssignmentOptions>
   assignmentCardHighlightOptions?: CardHighlightOptions
   triageSettingsByTeam?: Record<string, TriageSettings>
+  /** What the Inbox needs while it is the open page. Absent, it needs the board and nothing else. */
+  inboxSources?: InboxDataSources
 }
+
+/** Which of the data the app loads for other pages the Inbox's turned-on sources read. */
+export type InboxDataSources = {
+  /** My pull requests or Sprint at risk is on, so the Development board is read. */
+  board: boolean
+  /** Triage is on, so the triage queue is read. */
+  triage: boolean
+}
+
+const DEFAULT_INBOX_DATA_SOURCES: InboxDataSources = { board: true, triage: false }
 
 type UseBoardViewModelResult = {
   /** Shared Azure DevOps engine used by all pages for data loading, preview, and edits. */
@@ -183,6 +195,7 @@ export function useBoardViewModel({
   assignmentOptionsByTeam,
   assignmentCardHighlightOptions,
   triageSettingsByTeam,
+  inboxSources = DEFAULT_INBOX_DATA_SOURCES,
 }: UseBoardViewModelArgs): UseBoardViewModelResult {
   const [developmentReloadNonce, setDevelopmentReloadNonce] = useState(0)
   const [qaReloadNonce, setQaReloadNonce] = useState(0)
@@ -235,8 +248,10 @@ export function useBoardViewModel({
     selectedTeam: effectiveTeam,
     reloadNonce: iterationsReloadNonce,
   })
-  // The PR inbox loads its own repository data; do not also load the Development board and its histories.
-  const scopedQueryEngine = activeView === 'pull-requests' || teamIterationsLoading || teamMetadataIterationsError ? null : dataQueryEngine
+  // The PR inbox loads its own repository data; do not also load the Development board and its histories. The Inbox page
+  // does the same until a source that reads the board is on.
+  const boardUnused = activeView === 'pull-requests' || (activeView === 'inbox' && !inboxSources.board)
+  const scopedQueryEngine = boardUnused || teamIterationsLoading || teamMetadataIterationsError ? null : dataQueryEngine
 
   const {
     selectedAssignmentIterationPaths,
@@ -368,6 +383,8 @@ export function useBoardViewModel({
   })
 
   const triageSettings = triageSettingsByTeam?.[effectiveTeam.id]
+  // The Inbox reads the queue only while Triage is on there.
+  const triageActive = activeView === 'triage' || (activeView === 'inbox' && inboxSources.triage)
   // Only the options that pick the queue's items reach the loader, keyed by value, so excluded paths that are off and
   // display options such as the age flag do not reload the queue.
   const triageQueryKey = JSON.stringify(getTriageQueryOptions(triageSettings?.options ?? DEFAULT_TRIAGE_OPTIONS))
@@ -377,7 +394,7 @@ export function useBoardViewModel({
     adoQueryEngine: dataQueryEngine,
     selectedTeam: effectiveTeam,
     options: triageOptions,
-    enabled: activeView === 'triage' && !triageSettings?.error,
+    enabled: triageActive && !triageSettings?.error,
     reloadNonce: triageReloadNonce,
   })
   const triageSimilarOptions = triageSettings?.options.similarItems ?? DEFAULT_TRIAGE_OPTIONS.similarItems
@@ -574,6 +591,15 @@ export function useBoardViewModel({
       return
     }
 
+    if (activeView === 'inbox') {
+      if (inboxSources.triage) {
+        adoQueryEngine.clearTriageDataCache(selectedTeam.id)
+        setTriageReloadNonce((current) => current + 1)
+      }
+      // Without a board source there is nothing else here to reload.
+      if (!inboxSources.board) return
+    }
+
     if (activeView === 'tests' || activeView === 'pipelines' || activeView === 'pull-requests') return
 
     if (assignmentOptionsByTeam?.[selectedTeam.id]?.includeQaTestersInStandup) {
@@ -670,7 +696,7 @@ export function useBoardViewModel({
 
   const isTeamDataLoading = teamIterationsLoading || membersLoading || workItemsLoading || pullRequestBoardItemsLoading || assigneesLoading
   const { syncedAt: teamDataSyncedAt, markRefreshRequested: markTeamDataRefreshRequested } = useTeamDataSyncedAt({
-    teamId: activeView === 'pull-requests' ? '' : selectedTeam?.id ?? '',
+    teamId: boardUnused ? '' : selectedTeam?.id ?? '',
     isLoading: isTeamDataLoading,
     failed: Boolean(teamIterationsError || membersError || workItemsError),
   })
@@ -693,7 +719,7 @@ export function useBoardViewModel({
   useAutoRefresh({
     options: autoRefresh,
     // A close-out reloads once it finishes; a refresh partway through would show half-moved lanes.
-    active: activeView !== 'tests' && activeView !== 'pipelines' && activeView !== 'queries' && activeView !== 'pull-requests' && Boolean(pat && selectedTeam) && (activeView !== 'triage' || (hasTriageRules(triageOptions) && !triageSettings?.error)) && !sprintCloseout.running,
+    active: activeView !== 'tests' && activeView !== 'pipelines' && activeView !== 'queries' && activeView !== 'pull-requests' && !(activeView === 'inbox' && !inboxSources.board) && Boolean(pat && selectedTeam) && (activeView !== 'triage' || (hasTriageRules(triageOptions) && !triageSettings?.error)) && !sprintCloseout.running,
     scope: `${activeView}:${activeView === 'triage' ? triageScope : selectedTeamId}`,
     syncedAt: activeView === 'triage' ? triageSyncedAt : activeView === 'backlog' ? backlogSyncedAt : activeView === 'qa-activity' ? qaSyncedAt : teamDataSyncedAt,
     isLoading: activeView === 'triage' ? triageLoading : activeView === 'backlog' ? backlogBugsLoading : activeView === 'qa-activity' ? teamIterationsLoading || qaBucketsLoading || qaAttention.loading : isTeamDataLoading,

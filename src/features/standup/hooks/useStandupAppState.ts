@@ -23,7 +23,7 @@ import {
 } from '../utils/assignmentOptions'
 import type { BacklogOptions } from '../utils/backlogOptions'
 import { backlogOptionsStorageKey, parseStoredBacklogOptions, serializeBacklogOptions } from '../utils/backlogOptions'
-import { REMEMBER_LAST_VIEW_STORAGE_KEY, loadRememberLastView, saveRememberLastView } from '../utils/lastViews'
+import { REMEMBER_LAST_VIEW_STORAGE_KEY, START_ON_INBOX_STORAGE_KEY, loadRememberLastView, loadStartOnInbox, saveRememberLastView, saveStartOnInbox } from '../utils/lastViews'
 import { AUTO_REFRESH_STORAGE_KEY, DEFAULT_AUTO_REFRESH, isValidRefreshMinutes, loadAutoRefresh, saveAutoRefresh, type AutoRefreshOptions } from '../utils/autoRefresh'
 import type { QaOptions } from '../utils/qaOptions'
 import { parseStoredQaOptionsWithRecovery, qaOptionsStorageKey, serializeQaOptions } from '../utils/qaOptions'
@@ -39,6 +39,7 @@ export type GlobalSettingsDraft = {
   imports: TeamDataExport[]
   selectedTeamId: string
   rememberLastView: boolean
+  startOnInbox: boolean
   autoRefresh: AutoRefreshOptions
   colorScheme?: 'light' | 'dark'
   pat?: string | null
@@ -63,6 +64,7 @@ type UseStandupAppStateResult = {
   triageSettingsByTeam: Record<string, TriageSettings>
   setTriageOptionsForTeam: (teamId: string, next: TriageOptions) => void
   rememberLastView: boolean
+  startOnInbox: boolean
   autoRefresh: AutoRefreshOptions
   autoRefreshError: string | null
   setAutoRefreshPersisted: (next: AutoRefreshOptions) => boolean
@@ -76,6 +78,7 @@ type UseStandupAppStateResult = {
   setAssignmentOptionsForTeam: (teamId: string, next: AssignmentOptions | ((current: AssignmentOptions) => AssignmentOptions)) => void
   setBacklogOptionsForTeam: (teamId: string, next: BacklogOptions) => void
   setRememberLastViewPersisted: (next: boolean) => void
+  setStartOnInboxPersisted: (next: boolean) => void
   saveGlobalSettings: (draft: GlobalSettingsDraft) => GlobalSettingsCommit
 }
 
@@ -163,6 +166,7 @@ export function useStandupAppState(): UseStandupAppStateResult {
     Object.fromEntries(teamProfiles.map((team) => [team.id, loadTriageSettings(team.id)])),
   )
   const [rememberLastView, setRememberLastView] = useState(loadRememberLastView)
+  const [startOnInbox, setStartOnInbox] = useState(loadStartOnInbox)
   const [storedAutoRefresh] = useState(() => {
     try {
       return { options: loadAutoRefresh(), error: null }
@@ -272,6 +276,11 @@ export function useStandupAppState(): UseStandupAppStateResult {
     setRememberLastView(next)
   }
 
+  const setStartOnInboxPersisted = (next: boolean) => {
+    saveStartOnInbox(next)
+    setStartOnInbox(next)
+  }
+
   const setTriageOptionsForTeam = (teamId: string, next: TriageOptions) => {
     try {
       const options = parseTriageOptions(next)
@@ -332,6 +341,7 @@ export function useStandupAppState(): UseStandupAppStateResult {
     }
     if (selectedTeamId !== draft.selectedTeamId) write(SELECTED_TEAM_STORAGE_KEY, selectedTeamId)
     if (draft.rememberLastView !== rememberLastView) write(REMEMBER_LAST_VIEW_STORAGE_KEY, String(draft.rememberLastView))
+    if (draft.startOnInbox !== startOnInbox) write(START_ON_INBOX_STORAGE_KEY, String(draft.startOnInbox))
     if (draft.autoRefresh.enabled !== autoRefresh.enabled || draft.autoRefresh.minutes !== autoRefresh.minutes) {
       write(AUTO_REFRESH_STORAGE_KEY, JSON.stringify(draft.autoRefresh))
     }
@@ -396,6 +406,7 @@ export function useStandupAppState(): UseStandupAppStateResult {
       ...Object.fromEntries(imports.map((data) => [data.teamProfile.id, { options: data.triageOptions, error: null }])),
     }))
     setRememberLastView(draft.rememberLastView)
+    setStartOnInbox(draft.startOnInbox)
     if (draft.autoRefresh.enabled !== autoRefresh.enabled || draft.autoRefresh.minutes !== autoRefresh.minutes) {
       setAutoRefresh(draft.autoRefresh)
       setAutoRefreshError(null)
@@ -421,6 +432,7 @@ export function useStandupAppState(): UseStandupAppStateResult {
     triageSettingsByTeam,
     setTriageOptionsForTeam,
     rememberLastView,
+    startOnInbox,
     autoRefresh,
     autoRefreshError,
     setAutoRefreshPersisted,
@@ -434,6 +446,7 @@ export function useStandupAppState(): UseStandupAppStateResult {
     setAssignmentOptionsForTeam,
     setBacklogOptionsForTeam,
     setRememberLastViewPersisted,
+    setStartOnInboxPersisted,
     saveGlobalSettings,
   }
 }

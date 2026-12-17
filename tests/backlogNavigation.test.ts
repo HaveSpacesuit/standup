@@ -100,10 +100,11 @@ test('the initial window title and favicon use the ADO Team Explorer branding', 
   }
 })
 
-test('the navigation rail leads with My assignments and places team pull requests between Queries and Backlog', () => {
+test('the navigation rail leads with the Inbox, then My assignments, and places team pull requests between Queries and Backlog', () => {
   assert.deepEqual(
     renderNavigationAnchors('development').map(({ label, href }) => [label, href]),
     [
+      ['Inbox', '#inbox'],
       ['My assignments', '#assignments'],
       ['Development', '#development'],
       ['Quality Assurance', '#qa-activity'],

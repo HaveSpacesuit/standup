@@ -39,13 +39,16 @@ const {
   ASSIGNMENTS_COLLAPSED_GROUPS_STORAGE_KEY,
   ASSIGNMENTS_DONE_WINDOW_STORAGE_KEY,
   REMEMBER_LAST_VIEW_STORAGE_KEY,
+  START_ON_INBOX_STORAGE_KEY,
   LAST_PAGE_STORAGE_KEY,
   loadAssignmentsCollapsedGroups,
   loadAssignmentsDoneWindow,
   loadLastPage,
+  loadStartOnInbox,
   saveAssignmentsCollapsedGroups,
   saveAssignmentsDoneWindow,
   saveLastPage,
+  saveStartOnInbox,
   lastViewStorageKey,
   loadLastView,
   loadRememberLastView,
@@ -75,6 +78,15 @@ test('remember last view is off until it is turned on, and the choice persists',
   assert.equal(loadRememberLastView(), false)
 })
 
+test('start on the Inbox is off until it is turned on, and the choice persists', () => {
+  assert.equal(loadStartOnInbox(), false)
+  saveStartOnInbox(true)
+  assert.equal(storage.get(START_ON_INBOX_STORAGE_KEY), 'true')
+  assert.equal(loadStartOnInbox(), true)
+  saveStartOnInbox(false)
+  assert.equal(loadStartOnInbox(), false)
+})
+
 test('each page saves its own last view, and unknown saved views are ignored', () => {
   assert.equal(loadLastView('development', DEVELOPMENT_VIEWS), null)
   saveLastView('development', 'sprint')
@@ -99,11 +111,13 @@ test('unavailable storage never breaks loading or saving', () => {
   assert.doesNotThrow(() => saveRememberLastView(true))
   assert.doesNotThrow(() => saveLastView('qa-activity', 'flow'))
   assert.doesNotThrow(() => saveLastPage('tests'))
+  assert.equal(loadStartOnInbox(), false)
+  assert.doesNotThrow(() => saveStartOnInbox(true))
 })
 
 test('last page validates saved routes and round-trips independently of each page view', () => {
   assert.equal(loadLastPage(), null)
-  for (const page of ['assignments', 'development', 'qa-activity', 'triage', 'queries', 'backlog', 'tests', 'pipelines', 'pull-requests']) {
+  for (const page of ['inbox', 'assignments', 'development', 'qa-activity', 'triage', 'queries', 'backlog', 'tests', 'pipelines', 'pull-requests']) {
     saveLastPage(page)
     assert.equal(loadLastPage(), page)
   }
@@ -129,7 +143,7 @@ async function renderPages(t: { after: (fn: () => unknown) => void }) {
   }
 }
 
-for (const page of ['assignments', 'development', 'qa-activity', 'triage', 'queries', 'backlog', 'tests', 'pipelines']) {
+for (const page of ['inbox', 'assignments', 'development', 'qa-activity', 'triage', 'queries', 'backlog', 'tests', 'pipelines']) {
   test(`opening without a route restores ${page} for both navigation readers when enabled`, async (t) => {
     saveRememberLastView(true)
     saveLastPage(page)
@@ -148,10 +162,10 @@ for (const page of ['assignments', 'development', 'qa-activity', 'triage', 'quer
   })
 }
 
-test('disabled page restoration defaults to Development but still remembers later navigation', async (t) => {
+test('disabled page restoration defaults to the Inbox but still remembers later navigation', async (t) => {
   saveLastPage('tests')
   const navigation = await renderPages(t)
-  assert.deepEqual(navigation.pages, ['development', 'development'])
+  assert.deepEqual(navigation.pages, ['inbox', 'inbox'])
   assert.equal(dom.window.location.hash, '')
   await navigation.navigate('#backlog')
   assert.deepEqual(navigation.pages, ['backlog', 'backlog'])
@@ -160,25 +174,37 @@ test('disabled page restoration defaults to Development but still remembers late
   assert.equal(loadLastPage(), 'backlog', 'enabling does not discard the latest page')
 })
 
+test('start on the Inbox opens it over a remembered page, and an explicit route still wins', async (t) => {
+  saveRememberLastView(true)
+  saveStartOnInbox(true)
+  saveLastPage('tests')
+  const navigation = await renderPages(t)
+  assert.deepEqual(navigation.pages, ['inbox', 'inbox'])
+  assert.equal(dom.window.location.hash, '', 'the route is not rewritten to the remembered page')
+  await navigation.navigate('#backlog')
+  assert.deepEqual(navigation.pages, ['backlog', 'backlog'])
+  assert.equal(loadLastPage(), 'backlog')
+})
+
 for (const saved of [null, 'retired-page']) {
-  test(`missing or invalid saved page (${saved}) defaults to Development`, async (t) => {
+  test(`missing or invalid saved page (${saved}) defaults to the Inbox`, async (t) => {
     saveRememberLastView(true)
     if (saved) storage.set(LAST_PAGE_STORAGE_KEY, saved)
-    assert.deepEqual((await renderPages(t)).pages, ['development', 'development'])
+    assert.deepEqual((await renderPages(t)).pages, ['inbox', 'inbox'])
   })
 }
 
-test('an unknown explicit route keeps the existing Development fallback instead of restoring', async (t) => {
+test('an unknown explicit route falls back to the Inbox instead of restoring', async (t) => {
   saveRememberLastView(true)
   saveLastPage('tests')
   dom.window.history.replaceState(null, '', '/#unknown')
-  assert.deepEqual((await renderPages(t)).pages, ['development', 'development'])
+  assert.deepEqual((await renderPages(t)).pages, ['inbox', 'inbox'])
 })
 
 test('unavailable storage does not prevent navigation', async (t) => {
   storageThrows = true
   const navigation = await renderPages(t)
-  assert.deepEqual(navigation.pages, ['development', 'development'])
+  assert.deepEqual(navigation.pages, ['inbox', 'inbox'])
   await navigation.navigate('#tests')
   assert.deepEqual(navigation.pages, ['tests', 'tests'])
 })
@@ -239,7 +265,8 @@ test('the window title follows the selected team and active page, including a re
     ['#pull-requests', 'Pull requests'],
     ['#assignments', 'My assignments'],
     ['#qa-activity', 'Quality Assurance'],
-    ['#unknown', 'Development'],
+    ['#unknown', 'Inbox'],
+    ['#inbox', 'Inbox'],
     ['#queries', 'Queries'],
   ]) {
     dom.window.history.replaceState(null, '', `/${hash}`)

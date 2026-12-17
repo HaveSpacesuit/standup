@@ -53,10 +53,10 @@ export type AssignmentGroupKey = MoveGroup | StatusColumn
 export const ASSIGNMENT_GROUP_KEYS: readonly AssignmentGroupKey[] = [...MOVE_GROUPS, ...STATE_GROUPS]
 
 // Lower is more urgent. Anything above these waits on someone else, or on nothing at all.
-const URGENCY_BROKEN = 0
-const URGENCY_FEEDBACK = 1
-const URGENCY_READY = 2
-const URGENCY_UNPLANNED = 3
+export const URGENCY_BROKEN = 0
+export const URGENCY_FEEDBACK = 1
+export const URGENCY_READY = 2
+export const URGENCY_UNPLANNED = 3
 
 const QA_STATES: ReadonlySet<string> = new Set(['available for testing', 'ready to build'])
 

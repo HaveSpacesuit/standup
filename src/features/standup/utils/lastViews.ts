@@ -36,8 +36,20 @@ export function saveRememberLastView(rememberLastView: boolean): void {
   writeStoredValue(REMEMBER_LAST_VIEW_STORAGE_KEY, String(rememberLastView))
 }
 
+export const START_ON_INBOX_STORAGE_KEY = 'standup:start-on-inbox'
+
+/** Whether opening without a route lands on the Inbox, even when the last page is remembered. */
+export function loadStartOnInbox(): boolean {
+  return readStoredValue(START_ON_INBOX_STORAGE_KEY) === 'true'
+}
+
+export function saveStartOnInbox(startOnInbox: boolean): void {
+  writeStoredValue(START_ON_INBOX_STORAGE_KEY, String(startOnInbox))
+}
+
 // Keyed by every page, so tsc flags a new page that restoring would otherwise skip.
 const RESTORABLE_PAGES: Record<AppView, true> = {
+  inbox: true,
   assignments: true,
   development: true,
   'qa-activity': true,

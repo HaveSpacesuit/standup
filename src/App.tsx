@@ -1,4 +1,4 @@
-import { useRef } from 'react'
+import { useMemo, useRef } from 'react'
 import { Box } from '@mui/material'
 import { AppNavigationRail } from './features/standup/components/AppNavigationRail'
 import { PatEntryDialog } from './features/standup/components/PatEntryDialog'
@@ -7,6 +7,7 @@ import { WorkItemEditingProvider } from './features/standup/components/WorkItemE
 import { useAppNavigation } from './features/standup/hooks/useAppNavigation'
 import { useBacklogPageModel } from './features/standup/hooks/useBacklogPageModel'
 import { useBoardViewModel } from './features/standup/hooks/useBoardViewModel'
+import { useInboxPreferences } from './features/standup/hooks/useInboxPreferences'
 import { useQualityAssurancePageModel } from './features/standup/hooks/useQualityAssurancePageModel'
 import { useStandupAppState } from './features/standup/hooks/useStandupAppState'
 import type { GlobalSettingsDraft } from './features/standup/hooks/useStandupAppState'
@@ -15,6 +16,7 @@ import { buildPatCreationUrl, resolvePatOrganization } from './appSettings'
 import type { AssignmentOptions } from './features/standup/utils/assignmentOptions'
 import { createDefaultBacklogOptions } from './features/standup/utils/backlogOptions'
 import { DEFAULT_CARD_HIGHLIGHT_OPTIONS, type CardHighlightOptions } from './features/standup/utils/cardHighlightOptions'
+import { getEnabledInboxSources, inboxNeedsBoard } from './features/standup/utils/inboxPreferences'
 import type { QaOptions } from './features/standup/utils/qaOptions'
 import { createDefaultAssignmentOptions, createDefaultQaOptions } from './features/standup/utils/standupOptionDefaults'
 import { createDefaultTriageOptions } from './features/standup/utils/triageOptions'
@@ -30,6 +32,7 @@ function App({ colorScheme, onToggleColorScheme }: AppProps) {
   const qualityAssuranceQuickFilterInputRef = useRef<HTMLInputElement | null>(null)
   const backlogQuickFilterInputRef = useRef<HTMLInputElement | null>(null)
   const triageQuickFilterInputRef = useRef<HTMLInputElement | null>(null)
+  const inboxQuickFilterInputRef = useRef<HTMLInputElement | null>(null)
   const queriesQuickFilterInputRef = useRef<HTMLInputElement | null>(null)
   const pullRequestsQuickFilterInputRef = useRef<HTMLInputElement | null>(null)
   const pipelinesQuickFilterInputRef = useRef<HTMLInputElement | null>(null)
@@ -47,6 +50,8 @@ function App({ colorScheme, onToggleColorScheme }: AppProps) {
     triageSettingsByTeam,
     setTriageOptionsForTeam,
     rememberLastView,
+    startOnInbox,
+    setStartOnInboxPersisted,
     autoRefresh,
     autoRefreshError,
     saveGlobalSettings,
@@ -58,6 +63,13 @@ function App({ colorScheme, onToggleColorScheme }: AppProps) {
     setAssignmentOptionsForTeam,
     setBacklogOptionsForTeam,
   } = useStandupAppState()
+
+  const { preferences: inboxPreferences, update: updateInboxPreferences, reset: resetInboxPreferences } = useInboxPreferences()
+  const enabledInboxSources = useMemo(() => getEnabledInboxSources(inboxPreferences), [inboxPreferences])
+  const inboxSources = useMemo(
+    () => ({ board: inboxNeedsBoard(enabledInboxSources), triage: enabledInboxSources.includes('triage') }),
+    [enabledInboxSources],
+  )
 
   const {
     queryEngine,
@@ -145,6 +157,7 @@ function App({ colorScheme, onToggleColorScheme }: AppProps) {
     assignmentOptionsByTeam,
     assignmentCardHighlightOptions,
     triageSettingsByTeam,
+    inboxSources,
   })
 
   const qaOptions = qaOptionsByTeam[selectedTeamId] ?? createDefaultQaOptions()
@@ -223,6 +236,7 @@ function App({ colorScheme, onToggleColorScheme }: AppProps) {
     selectedMemberFilter,
     onMemberFilterChange,
     quickFilterInputRefs: {
+      inbox: inboxQuickFilterInputRef,
       assignments: assignmentsQuickFilterInputRef,
       development: quickFilterInputRef,
       'qa-activity': qualityAssuranceQuickFilterInputRef,
@@ -242,6 +256,7 @@ function App({ colorScheme, onToggleColorScheme }: AppProps) {
         activeView={activeView}
         colorScheme={colorScheme}
         rememberLastView={rememberLastView}
+        startOnInbox={startOnInbox}
         autoRefresh={autoRefresh}
         autoRefreshError={autoRefreshError}
         patConfigured={patConfigured}
@@ -259,6 +274,43 @@ function App({ colorScheme, onToggleColorScheme }: AppProps) {
         teamProfilesUnreadable={teamProfilesUnreadable}
         pipelinesPageProps={{ ...pipelinesPageProps, quickFilterInputRef: pipelinesQuickFilterInputRef }}
         testsPageProps={{ ...pipelinesPageProps, teamIterations }}
+        inboxPageProps={{
+          patConfigured,
+          queryEngine,
+          autoRefresh,
+          quickFilterInputRef: inboxQuickFilterInputRef,
+          teamOptions: teamProfiles,
+          selectedTeamId,
+          onTeamChange,
+          teamManagementUrl,
+          onRefresh,
+          isTeamDataLoading,
+          teamDataSyncedAt,
+          members,
+          membersError,
+          workItems: boardItems,
+          workItemsError,
+          workItemAssignees,
+          currentIterationName,
+          teamIterations,
+          teamIterationsError,
+          rolledOverItemIds,
+          preferences: inboxPreferences,
+          onPreferencesChange: updateInboxPreferences,
+          onResetPreferences: resetInboxPreferences,
+          startOnInbox,
+          onStartOnInboxChange: setStartOnInboxPersisted,
+          triage: {
+            result: triageResult,
+            isLoading: triageLoading,
+            error: triageError,
+            settingsError: triageSettingsByTeam[selectedTeamId]?.error ?? null,
+            options: triageSettingsByTeam[selectedTeamId]?.options ?? createDefaultTriageOptions(),
+          },
+          sprintForecast,
+          sprintRecovery,
+          pat: storedPatState?.pat ?? null,
+        }}
         myAssignmentsPageProps={{
           patConfigured,
           queryEngine,

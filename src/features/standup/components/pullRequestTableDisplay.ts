@@ -33,6 +33,9 @@ export type PullRequestChecksLine = {
   details: string[]
 }
 
+/** The step text of a pull request that has no reviewers yet. */
+export const ADD_REVIEWERS_STEP = 'Add reviewers'
+
 export type PullRequestTableStep = Pick<NextStep, 'tone' | 'iconHref' | 'text' | 'tooltip'> & {
   /** Who acts next, with any short context, shown under the step. */
   detail?: string
@@ -299,7 +302,7 @@ function resolveTableStep(pr: TeamPullRequest, currentUserId?: string): PullRequ
   }
   if (!isPullRequestReviewSatisfied(pr.summary)) {
     if (!pr.reviewers.length) {
-      return { tone: 'attention', iconHref: svgUserAdd, text: 'Add reviewers', detail: owner, queueChecks }
+      return { tone: 'attention', iconHref: svgUserAdd, text: ADD_REVIEWERS_STEP, detail: owner, queueChecks }
     }
     return fromBase(isReadyForCurrentUser(pr, currentUserId) ? 'You · review requested' : 'Reviewers')
   }

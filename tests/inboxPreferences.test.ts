@@ -1,0 +1,191 @@
+import assert from 'node:assert/strict'
+import { after, beforeEach, test } from 'node:test'
+import { createServer } from 'vite'
+
+const storage = new Map<string, string>()
+let storageThrows = false
+const storageDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+Object.defineProperty(globalThis, 'localStorage', {
+  configurable: true,
+  value: {
+    getItem: (key: string) => {
+      if (storageThrows) throw new Error('storage unavailable')
+      return storage.get(key) ?? null
+    },
+    setItem: (key: string, value: string) => {
+      if (storageThrows) throw new Error('quota exceeded')
+      storage.set(key, value)
+    },
+  },
+})
+
+const server = await createServer({ configFile: false, server: { middlewareMode: true, ws: false } })
+after(async () => {
+  await server.close()
+  if (storageDescriptor) Object.defineProperty(globalThis, 'localStorage', storageDescriptor)
+  else Reflect.deleteProperty(globalThis, 'localStorage')
+})
+const {
+  DEFAULT_INBOX_PREFERENCES,
+  INBOX_HIDDEN_STORAGE_KEY,
+  INBOX_PREFERENCES_STORAGE_KEY,
+  getEnabledInboxSources,
+  hideInboxItem,
+  inboxNeedsBoard,
+  isInboxItemHidden,
+  loadInboxHidden,
+  loadInboxPreferences,
+  moveInboxSource,
+  pruneInboxHidden,
+  restoreInboxItem,
+  saveInboxHidden,
+  saveInboxPreferences,
+  setInboxSourceEnabled,
+  setInboxTestAlert,
+  snoozeUntil,
+} = await server.ssrLoadModule('/src/features/standup/utils/inboxPreferences.ts')
+
+const DAY = 24 * 60 * 60 * 1000
+const NOW = new Date(2026, 4, 20, 22, 30).getTime()
+
+beforeEach(() => {
+  storage.clear()
+  storageThrows = false
+})
+
+test('only My pull requests and To review are on until the user turns on more', () => {
+  assert.deepEqual(getEnabledInboxSources(DEFAULT_INBOX_PREFERENCES), ['my-prs', 'to-review'])
+  assert.deepEqual(getEnabledInboxSources(loadInboxPreferences()), ['my-prs', 'to-review'])
+  assert.equal(DEFAULT_INBOX_PREFERENCES.enabled.tests, false, 'Test alerts is offered but off')
+})
+
+test('Test alerts starts with the statuses that need action, and the choice is remembered', () => {
+  assert.deepEqual(DEFAULT_INBOX_PREFERENCES.testAlerts, { sharp: true, fewer: true, below: true, stale: false })
+  const withStale = setInboxTestAlert(DEFAULT_INBOX_PREFERENCES, 'stale', true)
+  assert.equal(withStale.testAlerts.stale, true)
+  assert.equal(setInboxTestAlert(withStale, 'stale', true), withStale, 'choosing what is chosen changes nothing')
+  assert.equal(DEFAULT_INBOX_PREFERENCES.testAlerts.stale, false, 'the defaults are not changed')
+
+  saveInboxPreferences(setInboxTestAlert(withStale, 'below', false))
+  assert.deepEqual(loadInboxPreferences().testAlerts, { sharp: true, fewer: true, below: false, stale: true })
+
+  storage.set(INBOX_PREFERENCES_STORAGE_KEY, JSON.stringify({ testAlerts: { sharp: false, below: 'yes', retired: true } }))
+  assert.deepEqual(loadInboxPreferences().testAlerts, { sharp: false, fewer: true, below: true, stale: false }, 'a missing or invalid choice uses the default')
+  storage.set(INBOX_PREFERENCES_STORAGE_KEY, JSON.stringify({ enabled: { 'my-prs': true } }))
+  assert.deepEqual(loadInboxPreferences().testAlerts, DEFAULT_INBOX_PREFERENCES.testAlerts, 'preferences saved before Test alerts existed take the defaults')
+})
+
+test('a source can be turned on and off, and moved within the order', () => {
+  const withTriage = setInboxSourceEnabled(DEFAULT_INBOX_PREFERENCES, 'triage', true)
+  assert.deepEqual(getEnabledInboxSources(withTriage), ['my-prs', 'to-review', 'triage'])
+  assert.equal(setInboxSourceEnabled(withTriage, 'triage', true), withTriage, 'turning on what is on changes nothing')
+
+  const moved = moveInboxSource(withTriage, 'to-review', -1)
+  assert.deepEqual(getEnabledInboxSources(moved), ['to-review', 'my-prs', 'triage'])
+  assert.deepEqual(getEnabledInboxSources(moveInboxSource(moved, 'to-review', 1)), ['my-prs', 'to-review', 'triage'])
+  assert.equal(moveInboxSource(DEFAULT_INBOX_PREFERENCES, DEFAULT_INBOX_PREFERENCES.order[0], -1), DEFAULT_INBOX_PREFERENCES, 'the first source cannot move earlier')
+  const last = DEFAULT_INBOX_PREFERENCES.order.at(-1)
+  assert.equal(moveInboxSource(DEFAULT_INBOX_PREFERENCES, last, 1), DEFAULT_INBOX_PREFERENCES, 'the last source cannot move later')
+})
+
+test('the Development board is loaded only while a source that reads it is on', () => {
+  assert.equal(inboxNeedsBoard(['to-review', 'triage', 'queries', 'pipelines', 'tests']), false)
+  assert.equal(inboxNeedsBoard(['my-prs', 'to-review']), true)
+  assert.equal(inboxNeedsBoard(['sprint']), true)
+  assert.equal(inboxNeedsBoard([]), false)
+})
+
+test('preferences round-trip, and unknown, repeated or missing values fall back without breaking the page', () => {
+  const chosen = { ...setInboxSourceEnabled(DEFAULT_INBOX_PREFERENCES, 'pipelines', true), perSection: 10, layout: 'cards', suggestMore: false, introDismissed: true }
+  saveInboxPreferences(chosen)
+  assert.deepEqual(loadInboxPreferences(), chosen)
+
+  storage.set(INBOX_PREFERENCES_STORAGE_KEY, JSON.stringify({
+    enabled: { 'my-prs': false, retired: true, triage: 'yes' },
+    order: ['pipelines', 'pipelines', 'retired', 'my-prs'],
+    perSection: 7,
+    layout: 'wall',
+  }))
+  const loaded = loadInboxPreferences()
+  assert.equal(loaded.enabled['my-prs'], false)
+  assert.equal(loaded.enabled.triage, false, 'a value that is not a boolean uses the default')
+  assert.deepEqual(loaded.order.slice(0, 2), ['pipelines', 'my-prs'])
+  assert.deepEqual([...loaded.order].sort(), [...DEFAULT_INBOX_PREFERENCES.order].sort(), 'a source the saved order lacks is added back')
+  assert.equal(loaded.perSection, 5)
+  assert.equal(loaded.layout, 'stacked')
+
+  for (const damaged of ['not json', '42', 'null', '[]']) {
+    storage.set(INBOX_PREFERENCES_STORAGE_KEY, damaged)
+    assert.deepEqual(getEnabledInboxSources(loadInboxPreferences()), ['my-prs', 'to-review'], damaged)
+  }
+})
+
+test('preferences saved with Your move carry over to My pull requests, which replaced it', () => {
+  const load = (saved: unknown) => {
+    storage.set(INBOX_PREFERENCES_STORAGE_KEY, JSON.stringify(saved))
+    return loadInboxPreferences()
+  }
+  const before = load({ enabled: { 'your-move': true, 'my-prs': true, 'to-review': true, triage: true }, order: ['triage', 'to-review', 'your-move', 'my-prs', 'pipelines', 'sprint'] })
+  assert.deepEqual(getEnabledInboxSources(before), ['triage', 'to-review', 'my-prs'], 'the section keeps the earlier of the two places')
+  assert.equal(before.order.filter((id: string) => id === 'my-prs').length, 1)
+  assert.deepEqual([...before.order].sort(), [...DEFAULT_INBOX_PREFERENCES.order].sort())
+
+  assert.equal(load({ enabled: { 'your-move': false, 'my-prs': true } }).enabled['my-prs'], true, 'either one being on keeps the section on')
+  assert.equal(load({ enabled: { 'your-move': false, 'my-prs': false } }).enabled['my-prs'], false)
+  assert.equal(load({ enabled: { 'your-move': false } }).enabled['my-prs'], false, 'a lone old choice still applies')
+  assert.equal(load({ enabled: {} }).enabled.queries, false, 'Queries is offered but off')
+})
+
+test('unavailable storage never breaks loading or saving', () => {
+  storageThrows = true
+  assert.deepEqual(loadInboxPreferences(), DEFAULT_INBOX_PREFERENCES)
+  assert.deepEqual(loadInboxHidden(NOW), {})
+  assert.doesNotThrow(() => saveInboxPreferences(DEFAULT_INBOX_PREFERENCES))
+  assert.doesNotThrow(() => saveInboxHidden({}))
+})
+
+test('a snoozed item stays away until the snooze ends, and a dismissed one until it changes', () => {
+  const tomorrow = snoozeUntil(NOW, 1)
+  assert.equal(tomorrow, new Date(2026, 4, 21).getTime(), 'until tomorrow is the next local midnight')
+  assert.equal(snoozeUntil(NOW, 7), tomorrow + 6 * DAY)
+
+  const snoozed = hideInboxItem({}, 'a', 'one', NOW, tomorrow)
+  assert.equal(isInboxItemHidden(snoozed, 'a', 'one', NOW), true)
+  assert.equal(isInboxItemHidden(snoozed, 'a', 'two', NOW), true, 'a snooze holds even when the item changed')
+  assert.equal(isInboxItemHidden(snoozed, 'a', 'one', tomorrow), false)
+
+  const dismissed = hideInboxItem({}, 'a', 'one', NOW)
+  assert.equal(isInboxItemHidden(dismissed, 'a', 'one', NOW + 30 * DAY), true)
+  assert.equal(isInboxItemHidden(dismissed, 'a', 'two', NOW), false, 'a dismissed item comes back when it changes')
+  assert.equal(isInboxItemHidden(dismissed, 'b', 'one', NOW), false)
+})
+
+test('restoring an item brings it back, and ended snoozes and old dismissals are forgotten', () => {
+  let hidden = hideInboxItem({}, 'old-dismissal', 'x', NOW - 100 * DAY)
+  hidden = hideInboxItem(hidden, 'ended-snooze', 'x', NOW - 3 * DAY, NOW - DAY)
+  hidden = hideInboxItem(hidden, 'live-snooze', 'x', NOW, NOW + DAY)
+  hidden = hideInboxItem(hidden, 'recent-dismissal', 'x', NOW - 10 * DAY)
+  assert.deepEqual(Object.keys(pruneInboxHidden(hidden, NOW)), ['live-snooze', 'recent-dismissal'])
+
+  const unchanged = pruneInboxHidden(pruneInboxHidden(hidden, NOW), NOW)
+  assert.deepEqual(Object.keys(unchanged), ['live-snooze', 'recent-dismissal'])
+  assert.equal(restoreInboxItem(unchanged, 'live-snooze')['live-snooze'], undefined)
+  assert.equal(restoreInboxItem(unchanged, 'never-hidden'), unchanged)
+
+  saveInboxHidden(hidden)
+  assert.deepEqual(Object.keys(loadInboxHidden(NOW)), ['live-snooze', 'recent-dismissal'], 'loading prunes')
+  storage.set(INBOX_HIDDEN_STORAGE_KEY, JSON.stringify({ good: { signature: 's', savedAt: NOW }, bad: { signature: 4 }, worse: null }))
+  assert.deepEqual(Object.keys(loadInboxHidden(NOW)), ['good'])
+  storage.set(INBOX_HIDDEN_STORAGE_KEY, 'not json')
+  assert.deepEqual(loadInboxHidden(NOW), {})
+})
+
+test('items put away under Your move stay put away under My pull requests', () => {
+  storage.set(INBOX_HIDDEN_STORAGE_KEY, JSON.stringify({
+    'your-move:41': { signature: 'Active|0', savedAt: NOW },
+    'triage:7': { signature: 's', savedAt: NOW },
+  }))
+  const hidden = loadInboxHidden(NOW)
+  assert.deepEqual(Object.keys(hidden).sort(), ['my-prs:41', 'triage:7'])
+  assert.equal(isInboxItemHidden(hidden, 'my-prs:41', 'Active|0', NOW), true)
+})

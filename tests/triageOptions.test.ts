@@ -18,7 +18,7 @@ const { buildTeamDataExport, parseImportedTeamData } = await server.ssrLoadModul
 const { createDefaultAssignmentOptions, createDefaultQaOptions } = await server.ssrLoadModule('/src/features/standup/utils/standupOptionDefaults.ts')
 const { createDefaultBacklogOptions } = await server.ssrLoadModule('/src/features/standup/utils/backlogOptions.ts')
 const { loadTeamProfilesWithDefaultsAndRecovery } = await server.ssrLoadModule('/src/defaultTeamSeed.ts')
-const { recordTriageVisit, triageVisitStorageKey } = await server.ssrLoadModule('/src/features/standup/utils/triageVisits.ts')
+const { peekTriageVisit, recordTriageVisit, triageVisitStorageKey } = await server.ssrLoadModule('/src/features/standup/utils/triageVisits.ts')
 const { addTriageNotDuplicate, loadTriageNotDuplicates, MAX_TRIAGE_NOT_DUPLICATES, triageNotDuplicatesStorageKey } =
   await server.ssrLoadModule('/src/features/standup/utils/triageNotDuplicates.ts')
 const profile = {
@@ -113,6 +113,9 @@ test('a visit returns the last time Triage was open on an earlier day, the same 
   assert.equal(recordTriageVisit('a', at(7, 13)), at(6, 16, 12), 'reloading later that day keeps the same answer')
   assert.equal(recordTriageVisit('a', at(10, 8)), at(7, 13), 'after a weekend, from the last visit before it')
   assert.equal(recordTriageVisit('b', at(10, 8)), null, 'each team has its own visits')
+  assert.equal(peekTriageVisit('b', at(10, 20)), null, 'peeking agrees with the visit it would get')
+  assert.equal(peekTriageVisit('a', at(10, 20)), at(7, 13))
+  assert.equal(peekTriageVisit('a', at(11, 9)), at(10, 8), 'from the last visit, which peeking does not move')
   for (const raw of ['{broken', '{"day":1}', '[]']) {
     localStorage.setItem(triageVisitStorageKey('c'), raw)
     assert.equal(recordTriageVisit('c', at(10, 9)), null, raw)

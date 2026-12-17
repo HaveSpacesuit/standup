@@ -158,7 +158,7 @@ function HealthFoot({ health }: { health: TestPipelineHealth }) {
 }
 
 /** The last three weeks: the usual band, the runs as a neutral line, and dots only where a run stood out. */
-function HealthSparkline({ health, axis }: { health: TestPipelineHealth; axis: TestTimeAxis }) {
+export function HealthSparkline({ health, axis }: { health: TestPipelineHealth; axis: TestTimeAxis }) {
   const ref = useRef<HTMLSpanElement>(null)
   const width = Math.max(40, useElementSize(ref, SPARK_FALLBACK).width)
   const hatchId = useSvgId('tests-stale-hatch')
