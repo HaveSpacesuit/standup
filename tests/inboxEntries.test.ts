@@ -260,24 +260,25 @@ const sprintForecast = (projected: number) => ({
 
 test('Sprint at risk shows only a sprint projected to miss its scope, with every one of Sprint recovery’s ideas', () => {
   const recovery = buildRecovery(getSprintRecovery)
-  assert.deepEqual(getSprintEntries(sprintForecast(80), recovery, 'S1', {}, today), [], 'on track')
-  assert.deepEqual(getSprintEntries({ status: 'unavailable', reason: 'No sprint' }, recovery, 'S1', {}, today), [])
+  assert.deepEqual(getSprintEntries(sprintForecast(80), recovery, 'S1', {}, today, 'T1'), [], 'on track')
+  assert.deepEqual(getSprintEntries({ status: 'unavailable', reason: 'No sprint' }, recovery, 'S1', {}, today, 'T1'), [])
 
-  const [entry] = getSprintEntries(sprintForecast(54), recovery, 'S1', {}, today)
-  assert.equal(entry.key, 'sprint:S1')
+  const [entry] = getSprintEntries(sprintForecast(54), recovery, 'S1', {}, today, 'T1')
+  assert.equal(entry.key, 'sprint:T1:S1')
   assert.equal(entry.value.share, 0.54)
   assert.ok(entry.value.ideas.length > 0)
   const total = entry.value.ideas.length
   assert.match(entry.value.ideas[0].title, /^Item \d$/)
-  assert.notEqual(entry.signature, getSprintEntries(sprintForecast(34), recovery, 'S1', {}, today)[0].signature, 'it comes back when the sprint slips further')
+  assert.notEqual(entry.signature, getSprintEntries(sprintForecast(34), recovery, 'S1', {}, today, 'T1')[0].signature, 'it comes back when the sprint slips further')
 
   const first = entry.value.ideas[0]
-  const [snoozed] = getSprintEntries(sprintForecast(54), recovery, 'S1', { [first.key]: { until: '2026-10-21', count: 1 } }, today)
+  const [snoozed] = getSprintEntries(sprintForecast(54), recovery, 'S1', { [first.key]: { until: '2026-10-21', count: 1 } }, today, 'T1')
   assert.equal(snoozed.value.ideas.length, total - 1)
   assert.ok(snoozed.value.ideas.every((idea: { key: string }) => idea.key !== first.key), 'an idea snoozed on Development stays out')
 
-  const [bare] = getSprintEntries(sprintForecast(54), null, null, {}, today)
-  assert.deepEqual([bare.key, bare.value.ideas], ['sprint:current', []], 'the forecast alone still shows')
+  const [bare] = getSprintEntries(sprintForecast(54), null, null, {}, today, 'T1')
+  assert.deepEqual([bare.key, bare.value.ideas], ['sprint:T1:current', []], 'the forecast alone still shows')
+  assert.equal(getSprintEntries(sprintForecast(54), recovery, 'S1', {}, today, 'T2')[0].key, 'sprint:T2:S1', 'two teams on one sprint put it away separately')
 })
 
 test('Queries lists the work items new in a pinned query, the most recently changed first', () => {

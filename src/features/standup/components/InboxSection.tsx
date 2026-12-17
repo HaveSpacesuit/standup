@@ -120,6 +120,10 @@ type InboxSectionProps<Value> = {
   /** A line under the list, such as a note that the section is partial. */
   note?: ReactNode
   renderEntry: (entry: InboxEntry<Value>) => ReactNode
+  /** Under a team's heading, the section's own heading is one level lower. */
+  headingLevel?: 'h2' | 'h3'
+  /** Runs as the page link opens, such as to select the team the section belongs to. */
+  onOpenPage?: () => void
 }
 
 function SectionBody<Value>({ source, entries, limit, loading, error, onRetry, notSetUp, filtering, renderEntry }: InboxSectionProps<Value>) {
@@ -169,7 +173,7 @@ function SectionBody<Value>({ source, entries, limit, loading, error, onRetry, n
 
 /** One source's items under a heading with its count and a link to the page that owns them. */
 export function InboxSection<Value>(props: InboxSectionProps<Value>) {
-  const { source, entries, loading, error, hiddenCount, onRestoreHidden, note } = props
+  const { source, entries, loading, error, hiddenCount, onRestoreHidden, note, headingLevel = 'h2', onOpenPage } = props
   const meta = INBOX_SOURCE_META[source]
   const headingId = useId()
   const counting = !(loading && entries.length === 0) && !(error && entries.length === 0)
@@ -178,13 +182,14 @@ export function InboxSection<Value>(props: InboxSectionProps<Value>) {
     <Paper component="section" variant="outlined" aria-labelledby={headingId} data-inbox-source={source} sx={{ minWidth: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, px: 1.5, py: 0.5, minHeight: 40, bgcolor: 'background.paper', borderBottom: 1, borderColor: 'divider' }}>
         <Icon href={meta.iconHref} />
-        <Typography id={headingId} variant="body-md" render={<h2 />} sx={{ fontWeight: 700, m: 0 }}>{meta.label}</Typography>
+        <Typography id={headingId} variant="body-md" render={headingLevel === 'h3' ? <h3 /> : <h2 />} sx={{ fontWeight: 700, m: 0 }}>{meta.label}</Typography>
         {counting ? <Box component="span" sx={countSx} aria-label={`${entries.length} ${entries.length === 1 ? 'item' : 'items'}`}>{entries.length}</Box> : null}
         {loading && entries.length > 0 ? <CircularProgress size={14} aria-label={`Updating ${meta.label}`} /> : null}
         <Button
           size="small"
           variant="text"
           href={meta.pageHref}
+          onClick={onOpenPage}
           endIcon={<Icon href={svgArrowRight} />}
           aria-label={`Open ${meta.pageLabel}`}
           sx={{ ml: 'auto', whiteSpace: 'nowrap' }}

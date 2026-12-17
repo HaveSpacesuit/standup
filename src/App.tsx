@@ -1,4 +1,4 @@
-import { useMemo, useRef } from 'react'
+import { useRef } from 'react'
 import { Box } from '@mui/material'
 import { AppNavigationRail } from './features/standup/components/AppNavigationRail'
 import { PatEntryDialog } from './features/standup/components/PatEntryDialog'
@@ -16,7 +16,6 @@ import { buildPatCreationUrl, resolvePatOrganization } from './appSettings'
 import type { AssignmentOptions } from './features/standup/utils/assignmentOptions'
 import { createDefaultBacklogOptions } from './features/standup/utils/backlogOptions'
 import { DEFAULT_CARD_HIGHLIGHT_OPTIONS, type CardHighlightOptions } from './features/standup/utils/cardHighlightOptions'
-import { getEnabledInboxSources, inboxNeedsBoard } from './features/standup/utils/inboxPreferences'
 import type { QaOptions } from './features/standup/utils/qaOptions'
 import { createDefaultAssignmentOptions, createDefaultQaOptions } from './features/standup/utils/standupOptionDefaults'
 import { createDefaultTriageOptions } from './features/standup/utils/triageOptions'
@@ -65,11 +64,6 @@ function App({ colorScheme, onToggleColorScheme }: AppProps) {
   } = useStandupAppState()
 
   const { preferences: inboxPreferences, update: updateInboxPreferences, reset: resetInboxPreferences } = useInboxPreferences()
-  const enabledInboxSources = useMemo(() => getEnabledInboxSources(inboxPreferences), [inboxPreferences])
-  const inboxSources = useMemo(
-    () => ({ board: inboxNeedsBoard(enabledInboxSources), triage: enabledInboxSources.includes('triage') }),
-    [enabledInboxSources],
-  )
 
   const {
     queryEngine,
@@ -157,7 +151,6 @@ function App({ colorScheme, onToggleColorScheme }: AppProps) {
     assignmentOptionsByTeam,
     assignmentCardHighlightOptions,
     triageSettingsByTeam,
-    inboxSources,
   })
 
   const qaOptions = qaOptionsByTeam[selectedTeamId] ?? createDefaultQaOptions()
@@ -283,32 +276,15 @@ function App({ colorScheme, onToggleColorScheme }: AppProps) {
           selectedTeamId,
           onTeamChange,
           teamManagementUrl,
-          onRefresh,
-          isTeamDataLoading,
-          teamDataSyncedAt,
-          members,
-          membersError,
-          workItems: boardItems,
-          workItemsError,
-          workItemAssignees,
-          currentIterationName,
-          teamIterations,
-          teamIterationsError,
-          rolledOverItemIds,
           preferences: inboxPreferences,
           onPreferencesChange: updateInboxPreferences,
           onResetPreferences: resetInboxPreferences,
           startOnInbox,
           onStartOnInboxChange: setStartOnInboxPersisted,
-          triage: {
-            result: triageResult,
-            isLoading: triageLoading,
-            error: triageError,
-            settingsError: triageSettingsByTeam[selectedTeamId]?.error ?? null,
-            options: triageSettingsByTeam[selectedTeamId]?.options ?? createDefaultTriageOptions(),
-          },
-          sprintForecast,
-          sprintRecovery,
+          tagRulesByTeam,
+          assignmentOptionsByTeam,
+          assignmentCardHighlightOptions,
+          triageSettingsByTeam,
           pat: storedPatState?.pat ?? null,
         }}
         myAssignmentsPageProps={{

@@ -273,6 +273,8 @@ export function getSprintEntries(
   sprintName: string | null,
   snoozes: SnoozeMap,
   today: Date,
+  /** Two teams can share a sprint, so what is put away is kept per team. */
+  teamId: string,
 ): InboxEntry<InboxSprint>[] {
   if (forecast.status !== 'ready' || forecast.projected.total <= 0) return []
   const share = forecast.projected.complete / forecast.projected.total
@@ -296,7 +298,7 @@ export function getSprintEntries(
     }
   }
   return [{
-    key: inboxEntryKey('sprint', sprintName ?? 'current'),
+    key: inboxEntryKey('sprint', `${teamId}:${sprintName ?? 'current'}`),
     // Back when the sprint slips into a lower tenth of its scope.
     signature: String(Math.floor(share * 10)),
     searchText: ['sprint at risk', sprintName, ...all.map((idea) => `${idea.itemId} ${idea.title} ${idea.text}`)].join(' '),

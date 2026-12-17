@@ -1,4 +1,4 @@
-import { Box, Divider, FormControl, MenuItem, Select, Typography } from '@mui/material'
+import { Box, Checkbox, Divider, FormControl, MenuItem, Select, Typography } from '@mui/material'
 import type { ReactNode } from 'react'
 import { Icon } from '@stratakit/mui'
 import svgUserAdd from '@stratakit/icons/user-add.svg'
@@ -20,6 +20,8 @@ type TeamToolbarControlsProps = {
   teamOptions: TeamOption[]
   selectedTeamId: string
   onTeamChange: (value: string) => void
+  /** Lets the user pick several teams at once, such as for a page that lists them together; `onTeamChange` is then unused. */
+  multiple?: { selectedIds: readonly string[]; onChange: (teamIds: string[]) => void }
   teamManagementUrl: string
   /** Optical adjustment in theme spacing units; use 0 when text follows the divider. */
   dividerOffset?: number
@@ -27,10 +29,17 @@ type TeamToolbarControlsProps = {
   children?: ReactNode
 }
 
+function describeTeamPicks(teamOptions: readonly TeamOption[], selectedIds: readonly string[]): string {
+  const picked = teamOptions.filter((team) => selectedIds.includes(team.id))
+  if (picked.length === 1) return picked[0].displayName
+  return picked.length === teamOptions.length ? `All ${picked.length} teams` : `${picked.length} teams`
+}
+
 export function TeamToolbarControls({
   teamOptions,
   selectedTeamId,
   onTeamChange,
+  multiple,
   teamManagementUrl,
   dividerOffset = 0.5,
   beforeChildren,
@@ -49,6 +58,24 @@ export function TeamToolbarControls({
     onTeamChange(teamId)
   }
 
+  const handleTeamsChange = (value: unknown) => {
+    const picked = (Array.isArray(value) ? value : typeof value === 'string' ? value.split(',') : []).filter((id): id is string => typeof id === 'string')
+    if (picked.includes(MANAGE_TEAM_VALUE)) {
+      window.open(teamManagementUrl, '_blank', 'noopener,noreferrer')
+      return
+    }
+
+    multiple?.onChange(picked)
+  }
+
+  const manageTeamItem = (
+    <MenuItem key={MANAGE_TEAM_VALUE} value={MANAGE_TEAM_VALUE}>
+      <Icon href={svgUserAdd} />
+      Manage team
+      <Box component="span" sx={visuallyHiddenSx}> (opens in a new tab)</Box>
+    </MenuItem>
+  )
+
   return (
     <Box sx={{ ml: 'auto', display: 'flex', alignItems: 'center', gap: 1.25, minWidth: 0, flexShrink: 1 }}>
       {beforeChildren}
@@ -62,7 +89,7 @@ export function TeamToolbarControls({
           },
         }}
       >
-        Team
+        {multiple ? 'Teams' : 'Team'}
       </Typography>
 
       <FormControl
@@ -73,32 +100,55 @@ export function TeamToolbarControls({
           flex: '1 1 auto',
         }}
       >
-        <Select
-          aria-label="Team"
-          value={hasConfiguredTeams ? selectedTeamId : ''}
-          renderValue={selectedTeam ? () => selectedTeam.displayName : undefined}
-          onChange={(event) => handleTeamChange(event.target.value)}
-          displayEmpty
-          disabled={!hasConfiguredTeams}
-        >
-          {hasConfiguredTeams ? [
-            ...teamOptions.map((team) => (
-              <MenuItem key={team.id} value={team.id}>
-                {getTeamProfileLabel(team)}
+        {multiple ? (
+          <Select
+            multiple
+            aria-label="Teams"
+            value={hasConfiguredTeams ? [...multiple.selectedIds] : []}
+            renderValue={() => describeTeamPicks(teamOptions, multiple.selectedIds)}
+            onChange={(event) => handleTeamsChange(event.target.value)}
+            displayEmpty
+            disabled={!hasConfiguredTeams}
+          >
+            {hasConfiguredTeams ? [
+              ...teamOptions.map((team) => (
+                <MenuItem key={team.id} value={team.id}>
+                  <Checkbox checked={multiple.selectedIds.includes(team.id)} tabIndex={-1} disableRipple />
+                  {getTeamProfileLabel(team)}
+                </MenuItem>
+              )),
+              <SelectMenuSeparator key="manage-team-separator" />,
+              manageTeamItem,
+            ] : (
+              <MenuItem value="" disabled>
+                No teams configured
               </MenuItem>
-            )),
-            <SelectMenuSeparator key="manage-team-separator" />,
-            <MenuItem key={MANAGE_TEAM_VALUE} value={MANAGE_TEAM_VALUE}>
-              <Icon href={svgUserAdd} />
-              Manage team
-              <Box component="span" sx={visuallyHiddenSx}> (opens in a new tab)</Box>
-            </MenuItem>,
-          ] : (
-            <MenuItem value="" disabled>
-              No teams configured
-            </MenuItem>
-          )}
-        </Select>
+            )}
+          </Select>
+        ) : (
+          <Select
+            aria-label="Team"
+            value={hasConfiguredTeams ? selectedTeamId : ''}
+            renderValue={selectedTeam ? () => selectedTeam.displayName : undefined}
+            onChange={(event) => handleTeamChange(event.target.value)}
+            displayEmpty
+            disabled={!hasConfiguredTeams}
+          >
+            {hasConfiguredTeams ? [
+              ...teamOptions.map((team) => (
+                <MenuItem key={team.id} value={team.id}>
+                  {getTeamProfileLabel(team)}
+                </MenuItem>
+              )),
+              <SelectMenuSeparator key="manage-team-separator" />,
+              manageTeamItem,
+            ] : (
+              <MenuItem value="" disabled>
+                No teams configured
+              </MenuItem>
+            )}
+          </Select>
+        )}
       </FormControl>
 
       <Divider

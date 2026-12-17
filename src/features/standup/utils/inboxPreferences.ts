@@ -2,6 +2,16 @@
 export const INBOX_SOURCE_IDS = ['my-prs', 'to-review', 'sprint', 'triage', 'queries', 'pipelines', 'tests'] as const
 export type InboxSourceId = (typeof INBOX_SOURCE_IDS)[number]
 
+/** Sources that read one team's data, so each team the Inbox lists can turn them on or off by itself. */
+export const TEAM_INBOX_SOURCE_IDS = ['my-prs', 'to-review', 'sprint', 'triage', 'queries'] as const
+export type TeamInboxSourceId = (typeof TEAM_INBOX_SOURCE_IDS)[number]
+/** Sources that are set up outside any team, so they are listed once, after the teams. */
+export const SHARED_INBOX_SOURCE_IDS = ['pipelines', 'tests'] as const
+export type SharedInboxSourceId = (typeof SHARED_INBOX_SOURCE_IDS)[number]
+
+export const isSharedInboxSource = (id: InboxSourceId): id is SharedInboxSourceId =>
+  SHARED_INBOX_SOURCE_IDS.some((shared) => shared === id)
+
 export const DEFAULT_INBOX_SOURCES: readonly InboxSourceId[] = ['my-prs', 'to-review']
 
 /** The Tests statuses Test alerts can list; "Usual" is never an alert. */
@@ -19,9 +29,18 @@ export type InboxLayout = (typeof INBOX_LAYOUTS)[number]
 export const INBOX_SECTION_SIZES = [3, 5, 10] as const
 export type InboxSectionSize = (typeof INBOX_SECTION_SIZES)[number]
 
+export type InboxTeamSourceChoices = Readonly<Partial<Record<TeamInboxSourceId, boolean>>>
+
 export type InboxPreferences = {
+  /** Whether each source is on. For a team source this is the choice of every team that has none of its own in `teamSources`. */
   enabled: Readonly<Record<InboxSourceId, boolean>>
-  /** Every source, in the order the page lists its sections. */
+  /** The team sources a team turned on or off for itself, by team id. */
+  teamSources: Readonly<Record<string, InboxTeamSourceChoices>>
+  /** The teams the Inbox lists, by team id. Null lists only the team selected on the other pages. */
+  includedTeams: readonly string[] | null
+  /** The teams whose sections are folded away, and so are not loaded, by team id. */
+  collapsedTeams: readonly string[]
+  /** Every source, in the order the page lists its sections; a team source and a shared one only move among their own kind. */
   order: readonly InboxSourceId[]
   /** How many items a section lists before "Show all". */
   perSection: InboxSectionSize
@@ -38,6 +57,9 @@ export const INBOX_HIDDEN_STORAGE_KEY = 'standup:inbox-hidden'
 
 export const DEFAULT_INBOX_PREFERENCES: InboxPreferences = {
   enabled: Object.fromEntries(INBOX_SOURCE_IDS.map((id) => [id, DEFAULT_INBOX_SOURCES.includes(id)])) as Record<InboxSourceId, boolean>,
+  teamSources: {},
+  includedTeams: null,
+  collapsedTeams: [],
   order: INBOX_SOURCE_IDS,
   perSection: 5,
   layout: 'stacked',
@@ -78,6 +100,22 @@ function parseTestAlerts(value: unknown): InboxTestAlertSelection {
   })) as InboxTestAlertSelection
 }
 
+const isTeamSourceId = (value: string): value is TeamInboxSourceId => TEAM_INBOX_SOURCE_IDS.some((id) => id === value)
+
+/** The saved per-team choices, keeping only the team sources that were given a true or false. */
+function parseTeamSources(value: unknown): Record<string, InboxTeamSourceChoices> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+  return Object.fromEntries(Object.entries(value).flatMap(([teamId, choices]) => {
+    if (!choices || typeof choices !== 'object') return []
+    const kept = Object.entries(choices).filter(([id, flag]) => isTeamSourceId(id) && typeof flag === 'boolean')
+    return kept.length > 0 ? [[teamId, Object.fromEntries(kept)]] : []
+  }))
+}
+
+function parseTeamIds(value: unknown): string[] {
+  return Array.isArray(value) ? [...new Set(value.filter((id): id is string => typeof id === 'string'))] : []
+}
+
 function parsePreferences(value: unknown): InboxPreferences {
   if (!value || typeof value !== 'object') return DEFAULT_INBOX_PREFERENCES
   const fields = value as Record<string, unknown>
@@ -85,6 +123,9 @@ function parsePreferences(value: unknown): InboxPreferences {
   const perSection = INBOX_SECTION_SIZES.find((size) => size === fields.perSection)
   return {
     enabled: Object.fromEntries(INBOX_SOURCE_IDS.map((id) => [id, parseEnabled(savedEnabled, id)])) as Record<InboxSourceId, boolean>,
+    teamSources: parseTeamSources(fields.teamSources),
+    includedTeams: Array.isArray(fields.includedTeams) ? parseTeamIds(fields.includedTeams) : null,
+    collapsedTeams: parseTeamIds(fields.collapsedTeams),
     order: parseOrder(fields.order),
     perSection: perSection ?? DEFAULT_INBOX_PREFERENCES.perSection,
     layout: INBOX_LAYOUTS.find((layout) => layout === fields.layout) ?? DEFAULT_INBOX_PREFERENCES.layout,
@@ -116,32 +157,92 @@ export function setInboxSourceEnabled(preferences: InboxPreferences, id: InboxSo
   return preferences.enabled[id] === enabled ? preferences : { ...preferences, enabled: { ...preferences.enabled, [id]: enabled } }
 }
 
+/** Whether a team lists a source: the team's own choice, else the one shared by every team without a choice. */
+export function isTeamSourceOn(preferences: InboxPreferences, teamId: string, id: TeamInboxSourceId): boolean {
+  return preferences.teamSources[teamId]?.[id] ?? preferences.enabled[id]
+}
+
+export function setInboxTeamSourceEnabled(preferences: InboxPreferences, teamId: string, id: TeamInboxSourceId, on: boolean): InboxPreferences {
+  if (isTeamSourceOn(preferences, teamId, id) === on) return preferences
+  return { ...preferences, teamSources: { ...preferences.teamSources, [teamId]: { ...preferences.teamSources[teamId], [id]: on } } }
+}
+
+/** Turns a source on where the Inbox lists it: for every team shown when it reads a team's data, otherwise once. */
+export function turnOnInboxSource(preferences: InboxPreferences, id: InboxSourceId, teamIds: readonly string[]): InboxPreferences {
+  if (isSharedInboxSource(id)) return setInboxSourceEnabled(preferences, id, true)
+  return teamIds.reduce((next, teamId) => setInboxTeamSourceEnabled(next, teamId, id, true), preferences)
+}
+
+/**
+ * The teams the Inbox lists, in the order of `teamIds`. Until the user picks teams that is the selected one, and a pick
+ * that no longer names a team that exists falls back to it.
+ */
+export function getIncludedTeamIds(preferences: InboxPreferences, teamIds: readonly string[], selectedTeamId: string): string[] {
+  const chosen = preferences.includedTeams
+  const listed = chosen ? teamIds.filter((id) => chosen.includes(id)) : []
+  if (listed.length > 0) return listed
+  return teamIds.includes(selectedTeamId) ? [selectedTeamId] : teamIds.slice(0, 1)
+}
+
+/** Lists exactly these teams. The Inbox always lists at least one, so an empty pick changes nothing. */
+export function setInboxIncludedTeams(preferences: InboxPreferences, teamIds: readonly string[], include: readonly string[]): InboxPreferences {
+  const next = teamIds.filter((id) => include.includes(id))
+  return next.length === 0 ? preferences : { ...preferences, includedTeams: next }
+}
+
+export function setInboxTeamCollapsed(preferences: InboxPreferences, teamId: string, collapsed: boolean): InboxPreferences {
+  if (preferences.collapsedTeams.includes(teamId) === collapsed) return preferences
+  return {
+    ...preferences,
+    collapsedTeams: collapsed ? [...preferences.collapsedTeams, teamId] : preferences.collapsedTeams.filter((id) => id !== teamId),
+  }
+}
+
 export function setInboxTestAlert(preferences: InboxPreferences, status: InboxTestAlertStatus, on: boolean): InboxPreferences {
   return preferences.testAlerts[status] === on ? preferences : { ...preferences, testAlerts: { ...preferences.testAlerts, [status]: on } }
 }
 
-/** Moves a source one place earlier (-1) or later (1) in the order. */
-export function moveInboxSource(preferences: InboxPreferences, id: InboxSourceId, direction: -1 | 1): InboxPreferences {
+/** The place in the order a source swaps with when it moves, which is the next one of its own kind; -1 if there is none. */
+function getMoveTarget(preferences: InboxPreferences, id: InboxSourceId, direction: -1 | 1): number {
   const from = preferences.order.indexOf(id)
-  const to = from + direction
-  if (from < 0 || to < 0 || to >= preferences.order.length) return preferences
+  if (from < 0) return -1
+  const shared = isSharedInboxSource(id)
+  for (let to = from + direction; to >= 0 && to < preferences.order.length; to += direction) {
+    if (isSharedInboxSource(preferences.order[to]) === shared) return to
+  }
+  return -1
+}
+
+export function canMoveInboxSource(preferences: InboxPreferences, id: InboxSourceId, direction: -1 | 1): boolean {
+  return getMoveTarget(preferences, id, direction) >= 0
+}
+
+/** Moves a source one place earlier (-1) or later (1) among the sources of its kind: team sources, or shared ones. */
+export function moveInboxSource(preferences: InboxPreferences, id: InboxSourceId, direction: -1 | 1): InboxPreferences {
+  const to = getMoveTarget(preferences, id, direction)
+  if (to < 0) return preferences
   const order = [...preferences.order]
-  order[from] = order[to]
+  order[preferences.order.indexOf(id)] = order[to]
   order[to] = id
   return { ...preferences, order }
 }
 
-/** The sources that read the team's Development board, which the app otherwise loads only for the pages that need it. */
+/** The sources that read a team's Development board, the costly part of loading a team. */
 const BOARD_SOURCES: readonly InboxSourceId[] = ['my-prs', 'sprint']
 
-/** True while a source that needs the Development board is on; otherwise the Inbox leaves the board unloaded. */
+/** True while a source that needs the Development board is on; otherwise the team's board is left unloaded. */
 export function inboxNeedsBoard(enabled: readonly InboxSourceId[]): boolean {
   return enabled.some((id) => BOARD_SOURCES.includes(id))
 }
 
-/** The sources that are on, in the order the page lists them. */
-export function getEnabledInboxSources(preferences: InboxPreferences): InboxSourceId[] {
-  return preferences.order.filter((id) => preferences.enabled[id])
+/** The team sources a team lists, in the order the page shows them. */
+export function getTeamInboxSources(preferences: InboxPreferences, teamId: string): TeamInboxSourceId[] {
+  return preferences.order.filter((id): id is TeamInboxSourceId => !isSharedInboxSource(id) && isTeamSourceOn(preferences, teamId, id))
+}
+
+/** The shared sources that are on, in the order the page shows them. */
+export function getSharedInboxSources(preferences: InboxPreferences): SharedInboxSourceId[] {
+  return preferences.order.filter((id): id is SharedInboxSourceId => isSharedInboxSource(id) && preferences.enabled[id])
 }
 
 /** An item the user put away. A dismissed item has no `until`; a snoozed one comes back at it. */
