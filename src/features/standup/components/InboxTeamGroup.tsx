@@ -11,7 +11,6 @@ import { useAssignmentPullRequests } from '../hooks/useAssignmentPullRequests'
 import { useAutoRefresh } from '../hooks/useAutoRefresh'
 import { useCurrentUser } from '../hooks/useCurrentUser'
 import { useInboxGroupStatus, type InboxStatusReporter } from '../hooks/useInboxGroupStatus'
-import { useQuietSections } from '../hooks/useQuietSections'
 import { usePullRequestReviewWaits } from '../hooks/usePullRequestReviewWaits'
 import { useSavedQueryInbox } from '../hooks/useSavedQueryInbox'
 import { useTeamInboxData } from '../hooks/useTeamInboxData'
@@ -40,7 +39,7 @@ import { peekTriageVisit } from '../utils/triageVisits'
 import { INBOX_SOURCE_META } from './inboxDisplay'
 import { InboxPullRequestRow } from './InboxPullRequestRow'
 import { InboxQueryRow, InboxSprintRow, InboxTriageRow } from './InboxSourceRows'
-import { createInboxSectionBuilder, type InboxSectionModel } from './inboxSectionBuilder'
+import { createInboxSectionBuilder, isInboxSectionClear, type InboxSectionModel } from './inboxSectionBuilder'
 import { InboxSectionGrid } from './InboxSectionGrid'
 import type { InboxHideAction } from './InboxSection'
 import { InboxWorkItemRow } from './InboxWorkItemRow'
@@ -387,12 +386,11 @@ function InboxTeamSections({
     }
   }
   const sections = sources.map(buildSection)
-  const quiet = useQuietSections(sections)
 
   const total = sections.reduce((sum, model) => sum + model.count, 0)
-  const clearLabels = sections.filter((model) => quiet.has(model.id) && !model.notSetUp).map((model) => INBOX_SOURCE_META[model.id].label)
+  const clearLabels = sections.filter((model) => isInboxSectionClear(model) && !model.notSetUp).map((model) => INBOX_SOURCE_META[model.id].label)
   // Under a team's name, a team with nothing to do takes one line, so teams that need you are not pushed down the page.
-  const allClear = grouped && sections.length > 0 && sections.every((model) => quiet.has(model.id) || (model.notSetUp && !model.error)) && clearLabels.length > 0
+  const allClear = grouped && sections.length > 0 && sections.every((model) => isInboxSectionClear(model) || model.notSetUp) && clearLabels.length > 0
   const folded = allClear && !showWhenClear
 
   let summary: ReactNode = null
@@ -420,7 +418,7 @@ function InboxTeamSections({
       </Typography>
     )
   } else if (!folded) {
-    body = <InboxSectionGrid layout={layout} sections={sections} quiet={quiet} />
+    body = <InboxSectionGrid layout={layout}>{sections.map((model) => model.node)}</InboxSectionGrid>
   }
 
   return (

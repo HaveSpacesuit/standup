@@ -78,11 +78,3 @@ export const INBOX_SOURCE_META: Record<InboxSourceId, InboxSourceMeta> = {
   },
 }
 
-/** What a section with no items says: the source is not set up, the quick filter matches nothing, or nothing is waiting. */
-export function describeInboxEmpty(
-  source: InboxSourceId,
-  { notSetUp, filtering, allClear }: { notSetUp?: string; filtering?: boolean; allClear?: string },
-): string {
-  return notSetUp ?? (filtering ? 'Nothing here matches the quick filter.' : allClear ?? INBOX_SOURCE_META[source].allClear)
-}
-
