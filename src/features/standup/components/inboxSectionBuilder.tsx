@@ -20,6 +20,7 @@ type SectionOptions<Value> = {
   loading: boolean
   error: string | null
   notSetUp?: string
+  allClear?: string
   onRetry?: () => void
   note?: ReactNode
   renderEntry: (entry: InboxEntry<Value>) => ReactNode
@@ -56,6 +57,7 @@ export function createInboxSectionBuilder({ hidden, filter, now, limit, headingL
           loading={options.loading}
           error={options.error}
           notSetUp={options.notSetUp}
+          allClear={options.allClear}
           onRetry={options.onRetry}
           filtering={filter.trim() !== ''}
           hiddenCount={hiddenKeys.length}

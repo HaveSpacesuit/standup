@@ -46,7 +46,7 @@ export const INBOX_SOURCE_META: Record<InboxSourceId, InboxSourceMeta> = {
   },
   triage: {
     label: 'Triage',
-    description: 'Items new in the triage inbox since you last opened Triage, or from the last week if you never have. For people who take part in triage.',
+    description: 'What is new in the inbox view of the Triage page: the items that reached the triage queue since you last opened Triage, none before a first visit. When none are new, it says how many are still to triage or waiting on others. For people who take part in triage.',
     iconHref: svgCategory,
     pageHref: '#triage',
     pageLabel: 'Triage',

@@ -112,6 +112,8 @@ type InboxSectionProps<Value> = {
   onRetry?: () => void
   /** Says so, in place of the all-clear line, when the source's page has nothing chosen yet, such as no pinned queries. */
   notSetUp?: string
+  /** Replaces the all-clear line when something else is worth saying about an empty list, such as what the queue still holds. */
+  allClear?: string
   /** The quick filter is narrowing the section. */
   filtering?: boolean
   /** Items put away that the section would otherwise list. */
@@ -126,7 +128,7 @@ type InboxSectionProps<Value> = {
   onOpenPage?: () => void
 }
 
-function SectionBody<Value>({ source, entries, limit, loading, error, onRetry, notSetUp, filtering, renderEntry }: InboxSectionProps<Value>) {
+function SectionBody<Value>({ source, entries, limit, loading, error, onRetry, notSetUp, allClear, filtering, renderEntry }: InboxSectionProps<Value>) {
   const [expanded, setExpanded] = useState(false)
   const meta = INBOX_SOURCE_META[source]
   if (error && entries.length === 0) {
@@ -148,7 +150,7 @@ function SectionBody<Value>({ source, entries, limit, loading, error, onRetry, n
     return (
       <Typography variant="body-sm" role="status" sx={{ display: 'flex', alignItems: 'center', gap: 1, px: 1.5, py: 1.25, color: 'text.secondary' }}>
         <Icon href={svgCheckmark} />
-        {notSetUp ?? (filtering ? 'Nothing here matches the quick filter.' : meta.allClear)}
+        {notSetUp ?? (filtering ? 'Nothing here matches the quick filter.' : allClear ?? meta.allClear)}
       </Typography>
     )
   }

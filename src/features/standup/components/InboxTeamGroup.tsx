@@ -19,6 +19,9 @@ import { countDraftPullRequests, groupPullRequestsByWorkItem } from '../utils/as
 import type { AutoRefreshOptions } from '../utils/autoRefresh'
 import type { CardHighlightOptions } from '../utils/cardHighlightOptions'
 import {
+  countTriageQueueRest,
+  describeTriageAllClear,
+  describeTriageBaseline,
   getMyPullRequestEntries,
   getQueryEntries,
   getSprintEntries,
@@ -268,12 +271,19 @@ function InboxTeamSections({
 
   const { triage } = data
   const triageRules = hasTriageRules(triage.options)
-  const triageEntries = useMemo(() => {
-    if (!triageOn || !triageRules || triage.settingsError) return []
+  const { entries: triageEntries, allClear: triageAllClear, note: triageNote } = useMemo(() => {
+    if (!triageOn || !triageRules || triage.settingsError) return { entries: [], allClear: undefined, note: undefined }
     const at = Date.now()
-    return getTriageEntries(triage.result.items, triage.options.waitingTags, peekTriageVisit(team.id, at), at)
+    const { items } = triage.result
+    const { waitingTags } = triage.options
+    // Peeked, not recorded: only the Triage page notes a visit, so looking here never uses up what is new there.
+    const lastVisit = peekTriageVisit(team.id, at)
+    return {
+      entries: getTriageEntries(items, waitingTags, lastVisit),
+      allClear: describeTriageAllClear(countTriageQueueRest(items, waitingTags, lastVisit)),
+      note: describeTriageBaseline(lastVisit, at),
+    }
   }, [triageOn, triageRules, triage.settingsError, triage.result.items, triage.options.waitingTags, team.id])
-  const triageNote = triageOn && peekTriageVisit(team.id) === null ? 'No earlier visit to Triage, so this lists the last week.' : undefined
   const sprintEntries = useMemo(
     () => (sprintOn
       ? getSprintEntries(
@@ -360,6 +370,7 @@ function InboxTeamSections({
           loading: triage.isLoading,
           error: triage.settingsError ?? triage.error,
           notSetUp: triageRules ? undefined : 'Triage is not set up for this team.',
+          allClear: triageAllClear,
           onRetry: refreshBoard,
           note: triageNote,
           renderEntry: (entry) => <InboxTriageRow key={entry.key} entry={entry} onHide={onHide} />,

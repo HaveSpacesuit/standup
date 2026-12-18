@@ -6,8 +6,10 @@ import { buildRecovery, today } from './sprintRecoveryScenario.ts'
 
 const server = await createServer({ configFile: false, server: { middlewareMode: true, ws: false } })
 after(() => server.close())
-const { filterInboxEntries, getFailedPipelineEntries, getMyPullRequestEntries, getQueryEntries, getSprintEntries, getTestAlertDetails, getTestAlertEntries, getToReviewEntries, getTriageEntries, isPullRequestEntry, isWorkItemEntry, matchesInboxFilter } =
+const { countTriageQueueRest, describeTriageAllClear, describeTriageBaseline, filterInboxEntries, getFailedPipelineEntries, getMyPullRequestEntries, getQueryEntries, getSprintEntries, getTestAlertDetails, getTestAlertEntries, getToReviewEntries, getTriageEntries, isPullRequestEntry, isWorkItemEntry, matchesInboxFilter } =
   await server.ssrLoadModule('/src/features/standup/utils/inboxEntries.ts')
+const { groupTriageInbox } = await server.ssrLoadModule('/src/features/standup/utils/triageInbox.ts')
+const { isTriageCleared } = await server.ssrLoadModule('/src/features/standup/utils/triageRules.ts')
 const { createTestTimeAxis, testPipelineHealth } = await server.ssrLoadModule('/src/features/standup/utils/testHealth.ts')
 const { countDraftPullRequests } = await server.ssrLoadModule('/src/features/standup/utils/assignmentPullRequests.ts')
 const { getAssignmentRows, resolveViewer } = await server.ssrLoadModule('/src/features/standup/utils/myAssignments.ts')
@@ -221,15 +223,56 @@ test('Triage lists the items new since the last visit, without the cleared or th
   const waiting = triageItem(4, filedAt(30, 8), { tags: ['Triage', 'Needs Info'], history: { tagsAdded: { 'needs info': { at: filedAt(30, 9) } } } })
   const items = [older, fresh, cleared, waiting]
 
-  const entries = getTriageEntries(items, ['Needs Info'], triageVisit, triageNow)
+  const entries = getTriageEntries(items, ['Needs Info'], triageVisit)
   assert.deepEqual(entries.map((entry: { key: string }) => entry.key), ['triage:1'])
   assert.equal(entries[0].signature, fresh.createdAt)
-  assert.deepEqual(getTriageEntries(items, ['Needs Info'], triageNow, triageNow), [], 'nothing arrived after the visit')
+  assert.deepEqual(getTriageEntries(items, ['Needs Info'], triageNow), [], 'nothing arrived after the visit')
 })
 
-test('Triage looks back a week when it was never opened, the longest waiting first', () => {
-  const items = [triageItem(1, filedAt(30)), triageItem(2, filedAt(25)), triageItem(3, filedAt(20))]
-  assert.deepEqual(getTriageEntries(items, [], null, triageNow).map((entry: { key: string }) => entry.key), ['triage:2', 'triage:1'])
+test('Triage lists what the Triage page lists as new since the last visit, and nothing before a first visit', () => {
+  const waitingTags = ['Needs Info']
+  const items = [
+    triageItem(1, filedAt(30)),
+    triageItem(2, filedAt(28)),
+    triageItem(3, filedAt(20)),
+    triageItem(4, filedAt(30, 8), { tags: ['Triage', 'Needs Info'], history: { tagsAdded: { 'needs info': { at: filedAt(30, 9) } } } }),
+    triageItem(5, filedAt(30), { tags: [], reasons: [], clearedFrom: { reasons: ['Tag: Triage'], tags: ['Triage'] } }),
+  ]
+  const keys = (entries: { key: string }[]) => entries.map((entry) => entry.key)
+  const onPage = (lastVisit: number | null) => groupTriageInbox(items, waitingTags, lastVisit)
+    .find(({ key }: { key: string }) => key === 'new')?.items
+    .filter((candidate: TriageItem) => !isTriageCleared(candidate))
+    .map(({ id }: TriageItem) => `triage:${id}`) ?? []
+
+  for (const lastVisit of [null, new Date(2026, 3, 1).getTime(), new Date(2026, 3, 25).getTime(), triageVisit, triageNow]) {
+    assert.deepEqual(keys(getTriageEntries(items, waitingTags, lastVisit)), onPage(lastVisit), `a visit at ${lastVisit}`)
+  }
+  assert.deepEqual(keys(getTriageEntries(items, waitingTags, new Date(2026, 3, 1).getTime())), ['triage:3', 'triage:2', 'triage:1'], 'the longest waiting first')
+  assert.deepEqual(keys(getTriageEntries(items, waitingTags, new Date(2026, 3, 25).getTime())), ['triage:2', 'triage:1'])
+  assert.deepEqual(getTriageEntries(items, waitingTags, null), [], 'nothing counts as new before a first visit, even what arrived this week')
+})
+
+test('Triage says what the queue still holds when nothing in it is new', () => {
+  const seen = triageItem(1, filedAt(28))
+  const waiting = triageItem(2, filedAt(28), { tags: ['Triage', 'Needs Info'], history: { tagsAdded: { 'needs info': { at: filedAt(28, 10) } } } })
+  const cleared = triageItem(3, filedAt(28), { tags: [], reasons: [], clearedFrom: { reasons: ['Tag: Triage'], tags: ['Triage'] } })
+  const fresh = triageItem(4, filedAt(30))
+  const items = [seen, waiting, cleared]
+
+  assert.deepEqual(getTriageEntries(items, ['Needs Info'], triageVisit), [], 'the Inbox lists only what is new')
+  assert.deepEqual(countTriageQueueRest(items, ['Needs Info'], triageVisit), { todo: 1, waiting: 1 }, 'while the Triage page still has these')
+  assert.deepEqual(countTriageQueueRest([...items, fresh], ['Needs Info'], triageVisit), { todo: 1, waiting: 1 }, 'a new item is listed, not counted again')
+  assert.deepEqual(countTriageQueueRest([...items, fresh], ['Needs Info'], null), { todo: 2, waiting: 1 }, 'with no earlier visit nothing is new, so all of the queue is still to triage')
+  assert.equal(describeTriageAllClear({ todo: 5, waiting: 2 }), 'Nothing new in triage. 5 still to triage and 2 waiting on others.')
+  assert.equal(describeTriageAllClear({ todo: 0, waiting: 2 }), 'Nothing new in triage. 2 waiting on others.')
+  assert.equal(describeTriageAllClear({ todo: 1, waiting: 0 }), 'Nothing new in triage. 1 still to triage.')
+  assert.equal(describeTriageAllClear({ todo: 0, waiting: 0 }), undefined, 'an empty queue keeps the plain all-clear line')
+})
+
+test('Triage says what new is measured from, as the Triage page does', () => {
+  assert.match(describeTriageBaseline(triageVisit, triageNow), /^New since yesterday 5:00\sPM$/)
+  assert.match(describeTriageBaseline(new Date(2026, 3, 30, 9, 5).getTime(), triageNow), /^New since 9:05\sAM$/)
+  assert.equal(describeTriageBaseline(null, triageNow), 'No earlier visit to Triage, so nothing counts as new yet.')
 })
 
 test('Pipelines lists the watched pipelines whose latest run failed in the last day, the newest failure first', () => {

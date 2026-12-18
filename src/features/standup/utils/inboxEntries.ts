@@ -13,7 +13,7 @@ import { isSnoozed, type SnoozeMap } from './sprintRecoverySnooze'
 import { isReadyForCurrentUser } from './teamPullRequestViews'
 import { formatPassRate, formatTestCount, formatTestUsualRange, pluralizeTests, TEST_HEALTH_STATUS_LABELS, testPipelineShortName, type TestPipelineHealth, type TestTimeAxis } from './testHealth'
 import { testStageLabel, type TestPipeline } from './testPipelines'
-import { getTriageEntry, groupTriageInbox } from './triageInbox'
+import { countTriageGroup, formatTriageVisit, getTriageEntry, groupTriageInbox, type TriageInboxGroupKey } from './triageInbox'
 import { isTriageCleared } from './triageRules'
 
 /** One thing in a section, with what the Inbox needs to put it away or find it again. */
@@ -177,11 +177,12 @@ export function getToReviewEntries(items: readonly TeamPullRequest[], currentUse
 const DAY_MS = 86_400_000
 
 /**
- * Items that reached the triage queue since the viewer last opened Triage, or in the last week when they never have, the
- * longest waiting first. Items waiting on someone else and ones an edit has already cleared are left out.
+ * The items in the Triage page's "New since your last visit" group, the longest waiting first: those that reached the
+ * queue since the viewer last opened Triage, which is nothing before a first visit, as on that page. Items waiting on
+ * someone else are left out, and so are ones an edit has cleared, which the page lists until the queue reloads.
  */
-export function getTriageEntries(items: readonly TriageItem[], waitingTags: readonly string[], lastVisit: number | null, now: number): InboxEntry<TriageItem>[] {
-  const group = groupTriageInbox(items, waitingTags, lastVisit ?? now - 7 * DAY_MS).find(({ key }) => key === 'new')
+export function getTriageEntries(items: readonly TriageItem[], waitingTags: readonly string[], lastVisit: number | null): InboxEntry<TriageItem>[] {
+  const group = groupTriageInbox(items, waitingTags, lastVisit).find(({ key }) => key === 'new')
   return (group?.items ?? [])
     .filter((item) => !isTriageCleared(item))
     .map((item) => ({
@@ -191,6 +192,35 @@ export function getTriageEntries(items: readonly TriageItem[], waitingTags: read
       searchText: [item.id, item.title, item.workItemType, item.state, ...item.tags].join(' '),
       value: item,
     }))
+}
+
+/**
+ * What the triage queue still holds beyond the items `getTriageEntries` lists, counted as the Triage page groups them:
+ * items already seen, and items waiting on others. Items an edit has cleared are left out.
+ */
+export function countTriageQueueRest(items: readonly TriageItem[], waitingTags: readonly string[], lastVisit: number | null): { todo: number; waiting: number } {
+  const groups = groupTriageInbox(items, waitingTags, lastVisit)
+  const count = (key: TriageInboxGroupKey) => {
+    const group = groups.find((candidate) => candidate.key === key)
+    return group ? countTriageGroup(group) : 0
+  }
+  return { todo: count('todo'), waiting: count('waiting') }
+}
+
+/** The triage all-clear line, saying what is left in the queue so that "nothing new" is not read as an empty queue. */
+export function describeTriageAllClear(rest: { todo: number; waiting: number }): string | undefined {
+  const parts = [
+    rest.todo > 0 ? `${rest.todo} still to triage` : '',
+    rest.waiting > 0 ? `${rest.waiting} waiting on others` : '',
+  ].filter(Boolean)
+  return parts.length ? `Nothing new in triage. ${parts.join(' and ')}.` : undefined
+}
+
+/** What "new" is measured from, worded as the Triage page words it, so the two can be read against each other. */
+export function describeTriageBaseline(lastVisit: number | null, now: number): string {
+  return lastVisit === null
+    ? 'No earlier visit to Triage, so nothing counts as new yet.'
+    : `New since ${formatTriageVisit(lastVisit, new Date(now))}`
 }
 
 export type InboxPipelineRun = { watch: TestPipeline; run: PipelineRun }
