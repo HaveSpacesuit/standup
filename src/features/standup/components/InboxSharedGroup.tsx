@@ -4,6 +4,7 @@ import { AdoHttpClient } from '../../../ado/httpClient'
 import { useAutoRefresh } from '../hooks/useAutoRefresh'
 import { useInboxGroupStatus } from '../hooks/useInboxGroupStatus'
 import { usePipelineRuns } from '../hooks/usePipelineRuns'
+import { useQuietSections } from '../hooks/useQuietSections'
 import { useTestHealthInbox } from '../hooks/useTestHealthInbox'
 import { getFailedPipelineEntries, getTestAlertEntries } from '../utils/inboxEntries'
 import type { InboxTestAlertSelection, SharedInboxSourceId } from '../utils/inboxPreferences'
@@ -124,9 +125,10 @@ export function InboxSharedGroup({
     })
   }
   const sections = sources.map(buildSection)
+  const quiet = useQuietSections(sections)
   if (sections.length === 0) return null
 
-  const grid: ReactNode = <InboxSectionGrid layout={layout}>{sections.map((model) => model.node)}</InboxSectionGrid>
+  const grid: ReactNode = <InboxSectionGrid layout={layout} sections={sections} quiet={quiet} />
   if (!showHeading) return grid
 
   const total = sections.reduce((sum, model) => sum + model.count, 0)

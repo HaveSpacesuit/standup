@@ -9,7 +9,7 @@ import svgDismiss from '@stratakit/icons/dismiss.svg'
 import svgMoreHorizontal from '@stratakit/icons/more-horizontal.svg'
 import type { InboxEntry } from '../utils/inboxEntries'
 import type { InboxSourceId } from '../utils/inboxPreferences'
-import { INBOX_SOURCE_META } from './inboxDisplay'
+import { describeInboxEmpty, INBOX_SOURCE_META } from './inboxDisplay'
 import { METER_TRACK_COLOR } from './workItemTableDisplay'
 import { TERTIARY_TEXT_COLOR } from './developmentCardDisplay'
 
@@ -100,6 +100,13 @@ const countSx: SxProps<Theme> = {
   fontVariantNumeric: 'tabular-nums',
 }
 
+// A section with items to look at says so in the accent color; one with none stays neutral.
+const activeCountSx: SxProps<Theme> = {
+  ...countSx,
+  bgcolor: 'var(--stratakit-color-bg-accent-muted)',
+  color: 'var(--stratakit-color-text-accent-strong)',
+}
+
 type InboxSectionProps<Value> = {
   source: InboxSourceId
   /** The items left after the quick filter and anything put away. */
@@ -150,7 +157,7 @@ function SectionBody<Value>({ source, entries, limit, loading, error, onRetry, n
     return (
       <Typography variant="body-sm" role="status" sx={{ display: 'flex', alignItems: 'center', gap: 1, px: 1.5, py: 1.25, color: 'text.secondary' }}>
         <Icon href={svgCheckmark} />
-        {notSetUp ?? (filtering ? 'Nothing here matches the quick filter.' : allClear ?? meta.allClear)}
+        {describeInboxEmpty(source, { notSetUp, filtering, allClear })}
       </Typography>
     )
   }
@@ -185,7 +192,7 @@ export function InboxSection<Value>(props: InboxSectionProps<Value>) {
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, px: 1.5, py: 0.5, minHeight: 40, bgcolor: 'background.paper', borderBottom: 1, borderColor: 'divider' }}>
         <Icon href={meta.iconHref} />
         <Typography id={headingId} variant="body-md" render={headingLevel === 'h3' ? <h3 /> : <h2 />} sx={{ fontWeight: 700, m: 0 }}>{meta.label}</Typography>
-        {counting ? <Box component="span" sx={countSx} aria-label={`${entries.length} ${entries.length === 1 ? 'item' : 'items'}`}>{entries.length}</Box> : null}
+        {counting ? <Box component="span" sx={entries.length > 0 ? activeCountSx : countSx} aria-label={`${entries.length} ${entries.length === 1 ? 'item' : 'items'}`}>{entries.length}</Box> : null}
         {loading && entries.length > 0 ? <CircularProgress size={14} aria-label={`Updating ${meta.label}`} /> : null}
         <Button
           size="small"
