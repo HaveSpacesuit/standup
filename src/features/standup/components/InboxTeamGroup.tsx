@@ -9,6 +9,7 @@ import type { TagRule } from '../../../ado/workItemStatus'
 import type { TeamProfile } from '../../../appSettings'
 import { useAssignmentPullRequests } from '../hooks/useAssignmentPullRequests'
 import { useAutoRefresh } from '../hooks/useAutoRefresh'
+import { useClearSections } from '../hooks/useClearSections'
 import { useCurrentUser } from '../hooks/useCurrentUser'
 import { useInboxGroupStatus, type InboxStatusReporter } from '../hooks/useInboxGroupStatus'
 import { usePullRequestReviewWaits } from '../hooks/usePullRequestReviewWaits'
@@ -18,6 +19,7 @@ import type { AssignmentOptions } from '../utils/assignmentOptions'
 import { countDraftPullRequests, groupPullRequestsByWorkItem } from '../utils/assignmentPullRequests'
 import type { AutoRefreshOptions } from '../utils/autoRefresh'
 import type { CardHighlightOptions } from '../utils/cardHighlightOptions'
+import { canFoldInboxSections } from '../utils/inboxClearSections'
 import {
   countTriageQueueRest,
   describeTriageAllClear,
@@ -39,7 +41,7 @@ import { peekTriageVisit } from '../utils/triageVisits'
 import { INBOX_SOURCE_META } from './inboxDisplay'
 import { InboxPullRequestRow } from './InboxPullRequestRow'
 import { InboxQueryRow, InboxSprintRow, InboxTriageRow } from './InboxSourceRows'
-import { createInboxSectionBuilder, isInboxSectionClear, type InboxSectionModel } from './inboxSectionBuilder'
+import { createInboxSectionBuilder, type InboxSectionModel } from './inboxSectionBuilder'
 import { InboxSectionGrid } from './InboxSectionGrid'
 import type { InboxHideAction } from './InboxSection'
 import { InboxWorkItemRow } from './InboxWorkItemRow'
@@ -386,11 +388,12 @@ function InboxTeamSections({
     }
   }
   const sections = sources.map(buildSection)
+  const clear = useClearSections(sections)
 
   const total = sections.reduce((sum, model) => sum + model.count, 0)
-  const clearLabels = sections.filter((model) => isInboxSectionClear(model) && !model.notSetUp).map((model) => INBOX_SOURCE_META[model.id].label)
+  const clearLabels = sections.filter((model) => clear.has(model.id) && !model.notSetUp).map((model) => INBOX_SOURCE_META[model.id].label)
   // Under a team's name, a team with nothing to do takes one line, so teams that need you are not pushed down the page.
-  const allClear = grouped && sections.length > 0 && sections.every((model) => isInboxSectionClear(model) || model.notSetUp) && clearLabels.length > 0
+  const allClear = grouped && sections.length > 0 && canFoldInboxSections(sections, clear) && clearLabels.length > 0
   const folded = allClear && !showWhenClear
 
   let summary: ReactNode = null
@@ -399,6 +402,7 @@ function InboxTeamSections({
       <Typography variant="body-sm" component="span" sx={summarySx}>
         <Icon href={svgCheckmark} />
         {filter.trim() ? 'Nothing here matches the quick filter.' : `All clear: ${clearLabels.join(', ')}`}
+        {loading ? <CircularProgress size={14} aria-label={`Updating ${team.displayName}`} /> : null}
       </Typography>
     )
   } else if (grouped) {
@@ -418,7 +422,7 @@ function InboxTeamSections({
       </Typography>
     )
   } else if (!folded) {
-    body = <InboxSectionGrid layout={layout}>{sections.map((model) => model.node)}</InboxSectionGrid>
+    body = <InboxSectionGrid layout={layout}>{sections.map((model) => model.render(clear.has(model.id)))}</InboxSectionGrid>
   }
 
   return (

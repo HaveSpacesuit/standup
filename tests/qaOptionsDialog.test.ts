@@ -570,6 +570,39 @@ test('Backlog options are persisted per team, restored after reload, and removed
   assert.equal(storage.has(backlogOptionsStorageKey('one')), false)
 })
 
+test('new teams receive assignment options when profiles change or Settings are saved', (t) => {
+  const profile = {
+    orgName: 'org', projectName: 'project', displayName: 'Team',
+    areaPath: 'area', iterationPath: 'iteration', teamName: 'Team', repoName: 'repo',
+  }
+  const first = { ...profile, id: 'one' }
+  const second = { ...profile, id: 'two' }
+  const third = { ...profile, id: 'three' }
+  const storage = new Map([
+    ['standup:team-profiles', JSON.stringify([first])],
+  ])
+  setupAppStorage(storage, t)
+  hooks.reset()
+  hooks.beginRender()
+  let state = useStandupAppState()
+  state.handleTeamProfilesChange([first, second])
+  hooks.beginRender()
+  state = useStandupAppState()
+  assert.deepEqual(state.assignmentOptionsByTeam.two, createDefaultAssignmentOptions())
+
+  state.saveGlobalSettings({
+    teamProfiles: [first, second, third],
+    imports: [],
+    selectedTeamId: 'one',
+    rememberLastView: false,
+    startOnInbox: false,
+    autoRefresh: { enabled: false, minutes: 15 },
+  })
+  hooks.beginRender()
+  state = useStandupAppState()
+  assert.deepEqual(state.assignmentOptionsByTeam.three, createDefaultAssignmentOptions())
+})
+
 test('team exports preserve the compact card setting and older imports default false', () => {
   const data = buildTeamDataExport({
     teamProfile: {

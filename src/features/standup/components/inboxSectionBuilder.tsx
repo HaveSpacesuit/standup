@@ -13,7 +13,8 @@ export type InboxSectionModel = {
   error: string | null
   /** The source has nothing chosen yet on its own page, so it has nothing to say either way. */
   notSetUp: boolean
-  node: ReactNode
+  /** The section itself; a section the group counts as clear shows a read in progress as an update, not a first read. */
+  render: (clear: boolean) => ReactNode
 }
 
 type SectionOptions<Value> = {
@@ -48,13 +49,14 @@ export function createInboxSectionBuilder({ hidden, filter, now, limit, headingL
       loading: options.loading,
       error: options.error,
       notSetUp: Boolean(options.notSetUp),
-      node: (
+      render: (clear) => (
         <InboxSection
           key={id}
           source={id}
           entries={visible}
           limit={limit}
-          loading={options.loading}
+          loading={options.loading && !clear}
+          updating={options.loading && clear}
           error={options.error}
           notSetUp={options.notSetUp}
           allClear={options.allClear}
@@ -70,9 +72,4 @@ export function createInboxSectionBuilder({ hidden, filter, now, limit, headingL
       ),
     }
   }
-}
-
-/** Nothing is waiting, loading, failing or put away in the section. */
-export function isInboxSectionClear(section: InboxSectionModel): boolean {
-  return !section.loading && !section.error && section.count === 0 && section.hiddenCount === 0
 }

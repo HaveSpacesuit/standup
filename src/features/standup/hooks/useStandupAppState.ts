@@ -91,11 +91,14 @@ function buildQaOptionsByTeam(teamProfiles: TeamProfile[]): Record<string, Retur
   )
 }
 
-function buildAssignmentOptionsByTeam(teamProfiles: TeamProfile[]): Record<string, AssignmentOptions> {
+function buildAssignmentOptionsByTeam(
+  teamProfiles: TeamProfile[],
+  previous: Record<string, AssignmentOptions> = {},
+): Record<string, AssignmentOptions> {
   return Object.fromEntries(
     teamProfiles.map((team) => [
       team.id,
-      parseStoredAssignmentOptions(localStorage.getItem(assignmentOptionsStorageKey(team.id))),
+      previous[team.id] ?? parseStoredAssignmentOptions(localStorage.getItem(assignmentOptionsStorageKey(team.id))),
     ]),
   )
 }
@@ -212,16 +215,12 @@ export function useStandupAppState(): UseStandupAppStateResult {
     }
 
     persistTeamProfiles(nextTeamProfiles)
-    assignmentOptionsRef.current = Object.fromEntries(
-      Object.entries(assignmentOptionsRef.current).filter(([teamId]) => nextTeamIds.has(teamId)),
-    )
+    assignmentOptionsRef.current = buildAssignmentOptionsByTeam(nextTeamProfiles, assignmentOptionsRef.current)
+    setAssignmentOptionsByTeam(assignmentOptionsRef.current)
     setQaSettingsByTeam((previous) => Object.fromEntries(
       Object.entries(previous).filter(([teamId]) => nextTeamIds.has(teamId)),
     ))
     setQaCardHighlightOptionsByTeam((previous) => Object.fromEntries(
-      Object.entries(previous).filter(([teamId]) => nextTeamIds.has(teamId)),
-    ))
-    setAssignmentOptionsByTeam((previous) => Object.fromEntries(
       Object.entries(previous).filter(([teamId]) => nextTeamIds.has(teamId)),
     ))
     setBacklogOptionsByTeam((previous) => Object.fromEntries(
@@ -394,9 +393,10 @@ export function useStandupAppState(): UseStandupAppStateResult {
       ...Object.fromEntries(imports.map((data) => [data.teamProfile.id, { options: data.qaOptions, unreadable: false }])),
     }))
     setQaCardHighlightOptionsByTeam((previous) => retained(previous))
-    assignmentOptionsRef.current = {
-      ...retained(assignmentOptionsRef.current), ...Object.fromEntries(imports.map((data) => [data.teamProfile.id, data.assignmentOptions])),
-    }
+    assignmentOptionsRef.current = buildAssignmentOptionsByTeam(draft.teamProfiles, {
+      ...retained(assignmentOptionsRef.current),
+      ...Object.fromEntries(imports.map((data) => [data.teamProfile.id, data.assignmentOptions])),
+    })
     setAssignmentOptionsByTeam(assignmentOptionsRef.current)
     setBacklogOptionsByTeam((previous) => ({
       ...retained(previous), ...Object.fromEntries(imports.map((data) => [data.teamProfile.id, data.backlogOptions])),

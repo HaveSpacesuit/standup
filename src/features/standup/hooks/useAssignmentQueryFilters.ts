@@ -4,6 +4,8 @@ import type { AssignmentOptions } from '../utils/assignmentOptions'
 import { DEFAULT_ASSIGNMENT_SPRINT_FILTER } from '../utils/assignmentOptions'
 import { resolveSelectedIterationPaths } from '../utils/qaOptions'
 
+const EMPTY_WORK_ITEM_TYPES: string[] = []
+
 type UseAssignmentQueryFiltersArgs = {
   selectedTeamId: string
   teamIterations: TeamIterationOption[]
@@ -37,6 +39,6 @@ export function useAssignmentQueryFilters({
   return {
     selectedAssignmentIterationPaths,
     useDefaultAssignmentIterationWindow,
-    selectedAssignmentWorkItemTypes: assignmentOptionsByTeam?.[selectedTeamId]?.includeWorkItemTypes ?? [],
+    selectedAssignmentWorkItemTypes: assignmentOptionsByTeam?.[selectedTeamId]?.includeWorkItemTypes ?? EMPTY_WORK_ITEM_TYPES,
   }
 }

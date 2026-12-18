@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Box, CircularProgress, Typography } from '@mui/material'
 import { AdoHttpClient } from '../../../ado/httpClient'
 import { useAutoRefresh } from '../hooks/useAutoRefresh'
+import { useClearSections } from '../hooks/useClearSections'
 import { useInboxGroupStatus } from '../hooks/useInboxGroupStatus'
 import { usePipelineRuns } from '../hooks/usePipelineRuns'
 import { useTestHealthInbox } from '../hooks/useTestHealthInbox'
@@ -124,9 +125,10 @@ export function InboxSharedGroup({
     })
   }
   const sections = sources.map(buildSection)
+  const clear = useClearSections(sections)
   if (sections.length === 0) return null
 
-  const grid: ReactNode = <InboxSectionGrid layout={layout}>{sections.map((model) => model.node)}</InboxSectionGrid>
+  const grid: ReactNode = <InboxSectionGrid layout={layout}>{sections.map((model) => model.render(clear.has(model.id)))}</InboxSectionGrid>
   if (!showHeading) return grid
 
   const total = sections.reduce((sum, model) => sum + model.count, 0)

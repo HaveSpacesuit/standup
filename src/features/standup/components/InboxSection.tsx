@@ -108,6 +108,8 @@ type InboxSectionProps<Value> = {
   limit: number
   /** Nothing has been read yet. */
   loading?: boolean
+  /** Reading again while it shows what it has, such as an all-clear line that holds until the read ends. */
+  updating?: boolean
   error?: string | null
   onRetry?: () => void
   /** Says so, in place of the all-clear line, when the source's page has nothing chosen yet, such as no pinned queries. */
@@ -175,7 +177,7 @@ function SectionBody<Value>({ source, entries, limit, loading, error, onRetry, n
 
 /** One source's items under a heading with its count and a link to the page that owns them. */
 export function InboxSection<Value>(props: InboxSectionProps<Value>) {
-  const { source, entries, loading, error, hiddenCount, onRestoreHidden, note, headingLevel = 'h2', onOpenPage } = props
+  const { source, entries, loading, updating, error, hiddenCount, onRestoreHidden, note, headingLevel = 'h2', onOpenPage } = props
   const meta = INBOX_SOURCE_META[source]
   const headingId = useId()
   const counting = !(loading && entries.length === 0) && !(error && entries.length === 0)
@@ -186,7 +188,7 @@ export function InboxSection<Value>(props: InboxSectionProps<Value>) {
         <Icon href={meta.iconHref} />
         <Typography id={headingId} variant="body-md" render={headingLevel === 'h3' ? <h3 /> : <h2 />} sx={{ fontWeight: 700, m: 0 }}>{meta.label}</Typography>
         {counting ? <Box component="span" sx={countSx} aria-label={`${entries.length} ${entries.length === 1 ? 'item' : 'items'}`}>{entries.length}</Box> : null}
-        {loading && entries.length > 0 ? <CircularProgress size={14} aria-label={`Updating ${meta.label}`} /> : null}
+        {(loading && entries.length > 0) || updating ? <CircularProgress size={14} aria-label={`Updating ${meta.label}`} /> : null}
         <Button
           size="small"
           variant="text"
