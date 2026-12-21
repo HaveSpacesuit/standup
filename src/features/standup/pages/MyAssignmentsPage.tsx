@@ -15,6 +15,8 @@ import {
 import { Icon } from '@stratakit/mui'
 import svgChat from '@stratakit/icons/chat.svg'
 import svgCloudSync from '@stratakit/icons/cloud-sync.svg'
+import svgPlay from '@stratakit/icons/play.svg'
+import svgStatusUpdate from '@stratakit/icons/status-update.svg'
 import svgUser from '@stratakit/icons/user.svg'
 import { getTeamProfileLabel } from '../../../appSettings'
 import type { IterationWindowInfo, TeamIterationOption, TeamMember, WorkItemSummary } from '../../../ado/types'
@@ -59,6 +61,11 @@ import { getPreviousSprint } from '../utils/sprintLens'
 const GROUPING_LABELS: Record<AssignmentGrouping, string> = {
   move: 'Next move',
   state: 'State',
+}
+
+const GROUPING_ICONS: Record<AssignmentGrouping, string> = {
+  move: svgPlay,
+  state: svgStatusUpdate,
 }
 
 const NO_CHANGES: ReadonlyMap<number, AssignmentChange> = new Map()
@@ -373,7 +380,11 @@ export function MyAssignmentsPage({
               }}
             >
               {ASSIGNMENT_GROUPINGS.map((key) => (
-                <ToggleButton key={key} value={key} render={<Button size="small" />}>
+                <ToggleButton
+                  key={key}
+                  value={key}
+                  render={<Button size="small" startIcon={<Icon href={GROUPING_ICONS[key]} />} />}
+                >
                   {GROUPING_LABELS[key]}
                 </ToggleButton>
               ))}
