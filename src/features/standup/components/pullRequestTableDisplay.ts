@@ -1,3 +1,4 @@
+import svgChat from '@stratakit/icons/chat.svg'
 import svgGitMerge from '@stratakit/icons/git-merge.svg'
 import svgHourglass from '@stratakit/icons/hourglass.svg'
 import svgInspection from '@stratakit/icons/inspection.svg'
@@ -8,7 +9,7 @@ import { isPullRequestReviewSatisfied } from '../../../ado/pullRequestReview'
 import type { PullRequestActivity, PullRequestActivityKind } from '../../../ado/pullRequestActivity'
 import type { TeamPullRequest } from '../../../ado/teamPullRequestInboxApi'
 import type { PullRequestCheckDetail } from '../../../ado/types'
-import { COMMENT_REQUIREMENTS_POLICY_TYPE, isAwaitingCurrentUserReview, isReadyForCurrentUser } from '../utils/teamPullRequestViews'
+import { COMMENT_REQUIREMENTS_POLICY_TYPE, isAwaitingCurrentUserReview, isMentioningCurrentUser, isReadyForCurrentUser } from '../utils/teamPullRequestViews'
 import { getChecksPresentation } from './pullRequestChecksPresentation'
 import {
   formatShortAge,
@@ -273,6 +274,17 @@ function resolveTableStep(pr: TeamPullRequest, currentUserId?: string): PullRequ
   })
 
   const reviewStep = getCurrentUserReviewStep(pr, currentUserId, groups, queueChecks)
+  // An @mention asks for the user by name, so it comes before whatever else the PR waits on.
+  if (isMentioningCurrentUser(pr, currentUserId)) {
+    return {
+      tone: 'neutral',
+      iconHref: svgChat,
+      text: 'Mentioned you',
+      tooltip: 'Someone mentioned you in an open thread after your latest comment, vote, or push.',
+      detail: 'You · reply in Azure DevOps',
+      queueChecks,
+    }
+  }
   if (reviewStep) return reviewStep
   if (groups.failing.length || pr.summary.reviewState) {
     return fromBase(owner, groups.failing.length > 1 ? `Fix ${groups.failing.length} failing checks` : base.text)

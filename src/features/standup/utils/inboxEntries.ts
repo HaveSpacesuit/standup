@@ -10,7 +10,7 @@ import { AT_RISK_PROJECTED_SHARE, type ReadySprintForecast, type SprintForecast 
 import type { FinishIdea, PlacementIdea, StalledIdea } from './sprintRecovery'
 import type { SprintRecovery } from './sprintRecoveryInput'
 import { isSnoozed, type SnoozeMap } from './sprintRecoverySnooze'
-import { isReadyForCurrentUser } from './teamPullRequestViews'
+import { isMentioningCurrentUser, isReadyForCurrentUser } from './teamPullRequestViews'
 import { formatPassRate, formatTestCount, formatTestUsualRange, pluralizeTests, TEST_HEALTH_STATUS_LABELS, testPipelineShortName, type TestPipelineHealth, type TestTimeAxis } from './testHealth'
 import { testStageLabel, type TestPipeline } from './testPipelines'
 import { countTriageGroup, formatTriageVisit, getTriageEntry, groupTriageInbox, type TriageInboxGroupKey } from './triageInbox'
@@ -109,8 +109,12 @@ function toPullRequestEntry(source: InboxSourceId, pr: TeamPullRequest, currentU
   const step = getPullRequestTableStep(pr, currentUserId)
   return {
     key: inboxEntryKey(source, getPullRequestKey(pr)),
-    // A new push or a new vote from the user changes what is waiting on them, so the item comes back.
-    signature: [step.text, step.detail, pr.lastMergeSourceCommitId, pr.currentUserFeedback?.updatedAt, pr.currentUserFeedback?.state].join('|'),
+    // A new push, a new vote from the user, or a new mention changes what is waiting on them, so the item comes back.
+    signature: [
+      step.text, step.detail, pr.lastMergeSourceCommitId, pr.currentUserFeedback?.updatedAt, pr.currentUserFeedback?.state,
+      // Only when present, so signatures saved before mentions were read still match.
+      ...(pr.currentUserFeedback?.mentionedAt ? [pr.currentUserFeedback.mentionedAt] : []),
+    ].join('|'),
     searchText: [pr.id, pr.title, pr.repositoryName, pr.targetBranch, step.text, ...pr.linkedWorkItems.map((item) => `${item.id} ${item.title ?? ''}`)].join(' '),
     value: { pr, step, soleBlocker: getSoleBlockerChecks(pr) },
   }
@@ -171,10 +175,10 @@ export function getMyPullRequestEntries({ rows, pullRequests, inboxPullRequests,
   return ranked.sort((left, right) => left.urgency - right.urgency).map(({ entry }) => entry)
 }
 
-/** Pull requests the viewer is a reviewer on that are worth opening now, the oldest first. */
+/** Pull requests the viewer is a reviewer on that are worth opening now, or that mention them, the oldest first. */
 export function getToReviewEntries(items: readonly TeamPullRequest[], currentUserId: string | undefined): InboxEntry<InboxPullRequest>[] {
   return items
-    .filter((pr) => isReadyForCurrentUser(pr, currentUserId))
+    .filter((pr) => isReadyForCurrentUser(pr, currentUserId) || isMentioningCurrentUser(pr, currentUserId))
     .sort((left, right) => (Date.parse(left.createdAt ?? '') || Infinity) - (Date.parse(right.createdAt ?? '') || Infinity))
     .map((pr) => toPullRequestEntry('to-review', pr, currentUserId))
 }

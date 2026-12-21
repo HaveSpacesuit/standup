@@ -60,6 +60,7 @@ import {
   getPullRequestsForView,
   hasAttentionFacet,
   hasFailingReviewCheck,
+  NEEDS_INPUT_AFTER_DAYS,
   PULL_REQUEST_VIEW_FACETS,
   PULL_REQUEST_VIEWS,
   type PullRequestAttentionFacet,
@@ -113,9 +114,24 @@ const FACETS = [
     key: 'ready-for-you',
     label: 'Ready for your review',
     tone: 'info',
-    description: 'You\'re a reviewer who hasn\'t approved and required checks pass (an expired pass counts; open comments don\'t block). '
+    description: 'You\'re a reviewer who hasn\'t approved and every required check passes (an expired pass counts). Unresolved comments '
+      + 'block only while a thread waits on the author; threads the author answered last, or their own notes, don\'t. '
       + 'After your open threads, a Wait for author/Reject vote, or Wait for more updates, it takes a push, an author comment, or a '
       + 'reply in your threads to make it ready again; waiting on failing checks also ends when they pass.',
+  },
+  {
+    key: 'mentioned',
+    label: 'Mentions you',
+    tone: 'info',
+    description: 'Someone @mentioned you in an open thread on another author\'s PR since your latest comment, vote, or push. '
+      + 'These also appear in the Inbox\'s To review section.',
+  },
+  {
+    key: 'needs-input',
+    label: 'Could use your input',
+    tone: 'attention',
+    description: `A PR you review where a required check has failed for ${NEEDS_INPUT_AFTER_DAYS}+ days, or that nobody has voted on `
+      + `${NEEDS_INPUT_AFTER_DAYS}+ days after it was published. Comment and work item linking policies don't count, and Wait for more updates mutes it.`,
   },
 ] as const
 

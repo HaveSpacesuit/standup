@@ -30,7 +30,7 @@ export const INBOX_SOURCE_META: Record<InboxSourceId, InboxSourceMeta> = {
   },
   'to-review': {
     label: 'To review',
-    description: 'Pull requests you are a reviewer on that are ready for you now: checks pass, and anything you commented on has an update.',
+    description: 'Pull requests you are a reviewer on that are ready for you now (checks pass, and anything you commented on has an update), and others\' pull requests where someone mentioned you.',
     iconHref: svgInspection,
     pageHref: '#pull-requests',
     pageLabel: 'Pull requests',

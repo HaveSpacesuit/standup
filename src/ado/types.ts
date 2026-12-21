@@ -147,6 +147,8 @@ export type PullRequestCheckDetail = {
   /** The evaluation record ID is only present for requeueable build-policy checks. */
   evaluationId?: string
   buildId?: number
+  /** When Azure DevOps last finished evaluating the policy, such as when its build failed. */
+  completedAt?: string
 }
 
 export type PullRequestChecksSummary = {

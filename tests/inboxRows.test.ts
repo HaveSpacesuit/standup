@@ -1,7 +1,7 @@
 import './stratakitNodeGlobals.ts'
 import assert from 'node:assert/strict'
 import { after, test } from 'node:test'
-import { createElement } from 'react'
+import { act, createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createServer } from 'vite'
 import { JSDOM } from 'jsdom'
@@ -16,8 +16,79 @@ after(() => server.close())
 const { Root } = await server.ssrLoadModule('@stratakit/mui')
 const { InboxRow } = await server.ssrLoadModule('/src/features/standup/components/InboxSection.tsx')
 const { InboxPullRequestRow } = await server.ssrLoadModule('/src/features/standup/components/InboxPullRequestRow.tsx')
+const { InboxTeamGroup } = await server.ssrLoadModule('/src/features/standup/components/InboxTeamGroup.tsx')
 
 const noop = () => {}
+
+test('section refresh reloads only its source and blocks duplicate clicks while reading', async (t) => {
+  const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost/' })
+  const globals = {
+    window: dom.window,
+    document: dom.window.document,
+    localStorage: dom.window.localStorage,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  }
+  for (const [name, value] of Object.entries(globals)) {
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, name)
+    Object.defineProperty(globalThis, name, { configurable: true, value })
+    t.after(() => {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+      else Reflect.deleteProperty(globalThis, name)
+    })
+  }
+  const { createRoot } = await import('react-dom/client')
+  const root = createRoot(dom.window.document.getElementById('root')!)
+  const team = { id: 'team', displayName: 'Team', orgName: 'org', projectName: 'project', teamName: 'Team', repoName: '', areaPath: '', iterationPath: '' }
+  localStorage.setItem('standup:pinned-queries:team', JSON.stringify(['11111111-2222-3333-4444-555555555555']))
+  const queryResults = { items: [] }
+  let finishQuery: () => void = noop
+  const queryRead = t.mock.fn(() => Promise.resolve(queryResults))
+  const prRead = t.mock.fn(async (_team: unknown, _signal: AbortSignal, _options: { forceRefresh: boolean }) => ({
+    items: [], teamId: team.id, currentUserId: 'me', syncedAt: Date.now(),
+  }))
+  const iterations = t.mock.fn(async () => [])
+  const engine = {
+    getSavedQueryResults: queryRead,
+    getTeamPullRequestInbox: prRead,
+    getTeamIterations: iterations,
+    getProjectWorkItemStates: async () => [],
+    getProjectWorkItemTypes: async () => [],
+    getProjectWorkItemStatesByType: async () => ({}),
+  }
+  try {
+    await act(async () => root.render(createElement(Root, null, createElement(InboxTeamGroup, {
+      team, queryEngine: engine, sources: ['queries', 'to-review'], layout: 'cards',
+      limit: 5, filter: '', refreshNonce: 0, hidden: {}, autoRefresh: { enabled: false, minutes: 15 },
+      showHeading: false, collapsed: false, tagRulesByTeam: {}, assignmentOptionsByTeam: {}, triageSettingsByTeam: {},
+      onHide: noop, onRestoreHidden: noop, onStatusChange: noop, onCollapsedChange: noop, onOpenTeamPage: noop,
+    }))))
+    assert.equal(queryRead.mock.callCount(), 1)
+    assert.equal(prRead.mock.callCount(), 1)
+
+    const queryButton = dom.window.document.querySelector<HTMLButtonElement>('button[aria-label="Refresh Queries section"]')!
+    queryRead.mock.mockImplementationOnce(() => new Promise<typeof queryResults>((resolve) => {
+      finishQuery = () => resolve(queryResults)
+    }))
+    await act(async () => queryButton.click())
+    assert.equal(queryButton.getAttribute('aria-busy'), 'true')
+    assert.match(queryButton.closest('section')!.textContent!, /Nothing new in your pinned queries/)
+    await act(async () => queryButton.click())
+    assert.equal(queryRead.mock.callCount(), 2)
+    assert.equal(prRead.mock.callCount(), 1)
+    await act(async () => finishQuery())
+    assert.equal(queryButton.hasAttribute('aria-busy'), false)
+
+    const prButton = dom.window.document.querySelector<HTMLButtonElement>('button[aria-label="Refresh To review section"]')!
+    await act(async () => prButton.click())
+    assert.equal(queryRead.mock.callCount(), 2)
+    assert.equal(prRead.mock.callCount(), 2)
+    assert.deepEqual(prRead.mock.calls[1].arguments[2], { forceRefresh: true })
+    assert.equal(iterations.mock.callCount(), 1)
+  } finally {
+    await act(async () => root.unmount())
+    dom.window.close()
+  }
+})
 
 /** The accessible names of the row's buttons and status, in order. */
 function rowTools(element: unknown) {

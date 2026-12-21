@@ -30,16 +30,31 @@ checked when available (Azure DevOps Graph read access is required); lookup fail
 but do not exclude configured-team assignments. Drafts and your own PRs are excluded.
 
 To review starts with the **Ready for your review** chip pressed, highlighting the PRs worth opening
-now. Every required check must be passing: a pass that has since expired counts, and unresolved
-comments (a failing Comment requirements policy) don't block, since resolving review threads is
-part of the review. Anything you're waiting on must also have been answered. That covers your open
+now. Every required check must be passing; a pass that has since expired counts. Reviewer policies
+(minimum or required reviewers) don't block, since they wait on the review itself. A failing Comment
+requirements policy blocks only while an open thread waits on the author: one of yours with nothing
+new since your feedback (see below), or someone else's whose latest comment isn't the author's.
+Threads the author answered last, or that only the author commented in, don't hold the PR back, so
+another reviewer's slow resolving or the author's own notes never hide it from you. The Inbox's To
+review section uses the same rule. Anything you're waiting on must also have
+been answered. That covers your open
 (Active or Pending) threads you commented in and a Wait for author or Reject vote. They count as
 answered when, after your latest comment, vote, or Wait for more updates, someone else pushed, the
 PR's author commented anywhere, or anyone replied in a thread you commented in. With all your threads
 resolved and no Wait for author or Reject vote, nothing is waiting. Until then the row is dimmed and
 **Next step** reads "Waiting on author" with your vote or open thread count; once answered it reads
 "Updated since your review · You · review again". This reuses the threads loaded for latest activity;
-if they cannot be read, the PR is not held back.
+if they cannot be read, your feedback doesn't hold the PR back, but a failing Comment requirements
+policy does.
+
+**Mentions you** highlights others' published PRs where someone @mentioned you in an open thread
+since your latest comment, vote, or push there, whether or not you're a reviewer and whatever its
+checks. **Next step** reads "Mentioned you · You · reply in Azure DevOps". These PRs also appear in the
+Inbox's To review section, and a newer mention brings back one you put away. **Could use your input**
+highlights PRs you review where a required check (other than Comment requirements or Work item
+linking) has been failing for 3+ days, by when Azure DevOps last evaluated it, or where nobody has
+voted 3+ days after the PR was published and you have no open feedback on it. It shows on the Pull
+requests page only, in Team PRs and To review.
 
 To mute any PR you review until it changes, whatever its checks or comments, press the hourglass
 **Wait for more updates** toggle at the end of its **Next step** cell. Say a small push left your
@@ -48,7 +63,8 @@ toggle shows on row hover or keyboard focus (always on touch screens) and stays 
 wait. It is offered in To review and on your review rows in Team PRs, not on drafts, your own PRs, or
 PRs you approved. The row reads "Waiting on author · You're waiting for more updates" and leaves the
 chip until the next push by someone else, author comment, or reply in your threads, compared by Azure
-DevOps timestamps rather than your clock. If a required check other than Comment requirements was
+DevOps timestamps rather than your clock. A mention of you newer than the one you'd seen when you
+chose to wait ends it too. If a required check other than Comment requirements was
 failing when you chose to wait, the wait also ends once required checks pass (an expired pass counts;
 a re-run still in progress doesn't). Press the toggle again to stop waiting. The choice is saved in
 this browser only. A wait is forgotten once it no longer holds (newer activity, your own comment or
@@ -83,8 +99,9 @@ and policy updates are ignored. If the threads cannot be read, the line shows "A
 **Needs attention** highlights validation problems, PRs open 14+ days, missing reviewers (drafts excluded), PRs
 waiting for their first review (no reviewer has voted yet and every required check is passing; a
 pass that has since expired counts; failing, pending, or unknown checks and drafts do not), and PRs
-**Ready for your review** (described under To review; Team PRs offers it too). A view leaves out chips
-that can never match there: Ready for your review on My PRs and No reviewers on To review. Each view
+**Ready for your review**, **Mentions you**, and **Could use your input** (described under To review;
+Team PRs offers them too). A view leaves out chips that can never match there: Ready for your review,
+Mentions you, and Could use your input on My PRs, and No reviewers on To review. Each view
 remembers its own chip in this browser, including a cleared one, whether or not the last view is remembered.
 The queue snapshot follows the selected PR view, showing author/repository totals, an age
 distribution (under 3 days, 3-6 days, and 7+ days), and the oldest PR. Displayed ages use
@@ -270,6 +287,9 @@ not in team exports. Development, Quality Assurance, Triage, Queries, Pull reque
 page with older data refreshes it on entry. Manual refresh resets that page's clock, and an in-progress load
 is never overlapped. Failed automatic refreshes retain the normal error display and wait an interval before
 retrying. The browser also checks elapsed time when focus or visibility changes, so a suspended tab catches up.
+
+On the main **Inbox** page, use the refresh icon in a section header to reload that source instead of
+refreshing the whole page. Sections that share the same team's board or pull request data may update together.
 
 The toolbar's View toggle switches between the Developers board and the Sprint view. The Sprint view is
 the same board with one lane per sprint instead of per person: the current sprint first and open,

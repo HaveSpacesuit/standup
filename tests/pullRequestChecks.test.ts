@@ -86,6 +86,7 @@ test('checks record their policy type even when the policy has a custom display 
     createClient({
       value: [{
         status: 'rejected',
+        completedDate: '2025-03-01T00:00:00Z',
         configuration: {
           isBlocking: true,
           type: { displayName: 'Comment requirements' },
@@ -100,6 +101,7 @@ test('checks record their policy type even when the policy has a custom display 
 
   assert.equal(checks.checks[0].name, 'Resolve all threads')
   assert.equal(checks.checks[0].policyType, 'comment requirements')
+  assert.equal(checks.checks[0].completedAt, '2025-03-01T00:00:00Z', 'when it failed, for spotting stuck checks')
 })
 
 for (const status of ['queued', 'running']) {

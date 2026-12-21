@@ -22,7 +22,9 @@ type SectionOptions<Value> = {
   error: string | null
   notSetUp?: string
   allClear?: string
-  onRetry?: () => void
+  onRefresh?: () => void
+  /** A source may keep its entries while re-reading. */
+  refreshing?: boolean
   note?: ReactNode
   renderEntry: (entry: InboxEntry<Value>) => ReactNode
 }
@@ -56,11 +58,11 @@ export function createInboxSectionBuilder({ hidden, filter, now, limit, headingL
           entries={visible}
           limit={limit}
           loading={options.loading && !clear}
-          updating={options.loading && clear}
+          updating={options.refreshing || (options.loading && clear)}
           error={options.error}
           notSetUp={options.notSetUp}
           allClear={options.allClear}
-          onRetry={options.onRetry}
+          onRefresh={options.onRefresh}
           filtering={filter.trim() !== ''}
           hiddenCount={hiddenKeys.length}
           onRestoreHidden={() => onRestoreHidden(hiddenKeys)}

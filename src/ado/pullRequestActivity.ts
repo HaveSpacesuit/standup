@@ -123,6 +123,18 @@ export type ReviewerFeedback = {
   /** Open (active or pending) threads the reviewer commented in. */
   openThreadCount: number
   /**
+   * Open threads the reviewer didn't comment in whose latest comment isn't the author's, so they wait on the author.
+   * Others' threads the author answered last, or only the author commented in, aren't counted. Absent when there are none.
+   */
+  authorTurnThreadCount?: number
+  /**
+   * The latest @mention of the reviewer by someone else in an open thread, when it is newer than the reviewer's latest
+   * comment, vote, or push.
+   */
+  mentionedAt?: string
+  /** The PR's latest draft publish, or its creation when it was never a draft. */
+  publishedAt?: string
+  /**
    * `awaiting-author`: nothing has happened since the reviewer's latest comment or Wait for author or Reject vote.
    * `updated`: since then, someone else pushed, the author commented, or someone replied in a thread the reviewer commented in.
    * Absent when the reviewer has no open threads or blocking vote, or when their latest feedback has no readable time.
@@ -165,19 +177,42 @@ export function resolveReviewerFeedback(
   const isReviewer = (id: string | undefined) => id?.toLowerCase() === reviewerId
   const live = threads.filter((thread) => !thread.isDeleted)
 
+  // Azure DevOps stores an @mention in the comment text as @<identity id>.
+  const mention = `@<${reviewerId}>`
   let openThreadCount = 0
+  let authorTurnThreadCount = 0
   let reviewedAt = Number.NEGATIVE_INFINITY
+  let activeAt = Number.NEGATIVE_INFINITY
+  let mentionedAt = Number.NEGATIVE_INFINITY
   for (const thread of live) {
-    const own = textComments(thread).filter((comment) => isReviewer(comment.author?.id))
-    if (own.length && OPEN_THREAD_STATUSES.has(thread.status?.toLowerCase() ?? '')) openThreadCount++
+    const comments = textComments(thread)
+    const own = comments.filter((comment) => isReviewer(comment.author?.id))
+    if (OPEN_THREAD_STATUSES.has(thread.status?.toLowerCase() ?? '')) {
+      if (own.length) openThreadCount++
+      else if (comments.length) {
+        const latest = comments.reduce((newest, comment) => (timeOf(comment.publishedDate) >= timeOf(newest.publishedDate) ? comment : newest))
+        if (author === undefined || latest.author?.id?.toLowerCase() !== author) authorTurnThreadCount++
+      }
+      for (const comment of comments) {
+        if (!isReviewer(comment.author?.id) && comment.content?.toLowerCase().includes(mention)) {
+          mentionedAt = Math.max(mentionedAt, timeOf(comment.publishedDate))
+        }
+      }
+    }
     for (const comment of own) reviewedAt = Math.max(reviewedAt, timeOf(comment.publishedDate))
-    if (reviewer.vote < 0
-      && readProperty(thread, 'CodeReviewThreadType') === 'VoteUpdate'
-      && isReviewer(readProperty(thread, 'CodeReviewVotedByTfId'))
-      && Number(readProperty(thread, 'CodeReviewVoteResult')) < 0) {
-      reviewedAt = Math.max(reviewedAt, timeOf(thread.publishedDate))
+    const threadType = readProperty(thread, 'CodeReviewThreadType')
+    if (threadType === 'VoteUpdate' && isReviewer(readProperty(thread, 'CodeReviewVotedByTfId'))) {
+      activeAt = Math.max(activeAt, timeOf(thread.publishedDate))
+      if (reviewer.vote < 0 && Number(readProperty(thread, 'CodeReviewVoteResult')) < 0) {
+        reviewedAt = Math.max(reviewedAt, timeOf(thread.publishedDate))
+      }
+    }
+    if (threadType === 'RefUpdate' && isReviewer(readProperty(thread, 'CodeReviewRefUpdatedByTfId'))) {
+      activeAt = Math.max(activeAt, timeOf(thread.publishedDate))
     }
   }
+  activeAt = Math.max(activeAt, reviewedAt)
+  const publishedAt = Math.max(timeOf(createdAt), ...live.flatMap(readPublishTimes).map(timeOf))
   let updatedAt = timeOf(createdAt)
   for (const thread of live) {
     if (readProperty(thread, 'CodeReviewThreadType') === 'RefUpdate' && !isReviewer(readProperty(thread, 'CodeReviewRefUpdatedByTfId'))) {
@@ -192,7 +227,12 @@ export function resolveReviewerFeedback(
       }
     }
   }
-  const updated = Number.isFinite(updatedAt) ? { updatedAt: new Date(updatedAt).toISOString() } : {}
+  const updated = {
+    ...(authorTurnThreadCount ? { authorTurnThreadCount } : {}),
+    ...(Number.isFinite(mentionedAt) && mentionedAt > activeAt ? { mentionedAt: new Date(mentionedAt).toISOString() } : {}),
+    ...(Number.isFinite(publishedAt) ? { publishedAt: new Date(publishedAt).toISOString() } : {}),
+    ...(Number.isFinite(updatedAt) ? { updatedAt: new Date(updatedAt).toISOString() } : {}),
+  }
   if ((!openThreadCount && reviewer.vote >= 0) || !Number.isFinite(reviewedAt)) return { openThreadCount, ...updated }
   return updatedAt > reviewedAt
     ? { openThreadCount, state: 'updated', ...updated }

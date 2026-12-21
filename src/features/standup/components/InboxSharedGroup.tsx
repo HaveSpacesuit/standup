@@ -112,9 +112,13 @@ export function InboxSharedGroup({
     if (id === 'pipelines') {
       return section(id, pipelineEntries, {
         loading: pipelineRuns.loading && pipelineEntries.length === 0,
-        error: pipelineWatches.error,
+        error: pipelineWatches.error ?? (pipelineRuns.histories
+          ?.filter((history) => history.error)
+          .map(({ watch, error }) => `${watch.shortName ?? watch.name}: ${error}`)
+          .join(' ') || null),
         notSetUp: pipelineWatches.watches.length === 0 ? 'No pipelines are watched.' : undefined,
-        onRetry: pipelineRefresh.onRefresh,
+        refreshing: pipelineRefresh.busy,
+        onRefresh: pipelineRefresh.onRefresh,
         renderEntry: (entry) => <InboxPipelineRow key={entry.key} entry={entry} refresh={pipelineRefresh} onHide={onHide} />,
       })
     }
@@ -122,7 +126,8 @@ export function InboxSharedGroup({
       loading: testHealth.loading && testEntries.length === 0,
       error: testHealth.error,
       notSetUp: testHealth.configured === 0 ? 'No test pipelines are chosen.' : undefined,
-      onRetry: testRefresh.onRefresh,
+      refreshing: testRefresh.busy,
+      onRefresh: testRefresh.onRefresh,
       renderEntry: (entry) => <InboxTestRow key={entry.key} entry={entry} refresh={testRefresh} onHide={onHide} />,
     })
   }

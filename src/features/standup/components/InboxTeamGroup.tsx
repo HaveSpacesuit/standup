@@ -185,19 +185,22 @@ function InboxTeamSections({
     [viewer, myPrsOn, data.boardError, data.boardItems, data.currentIterationName, data.teamIterations, data.rolledOverItemIds, data.workItemAssignees],
   )
 
-  // With the board off, nothing else refreshes the pull request inbox, so the group counts its own reads.
+  // Explicit PR refreshes bypass the cache, even when the board is on.
   const [pullRequestNonce, setPullRequestNonce] = useState(0)
   const [queryNonce, setQueryNonce] = useState(0)
-  const refreshBoard = () => {
+  const refreshPullRequests = () => setPullRequestNonce((current) => current + 1)
+  const refreshQueries = () => setQueryNonce((current) => current + 1)
+  const refreshTeamBoard = () => data.refreshBoard(true)
+  const refreshTeam = () => {
     data.refresh(true)
-    if (!boardOn) setPullRequestNonce((current) => current + 1)
+    if (!boardOn) refreshPullRequests()
   }
   const pullRequestInbox = useAssignmentPullRequests({
     queryEngine,
     team,
     enabled: canLoad && (myPrsOn || toReviewOn),
     reloadKey: boardOn ? data.syncedAt : null,
-    onBoardRefresh: refreshBoard,
+    onBoardRefresh: refreshTeam,
     refreshNonce: pullRequestNonce,
   })
 
@@ -209,8 +212,8 @@ function InboxTeamSections({
   })
 
   const runPageRefresh = () => {
-    refreshBoard()
-    setQueryNonce((current) => current + 1)
+    refreshTeam()
+    refreshQueries()
   }
   const latestPageRefresh = useRef(runPageRefresh)
   const handledRefresh = useRef(refreshNonce)
@@ -323,7 +326,7 @@ function InboxTeamSections({
     onOpenPage: grouped ? () => onOpenTeamPage(team.id) : undefined,
   })
 
-  const sprintRefresh = { busy: data.boardLoading, onRefresh: refreshBoard }
+  const sprintRefresh = { busy: data.boardLoading || data.sprintForecast.status === 'loading', onRefresh: refreshTeamBoard }
 
   const buildSection = (id: TeamInboxSourceId): InboxSectionModel => {
     switch (id) {
@@ -331,7 +334,8 @@ function InboxTeamSections({
         return section(id, myPullRequests, {
           loading: myPullRequestsLoading,
           error: myPullRequestsError,
-          onRetry: pullRequestInbox.error ? pullRequestInbox.retry : refreshBoard,
+          refreshing: data.boardLoading || pullRequestInbox.reading,
+          onRefresh: pullRequestInbox.error ? refreshPullRequests : refreshTeamBoard,
           renderEntry: (entry) => {
             if (isPullRequestEntry(entry)) {
               return <InboxPullRequestRow key={entry.key} entry={entry} team={team} actions={pullRequestInbox.actions} reloading={pullRequestInbox.reloadingKeys.has(getPullRequestKey(entry.value.pr))} onReload={pullRequestInbox.reloadPullRequest} onHide={onHide} />
@@ -358,7 +362,8 @@ function InboxTeamSections({
         return section(id, toReview, {
           loading: pullRequestInbox.loading,
           error: pullRequestError,
-          onRetry: pullRequestInbox.retry,
+          refreshing: pullRequestInbox.reading,
+          onRefresh: refreshPullRequests,
           renderEntry: (entry) => (
             <InboxPullRequestRow key={entry.key} entry={entry} team={team} actions={pullRequestInbox.actions} reloading={pullRequestInbox.reloadingKeys.has(getPullRequestKey(entry.value.pr))} onReload={pullRequestInbox.reloadPullRequest} onReviewWait={onReviewWait} onHide={onHide} />
           ),
@@ -367,7 +372,8 @@ function InboxTeamSections({
         return section(id, sprintEntries, {
           loading: data.sprintForecast.status === 'loading',
           error: data.sprintForecast.status === 'unavailable' ? data.sprintForecast.reason : null,
-          onRetry: refreshBoard,
+          refreshing: sprintRefresh.busy,
+          onRefresh: refreshTeamBoard,
           renderEntry: (entry) => <InboxSprintRow key={entry.key} entry={entry} team={team} refresh={sprintRefresh} onHide={onHide} />,
         })
       case 'triage':
@@ -376,7 +382,7 @@ function InboxTeamSections({
           error: triage.settingsError ?? triage.error,
           notSetUp: triageRules ? undefined : 'Triage is not set up for this team.',
           allClear: triageAllClear,
-          onRetry: refreshBoard,
+          onRefresh: data.refreshTriage,
           note: triageNote,
           renderEntry: (entry) => <InboxTriageRow key={entry.key} entry={entry} onHide={onHide} />,
         })
@@ -385,7 +391,7 @@ function InboxTeamSections({
           loading: savedQueries.loading,
           error: savedQueries.error,
           notSetUp: savedQueries.pinned === 0 ? 'No queries are pinned.' : undefined,
-          onRetry: () => setQueryNonce((current) => current + 1),
+          onRefresh: refreshQueries,
           renderEntry: (entry) => <InboxQueryRow key={entry.key} entry={entry} team={team} onHide={onHide} />,
         })
     }

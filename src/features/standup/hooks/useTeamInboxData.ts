@@ -266,15 +266,14 @@ export function useTeamInboxData({
     failed: Boolean(boardError),
   })
 
-  /** Reads again what the team's sources use; a refresh the user asked for also reads the team's sprints and states again. */
-  const refresh = (refreshMetadata: boolean) => {
-    if (!queryEngine) return
-    if (refreshMetadata) retryWorkItemStates()
-    if (triageOn) {
-      queryEngine.clearTriageDataCache(team.id)
-      setTriageReloadNonce((current) => current + 1)
-    }
-    if (!boardOn) return
+  const refreshTriage = () => {
+    if (!queryEngine || !triageOn) return
+    queryEngine.clearTriageDataCache(team.id)
+    setTriageReloadNonce((current) => current + 1)
+  }
+
+  const refreshBoard = (refreshMetadata: boolean) => {
+    if (!queryEngine || !boardOn) return
     queryEngine.clearDevelopmentDataCache(team.id)
     if (refreshMetadata) {
       queryEngine.clearTeamMetadataCaches(team)
@@ -287,6 +286,14 @@ export function useTeamInboxData({
     forceRefreshRef.current = true
     markRefreshRequested()
     setDevelopmentReloadNonce((current) => current + 1)
+  }
+
+  /** Reads again what the team's enabled sources use. */
+  const refresh = (refreshMetadata: boolean) => {
+    if (!queryEngine) return
+    if (refreshMetadata) retryWorkItemStates()
+    refreshTriage()
+    refreshBoard(refreshMetadata)
   }
 
   return {
@@ -312,5 +319,7 @@ export function useTeamInboxData({
     },
     workItemEditor,
     refresh,
+    refreshBoard,
+    refreshTriage,
   }
 }

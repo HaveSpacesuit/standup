@@ -13,6 +13,7 @@ const { filterPullRequests, formatPullRequestCount, getPullRequestVisibleText } 
 const { getPullRequestProgress } = await server.ssrLoadModule('/src/features/standup/components/developmentCardDisplay.ts')
 const { addPullRequestReviewWait, applyPullRequestReviewWaits, prunePullRequestReviewWaits, removePullRequestReviewWait } =
   await server.ssrLoadModule('/src/features/standup/utils/pullRequestReviewWaits.ts')
+const { getToReviewEntries } = await server.ssrLoadModule('/src/features/standup/utils/inboxEntries.ts')
 
 function pr(overrides: Record<string, unknown> = {}) {
   return {
@@ -116,22 +117,83 @@ test('configured-team eligibility keeps the validation, authorship, draft and pr
   assert.deepEqual(getPullRequestsForView([teamPr, unrelated], 'ready-for-me', 'me'), [teamPr])
 })
 
-test('Ready for your review ignores unresolved comments, but not failing or pending validation', () => {
+test('Ready for your review needs every required check; unresolved comments only block while a thread waits on the author', () => {
   const comments = (state: string) =>
     ({ name: 'Comment requirements', policyType: 'comment requirements', state, optional: false, expired: false, source: 'policy-derived' })
   const build = (state: string, expired = false) =>
     ({ name: 'CI', policyType: 'build', state, optional: false, expired, source: 'policy-derived' })
-  const withChecks = (...checks: unknown[]) => pr({
+  const withChecks = (checks: unknown[], currentUserFeedback?: Record<string, unknown>, overrides: Record<string, unknown> = {}) => pr({
     reviewers: [{ id: 'me', isContainer: false, vote: 0 }],
     summary: { ...pr().summary, checks: { state: 'failing', checks } },
+    ...(currentUserFeedback ? { currentUserFeedback } : {}),
+    ...overrides,
   })
+  const openComments = [comments('failing'), build('passing')]
+  const ready = (feedback?: Record<string, unknown>, overrides?: Record<string, unknown>) =>
+    isReadyForCurrentUser(withChecks(openComments, feedback, overrides), 'me')
 
-  const openComments = withChecks(comments('failing'), build('passing'))
-  assert.equal(isReadyForCurrentUser(openComments, 'me'), true)
-  assert.equal(isReadyForCurrentUser(withChecks(comments('pending'), build('passing', true)), 'me'), true, 'an expired pass still counts')
-  assert.equal(isReadyForCurrentUser(withChecks(comments('failing'), build('failing')), 'me'), false)
-  assert.equal(isReadyForCurrentUser(withChecks(comments('failing'), build('failing', true)), 'me'), false)
-  assert.equal(isReadyForCurrentUser(withChecks(comments('failing'), build('pending')), 'me'), false)
+  assert.equal(ready(), true, 'threads the author answered last, or their own notes, don\'t hold it back')
+  assert.equal(getToReviewEntries([withChecks(openComments)], 'me').length, 1, 'the Inbox uses the same rule')
+  assert.equal(ready({ openThreadCount: 1, state: 'updated' }), true, 'the user\'s own answered threads')
+  const waiting = withChecks(openComments, { openThreadCount: 0, authorTurnThreadCount: 1 })
+  assert.equal(isReadyForCurrentUser(waiting, 'me'), false, 'another reviewer\'s thread waiting on the author')
+  assert.deepEqual(getToReviewEntries([waiting], 'me'), [])
+  assert.equal(ready({ openThreadCount: 1, state: 'updated', authorTurnThreadCount: 1 }), false)
+  assert.equal(ready(undefined, { activityUnavailable: true }), false, 'unreadable threads can\'t show the comments are answered')
+  assert.equal(ready({ openThreadCount: 1, state: 'awaiting-author' }), false)
+  assert.equal(isReadyForCurrentUser(withChecks([comments('failing'), build('failing')]), 'me'), false)
+  assert.equal(isReadyForCurrentUser(withChecks([comments('passing'), build('passing', true)]), 'me'), true, 'an expired pass still counts')
+  assert.equal(isReadyForCurrentUser(withChecks([comments('passing'), build('failing')]), 'me'), false)
+  assert.equal(isReadyForCurrentUser(withChecks([comments('passing'), build('pending')]), 'me'), false)
+})
+
+test('Mentions you surfaces unanswered mentions on others\' PRs, in the Inbox too, and Could use your input finds stuck reviews', () => {
+  const mentionedAt = '2025-03-03T00:00:00.000Z'
+  const mentioned = (overrides: Record<string, unknown> = {}) => pr({
+    reviewers: [{ id: 'someone-else', isContainer: false, vote: 0 }],
+    summary: { ...pr().summary, checks: { state: 'failing', checks: [check('CI', { state: 'failing' })] } },
+    currentUserFeedback: { openThreadCount: 0, mentionedAt },
+    ...overrides,
+  })
+  const mentions = (item: unknown) => hasAttentionFacet(item, 'mentioned', { currentUserId: 'ME' })
+  assert.equal(mentions(mentioned()), true, 'whatever its checks, and without being a reviewer')
+  assert.equal(mentions(mentioned({ isDraft: true })), false)
+  assert.equal(mentions(mentioned({ author: { id: 'me' } })), false, 'mentions on the user\'s own PRs are feedback')
+  assert.equal(mentions(mentioned({ currentUserFeedback: { openThreadCount: 0, mentionedAt, waitingForMoreUpdates: true } })), false)
+  assert.equal(mentions(pr()), false)
+  const [entry] = getToReviewEntries([mentioned(), pr({ id: 2 })], 'ME')
+  assert.equal(entry.value.pr.id, 1)
+  assert.deepEqual([entry.value.step.text, entry.value.step.detail], ['Mentioned you', 'You · reply in Azure DevOps'])
+  assert.match(entry.signature, /2025-03-03T00:00:00.000Z$/, 'a newer mention brings a dismissed row back')
+  assert.equal(getToReviewEntries([pr({ reviewers: [{ id: 'me', isContainer: false, vote: 0 }] })], 'me')[0].signature.split('|').length, 5,
+    'rows without a mention keep their saved signatures')
+
+  const now = Date.parse('2025-03-10T00:00:00Z')
+  const daysAgo = (days: number) => new Date(now - days * 86_400_000).toISOString()
+  const reviewing = (overrides: Record<string, unknown> = {}) => pr({
+    reviewers: [{ id: 'me', isContainer: false, vote: 0 }, { id: 'other', isContainer: false, vote: 5 }],
+    createdAt: daysAgo(10),
+    ...overrides,
+  })
+  const failingFor = (days: number, extra: Record<string, unknown> = {}) =>
+    ({ ...pr().summary, checks: { state: 'failing', checks: [check('CI', { state: 'failing', completedAt: daysAgo(days), ...extra })] } })
+  const input = (item: unknown, currentUserId = 'me') => hasAttentionFacet(item, 'needs-input', { currentUserId, now })
+  assert.equal(input(reviewing({ summary: failingFor(3) })), true, 'a check failing for 3 days')
+  assert.equal(input(reviewing({ summary: failingFor(2) })), false)
+  assert.equal(input(reviewing({ summary: failingFor(5, { optional: true }) })), false)
+  assert.equal(input(reviewing({ summary: failingFor(5, { policyType: 'comment requirements' }) })), false)
+  assert.equal(input(reviewing({ summary: failingFor(5, { policyType: 'work item linking' }) })), false)
+  assert.equal(input(reviewing({ summary: failingFor(5) }), 'nobody'), false, 'only PRs the user reviews')
+  assert.equal(input(reviewing({ summary: failingFor(5), currentUserFeedback: { openThreadCount: 0, waitingForMoreUpdates: true } })), false,
+    'Wait for more updates mutes it')
+
+  const unreviewed = (feedback: Record<string, unknown>, overrides: Record<string, unknown> = {}) =>
+    reviewing({ reviewers: [{ id: 'me', isContainer: false, vote: 0 }], currentUserFeedback: { openThreadCount: 0, ...feedback }, ...overrides })
+  assert.equal(input(unreviewed({ publishedAt: daysAgo(3) })), true, 'no votes 3 days after publishing')
+  assert.equal(input(unreviewed({ publishedAt: daysAgo(2) })), false, 'a draft published lately counts from its publish')
+  assert.equal(input(unreviewed({}, { createdAt: daysAgo(4) })), true, 'the creation date when the publish is unknown')
+  assert.equal(input(unreviewed({ publishedAt: daysAgo(4), openThreadCount: 1, state: 'awaiting-author' })), false, 'the user already gave feedback')
+  assert.equal(input(reviewing()), false, 'someone has voted')
 })
 
 test('To review lists every PR assigned to the user that they have not approved, whatever its checks or feedback', () => {
@@ -224,6 +286,21 @@ test('Wait for more updates works on PRs without feedback of the user\'s own, an
   const passingWaits = addPullRequestReviewWait({}, passing, 1_000)
   assert.deepEqual(passingWaits, { 'repo-id:1': { updatedAt, savedAt: 1_000 } }, 'failing comment requirements aren\'t failing checks')
   assert.equal(waiting(passing, passingWaits), true, 'checks that passed all along don\'t end it')
+
+  const mentionedOn = (mentionedAt: string) => withChecks([check('Lint')], {
+    repositoryId: 'repo-id',
+    reviewers: [{ id: 'me', isContainer: false, vote: 0 }],
+    currentUserFeedback: { openThreadCount: 0, updatedAt, mentionedAt },
+  })
+  const seenMention = mentionedOn('2025-03-02T00:00:00.000Z')
+  const mentionWaits = addPullRequestReviewWait({}, seenMention, 1_000)
+  assert.equal(mentionWaits['repo-id:1'].mentionedAt, '2025-03-02T00:00:00.000Z')
+  assert.equal(waiting(seenMention, mentionWaits), true, 'a mention seen before waiting stays muted')
+  assert.equal(hasAttentionFacet(applyPullRequestReviewWaits([seenMention], mentionWaits)[0], 'mentioned', { currentUserId: 'me' }), false)
+  const newMention = mentionedOn('2025-03-04T00:00:00.000Z')
+  assert.equal(waiting(newMention, mentionWaits), false, 'a newer mention ends the wait')
+  assert.equal(waiting(newMention, passingWaits), false, 'so does any mention when none was seen')
+  assert.deepEqual(prunePullRequestReviewWaits(mentionWaits, [newMention], 2_000), {})
 })
 
 test('attention facets use required validation failures, stale age and missing reviewers', () => {
@@ -476,6 +553,8 @@ test('the next step says when the user waits on the author and when the PR chang
     waiting('Your 1 open thread', [{ name: 'CI', evaluationId: 'eval-1' }]))
   assert.deepEqual(step(reviewing(-5, { openThreadCount: 1, state: 'updated' }, [check('CI'), comments], 'waiting-for-author')),
     { text: 'Updated since your review', detail: 'You · review again', queueChecks: [] })
+  assert.notEqual(step(reviewing(-5, { openThreadCount: 1, authorTurnThreadCount: 1, state: 'updated' }, [check('CI'), comments], 'waiting-for-author')).text,
+    'Updated since your review', 'another reviewer\'s thread waiting on the author keeps it with the author')
   assert.equal(getPullRequestTableStep(reviewing(0, { openThreadCount: 1, state: 'updated' }), 'ME').reviewWait, undefined,
     'without the update\'s time there is nothing to wait past')
   const updatedAt = '2025-03-03T00:00:00.000Z'

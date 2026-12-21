@@ -663,12 +663,12 @@ test('each view offers only the chips that can match there, starts To review on 
   const saved = (view: string) => localStorage.getItem(`standup:pr-attention:${view}`)
 
   await act(async () => root.render(page))
-  assert.deepEqual(chipKeys(), ['validation', 'stale', 'no-reviewers', 'first-review', 'ready-for-you'])
+  assert.deepEqual(chipKeys(), ['validation', 'stale', 'no-reviewers', 'first-review', 'ready-for-you', 'mentioned', 'needs-input'])
   assert.equal(pressed(), null)
   await showView(1)
   assert.deepEqual(chipKeys(), ['validation', 'stale', 'no-reviewers', 'first-review'], 'nobody reviews their own PRs')
   await showView(2)
-  assert.deepEqual(chipKeys(), ['validation', 'stale', 'first-review', 'ready-for-you'], 'every PR here has you as a reviewer')
+  assert.deepEqual(chipKeys(), ['validation', 'stale', 'first-review', 'ready-for-you', 'mentioned', 'needs-input'], 'every PR here has you as a reviewer')
   assert.equal(pressed(), 'ready-for-you')
   assert.equal(
     host.querySelector('[data-attention-facet="ready-for-you"] [aria-pressed]')?.getAttribute('aria-label'),

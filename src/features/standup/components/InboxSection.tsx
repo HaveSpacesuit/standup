@@ -125,7 +125,7 @@ type InboxSectionProps<Value> = {
   /** Reading again while it shows what it has, such as an all-clear line that holds until the read ends. */
   updating?: boolean
   error?: string | null
-  onRetry?: () => void
+  onRefresh?: () => void
   /** Says so, in place of the all-clear line, when the source's page has nothing chosen yet, such as no pinned queries. */
   notSetUp?: string
   /** Replaces the all-clear line when something else is worth saying about an empty list, such as what the queue still holds. */
@@ -144,12 +144,12 @@ type InboxSectionProps<Value> = {
   onOpenPage?: () => void
 }
 
-function SectionBody<Value>({ source, entries, limit, loading, error, onRetry, notSetUp, allClear, filtering, renderEntry }: InboxSectionProps<Value>) {
+function SectionBody<Value>({ source, entries, limit, loading, updating, error, onRefresh, notSetUp, allClear, filtering, renderEntry }: InboxSectionProps<Value>) {
   const [expanded, setExpanded] = useState(false)
   const meta = INBOX_SOURCE_META[source]
   if (error && entries.length === 0) {
     return (
-      <Alert role="alert" severity="warning" action={onRetry ? <Button size="small" onClick={onRetry}>Retry</Button> : undefined} sx={{ m: 1 }}>
+      <Alert role="alert" severity="warning" action={onRefresh ? <Button size="small" disabled={loading || updating} onClick={onRefresh}>Retry</Button> : undefined} sx={{ m: 1 }}>
         {error}
       </Alert>
     )
@@ -191,10 +191,11 @@ function SectionBody<Value>({ source, entries, limit, loading, error, onRetry, n
 
 /** One source's items under a heading with its count and a link to the page that owns them. */
 export function InboxSection<Value>(props: InboxSectionProps<Value>) {
-  const { source, entries, loading, updating, error, hiddenCount, onRestoreHidden, note, headingLevel = 'h2', onOpenPage } = props
+  const { source, entries, loading, updating, error, onRefresh, hiddenCount, onRestoreHidden, note, headingLevel = 'h2', onOpenPage } = props
   const meta = INBOX_SOURCE_META[source]
   const headingId = useId()
   const counting = !(loading && entries.length === 0) && !(error && entries.length === 0)
+  const refreshing = Boolean(loading || updating)
 
   return (
     <Paper component="section" variant="outlined" aria-labelledby={headingId} data-inbox-source={source} sx={{ minWidth: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
@@ -202,7 +203,7 @@ export function InboxSection<Value>(props: InboxSectionProps<Value>) {
         <Icon href={meta.iconHref} />
         <Typography id={headingId} variant="body-md" render={headingLevel === 'h3' ? <h3 /> : <h2 />} sx={{ fontWeight: 700, m: 0 }}>{meta.label}</Typography>
         {counting ? <Box component="span" sx={countSx} aria-label={`${entries.length} ${entries.length === 1 ? 'item' : 'items'}`}>{entries.length}</Box> : null}
-        {(loading && entries.length > 0) || updating ? <CircularProgress size={14} aria-label={`Updating ${meta.label}`} /> : null}
+        {!onRefresh && ((loading && entries.length > 0) || updating) ? <CircularProgress size={14} aria-label={`Updating ${meta.label}`} /> : null}
         <Button
           size="small"
           variant="text"
@@ -214,6 +215,19 @@ export function InboxSection<Value>(props: InboxSectionProps<Value>) {
         >
           Open {meta.pageLabel}
         </Button>
+        {onRefresh ? (
+          <IconButton
+            size="small"
+            label={`Refresh ${meta.label} section`}
+            aria-disabled={refreshing || undefined}
+            aria-busy={refreshing || undefined}
+            onClick={() => { if (!refreshing) onRefresh() }}
+          >
+            {refreshing
+              ? <CircularProgress size={14} aria-label={`Updating ${meta.label}`} sx={{ '@media (prefers-reduced-motion: reduce)': { animationDuration: '6s', '& circle': { animation: 'none' } } }} />
+              : <Icon href={svgRefresh} />}
+          </IconButton>
+        ) : null}
       </Box>
       <SectionBody {...props} />
       {hiddenCount > 0 || note ? (

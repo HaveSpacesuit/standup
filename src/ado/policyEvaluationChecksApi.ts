@@ -9,6 +9,7 @@ type PolicyEvaluationListResponse = {
 type PolicyEvaluationApiResponse = {
   evaluationId?: string
   status?: string
+  completedDate?: string
   configuration?: {
     isBlocking?: boolean
     isEnabled?: boolean
@@ -282,6 +283,7 @@ export async function fetchPullRequestPolicies(
         expired: evaluation.context?.isExpired === true,
         source: 'policy-derived',
         policyType: normalizedPolicyType,
+        ...(evaluation.completedDate ? { completedAt: evaluation.completedDate } : {}),
         ...(normalizedPolicyType === 'build' && evaluation.evaluationId
           ? {
               evaluationId: evaluation.evaluationId,

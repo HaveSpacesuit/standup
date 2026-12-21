@@ -404,7 +404,9 @@ async function loadPullRequestDetails(
     workItemsUnavailable: links.unavailable,
     activity: threads ? resolveLatestPullRequestActivity(threads) : undefined,
     activityUnavailable: !threads,
-    feedback: feedback && (feedback.openThreadCount || feedback.state || feedback.updatedAt) ? feedback : undefined,
+    feedback: feedback && (feedback.openThreadCount || feedback.state || feedback.updatedAt || feedback.authorTurnThreadCount || feedback.mentionedAt)
+      ? feedback
+      : undefined,
     authorActivity: authorActivity && (authorActivity.publishedAt || authorActivity.pushedAt) ? authorActivity : undefined,
     author: author ? { ...author, ...(authorId ? { id: authorId } : {}) } : undefined,
     reviewers: (pullRequest.reviewers ?? []).flatMap((reviewer) => {
