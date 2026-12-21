@@ -181,30 +181,43 @@ test('the forecast follows the Development filters and the panel says so', async
   assert.match(panel(host)!.textContent!, /The forecast follows the Development filters/)
 })
 
-async function openCalendar(t: TestContext, save: (change: SprintDaysOffChange) => Promise<void>) {
+const calendarSprints: PageProps['teamIterations'] = [
+  { ...iterationWindow.current, id: 's1', path: hookSprint.fullName, timeFrame: 'current' },
+  { ...iterationWindow.next, id: 's2', path: nextSprint.fullName, timeFrame: 'future' },
+]
+const mobile = { ...baseProps.teamOptions[0], id: 'mobile', teamName: 'Mobile', displayName: 'Mobile', iterationPath: 'Project\\Mobile' }
+
+async function openCalendar(
+  t: TestContext,
+  save: (change: SprintDaysOffChange, teamId: string, sprintId?: string) => Promise<void>,
+  otherTeams: PageProps['teamOptions'] = [],
+  reads: Partial<NonNullable<PageProps['queryEngine']>> = {},
+) {
   t.mock.timers.enable({ apis: ['Date'], now: today.getTime() })
   const props: Partial<PageProps> = {
-    teamIterations: [
-      { ...iterationWindow.current, id: 's1', path: hookSprint.fullName, timeFrame: 'current' },
-      { ...iterationWindow.next, id: 's2', path: nextSprint.fullName, timeFrame: 'future' },
-    ],
+    teamOptions: [...baseProps.teamOptions, ...otherTeams],
+    teamIterations: calendarSprints,
     queryEngine: {
       getCurrentUser: async () => baseProps.members[0],
       getTeamMembers: async () => baseProps.members,
-      getSprintDaysOffForCalendar: async (_team, sprint) => ({
+      getTeamIterations: async () => calendarSprints,
+      getSprintDaysOffForCalendar: async (profile, sprint) => ({
         teamDays: [],
         members: baseProps.members.map((identity) => ({
-          identity, days: identity.id === 'm1' && sprint.id === 's1' ? ['2026-10-19'] : [],
+          identity, days: profile.id === team.id && identity.id === 'm1' && sprint.id === 's1' ? ['2026-10-19'] : [],
         })),
       }),
-      updateSprintDaysOff: (_team, _sprint, change) => save(change),
+      ...reads,
+      updateSprintDaysOff: (profile, sprint, change) => save(change, profile.id, sprint.id),
     },
   }
   const { host, render } = await setup(t, props)
   await click(host.querySelector('[aria-label^="Open team calendar"]')!)
   const form = () => document.querySelector<HTMLFormElement>('[role="dialog"] form')!
   const submit = () => form().querySelector<HTMLButtonElement>('button[type="submit"]')!
-  return { props, render, form, submit }
+  const checkbox = () => form().querySelector<HTMLInputElement>('input[type="checkbox"]')!
+  const button = (label: string) => [...form().querySelectorAll('button')].find((button) => button.textContent === label)!
+  return { props, render, form, submit, checkbox, button }
 }
 
 const setNativeValue = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value')!.set!
@@ -256,4 +269,157 @@ test('the editor follows week navigation and keeps only the failed sprint to ret
   assert.match(form().textContent!, /S2: Save failed/)
   await click(submit())
   assert.deepEqual(writes, ['2026-10-23', '2026-10-26', '2026-10-26'])
+})
+
+test('only distinct matching calendars are offered, and an unavailable roster does not block the current team', async (t) => {
+  const writes: string[] = []
+  const sprintReads: string[] = []
+  const { form, checkbox, submit } = await openCalendar(t, async (_, id) => { writes.push(id) }, [
+    { ...mobile, id: 'other-roster', teamName: 'Other roster' },
+    mobile,
+    { ...mobile, id: 'same-owner', teamName: 'Another matching roster' },
+    { ...mobile, id: 'alias', iterationPath: 'Project\\TEAM' },
+    { ...mobile, id: 'tablet', iterationPath: 'Project\\Tablet' },
+    { ...mobile, id: 'offline', iterationPath: 'Project\\Offline', displayName: 'Offline' },
+  ], {
+    getTeamMembers: async ({ id }) => {
+      if (id === 'offline') throw new Error('Roster unavailable')
+      if (id === 'other-roster') return [{ id: 'someone-else', displayName: alex.displayName }]
+      return baseProps.members
+    },
+    getTeamIterations: async ({ id }) => { sprintReads.push(id); return calendarSprints },
+  })
+  const choices = [...form().querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
+  assert.deepEqual(choices.map(({ value }) => value), [mobile.id, 'tablet'])
+  assert.match(choices[0].labels![0].textContent!, /· Mobile$/)
+  assert.match(choices[1].labels![0].textContent!, /· Tablet$/)
+  assert.equal(checkbox().checked, false)
+  assert.match(form().textContent!, /Offline.*Roster unavailable/)
+  await click(submit())
+  assert.deepEqual(writes, [team.id])
+  assert.deepEqual(sprintReads, [], 'unchecked teams need no sprint data')
+})
+
+test('a shared sprint ID has independent team writes and retry only replays the failed team', async (t) => {
+  const writes: string[] = []
+  const { props, render, form, checkbox, submit } = await openCalendar(t, async (change, id, sprint) => {
+    writes.push(`${id}:${sprint}:${change.startDate}`)
+    if (writes.length === 2) throw new Error('Save failed')
+  }, [mobile])
+  assert.equal(checkbox().labels![0].textContent, 'Also add to Mobile')
+  await click(checkbox().labels![0])
+  assert.equal(submit().textContent, 'Add time off to 2 teams')
+  assert.deepEqual(writes, [], 'a checkbox is not a confirmation')
+  await click(submit())
+  await render({ ...props, teamIterationsLoading: true, teamIterations: [] })
+  await render(props)
+  assert.match(form().textContent!, /Mobile · S1: Save failed/)
+  assert.equal(submit().textContent, 'Retry Mobile · S1')
+  await click(submit())
+  assert.deepEqual(writes, ['team-1:s1:2026-10-19', 'mobile:s1:2026-10-19', 'mobile:s1:2026-10-19'])
+  assert.match(form().textContent!, /Time off added for you on all selected teams/)
+})
+
+test('a teammate’s range uses each team’s sprint boundaries and own roster ID', async (t) => {
+  const writes: Array<[string, string | undefined, SprintDaysOffChange]> = []
+  const mobileBilly = { ...billy, id: 'mobile-billy', uniqueName: billy.uniqueName.toUpperCase() }
+  const { form, checkbox, button, submit } = await openCalendar(t, async (change, id, sprint) => {
+    writes.push([id, sprint, change])
+  }, [mobile], {
+    getTeamMembers: async ({ id }) => id === mobile.id ? [mobileBilly] : baseProps.members,
+    getTeamIterations: async () => [{ ...calendarSprints[0], id: 'long', name: 'Long sprint', finishDate: '2026-10-30' }],
+    getSprintDaysOffForCalendar: async ({ id }) => ({
+      teamDays: [], members: [{ identity: id === mobile.id ? mobileBilly : baseProps.members[1], days: [] }],
+    }),
+  })
+  assert.equal(checkbox(), null, 'the signed-in person is not on Mobile')
+  await typeInto(form().querySelector('[role="combobox"]')!, 'Billy')
+  await click(document.querySelector('[role="option"]')!)
+  await click(checkbox())
+  await click(button('Use date range'))
+  await typeInto(form().querySelector('input[name="from"]')!, '2026-10-23')
+  await typeInto(form().querySelector('input[name="through"]')!, '2026-10-27')
+  assert.equal(form().querySelectorAll('[aria-label="Sprint breakdown"] li').length, 3)
+  await click(submit())
+  const change = (memberId: string, startDate: string, finishDate: string) => ({
+    action: 'add', target: { kind: 'member', memberId }, startDate, finishDate,
+  })
+  assert.deepEqual(writes, [
+    [team.id, 's1', change('m1', '2026-10-23', '2026-10-23')],
+    [team.id, 's2', change('m1', '2026-10-26', '2026-10-27')],
+    [mobile.id, 'long', change('mobile-billy', '2026-10-23', '2026-10-27')],
+  ])
+})
+
+test('a late lookup cannot follow a new recipient, and only the team missing the absence is updated', async (t) => {
+  const lookup = Promise.withResolvers<PageProps['teamIterations']>()
+  const writes: string[] = []
+  const { checkbox, form, button, submit } = await openCalendar(t, async (_, id) => { writes.push(id) }, [mobile], {
+    getTeamIterations: () => lookup.promise,
+  })
+  const pick = async (name: string) => {
+    await typeInto(form().querySelector('[role="combobox"]')!, name)
+    await click(document.querySelector('[role="option"]')!)
+  }
+  await click(checkbox())
+  assert.equal(submit().disabled, true, 'wait for selected teams')
+  await pick('Billy')
+  await act(async () => lookup.resolve(calendarSprints))
+  assert.equal(checkbox().checked, false)
+  assert.equal(submit().disabled, true, 'Billy is already off on the current team')
+  await click(checkbox())
+  await click(button('Remove'))
+  assert.equal(checkbox(), null)
+  await click(button('Add'))
+  assert.equal(checkbox().checked, false)
+  await click(checkbox())
+  assert.equal(submit().textContent, 'Add to Mobile')
+  await click(submit())
+  assert.deepEqual(writes, [mobile.id])
+  await pick('Whole team')
+  assert.equal(checkbox(), null)
+})
+
+test('the other team must have readable sprints covering the entire range', async (t) => {
+  let offline = true
+  const writes: string[] = []
+  const { checkbox, form, button, submit } = await openCalendar(t, async (_, id) => { writes.push(id) }, [mobile], {
+    getTeamIterations: async () => {
+      if (offline) throw new Error('Could not load sprints')
+      return [calendarSprints[0]]
+    },
+  })
+  await click(button('Use date range'))
+  await typeInto(form().querySelector('input[name="through"]')!, '2026-10-26')
+  assert.equal(submit().disabled, false)
+  await click(checkbox())
+  assert.match(form().textContent!, /Mobile: Could not load sprints/)
+  assert.equal(submit().disabled, true)
+  offline = false
+  await click(button('Retry'))
+  assert.match(form().textContent!, /Mobile: No sprint covers 2026-10-26/)
+  assert.equal(submit().disabled, true)
+  assert.deepEqual(writes, [])
+})
+
+test('unreadable or missing capacity on a selected team blocks all writes until it is unchecked', async (t) => {
+  const writes: string[] = []
+  let offline = true
+  const { checkbox, form, button, submit } = await openCalendar(t, async (_, id) => { writes.push(id) }, [mobile], {
+    getSprintDaysOffForCalendar: async ({ id }) => {
+      if (id === mobile.id && offline) throw new Error('Capacity unavailable')
+      return { teamDays: [], members: id === mobile.id ? [] : [{ identity: baseProps.members[0], days: [] }] }
+    },
+  })
+  await click(checkbox())
+  assert.match(form().textContent!, /Mobile · S1 days off are unavailable/)
+  assert.equal(submit().disabled, true)
+  offline = false
+  await click(button('Retry'))
+  assert.match(form().textContent!, /Mobile: Make sure this person is listed exactly once in S1 capacity/)
+  assert.equal(submit().disabled, true)
+  assert.deepEqual(writes, [])
+  await click(checkbox())
+  await click(submit())
+  assert.deepEqual(writes, [team.id])
 })

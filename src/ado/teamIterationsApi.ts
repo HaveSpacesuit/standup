@@ -23,7 +23,7 @@ type TeamReferenceResponse = {
   id?: string
 }
 
-function resolveIterationOwnerTeamName(team: Pick<TeamProfile, 'teamName' | 'iterationPath'>): string {
+export function resolveIterationOwnerTeamName(team: Pick<TeamProfile, 'teamName' | 'iterationPath'>): string {
   const trimmedIterationPath = team.iterationPath.trim()
   if (!trimmedIterationPath) {
     return team.teamName

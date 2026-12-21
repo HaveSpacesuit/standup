@@ -4,7 +4,9 @@ import { createServer } from 'vite'
 
 const server = await createServer({ configFile: false, server: { middlewareMode: true, ws: false } })
 after(() => server.close())
+const { fetchTeamMembers } = await server.ssrLoadModule('/src/ado/teamMembersApi.ts')
 const {
+  findCalendarMember,
   getCalendarDays,
   getSprintDaysOffChangeCount,
   getSprintMemberPreview,
@@ -27,6 +29,21 @@ const secondSprint = {
   startDate: '2026-10-26T00:00:00Z',
   finishDate: '2026-10-30T00:00:00Z',
 }
+
+test('calendar roster matches prefer the Azure DevOps ID and require an unambiguous sign-in otherwise', async () => {
+  const person = { id: 'source', displayName: 'Alex', uniqueName: 'alex@example.com' }
+  const roster = await fetchTeamMembers({
+    request: async () => ({ value: [
+      { identity: { ...person, id: 'other', uniqueName: 'ALEX@example.com' } },
+      { ...person, id: 'SOURCE', displayName: 'Alex Rivera' },
+    ] }),
+  }, { orgName: 'org', projectName: 'Project', teamName: 'Mobile' })
+
+  assert.equal(findCalendarMember(roster, person)?.id, 'SOURCE')
+  assert.equal(findCalendarMember([roster[0]], person)?.id, 'other')
+  assert.equal(findCalendarMember(roster, { ...person, id: 'different' }), undefined)
+  assert.equal(findCalendarMember([{ displayName: 'Alex', id: 'unrelated' }], person), undefined)
+})
 
 test('builds a Sunday-first four-week calendar window', () => {
   const start = startOfCalendarWeek(new Date(2026, 9, 21))
@@ -93,6 +110,8 @@ test('distinguishes a no-op edit from missing sprint capacity', () => {
   assert.equal(getSprintDaysOffChangeCount(segment, daysOff, { kind: 'team' }, 'add'), 0)
   assert.equal(getSprintDaysOffChangeCount(segment, daysOff, { kind: 'member', memberId: 'alex' }, 'remove'), 0)
   assert.equal(getSprintDaysOffChangeCount(segment, daysOff, { kind: 'member', memberId: 'sam' }, 'add'), null)
+  const duplicate = { ...daysOff, members: [...daysOff.members, ...daysOff.members] }
+  assert.equal(getSprintDaysOffChangeCount(segment, duplicate, { kind: 'member', memberId: 'alex' }, 'add'), null)
 })
 
 test('shows up to four teammates before reserving the last row for overflow', () => {

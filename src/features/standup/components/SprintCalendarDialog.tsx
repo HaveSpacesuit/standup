@@ -1,14 +1,19 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import {
   Alert,
   Autocomplete,
   Box,
   Button,
+  Checkbox,
   Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
   Divider,
+  FormControl,
+  FormControlLabel,
+  FormGroup,
+  FormLabel,
   IconButton,
   Stack,
   TextField,
@@ -29,11 +34,14 @@ import svgEdit from '@stratakit/icons/edit.svg'
 import svgMinus from '@stratakit/icons/minus.svg'
 import type { AdoQueryEngine, SprintDaysOff, SprintDaysOffChange, SprintDaysOffTarget, TeamIterationOption, TeamMember } from '../../../ado/queryEngine'
 import type { CurrentUser } from '../../../ado/currentUserApi'
-import type { TeamProfile } from '../../../appSettings'
+import { resolveIterationOwnerTeamName } from '../../../ado/teamIterationsApi'
+import { getTeamProfileLabel, type TeamProfile } from '../../../appSettings'
+import { useAdditionalCalendarTeams } from '../hooks/useAdditionalCalendarTeams'
 import { formatDateKey, formatDateLabel, parseDateOnly } from '../utils/dateOnly'
 import { formatSprintDateRange } from '../utils/sprintDates'
 import {
   addCalendarDays,
+  findCalendarMember,
   formatCalendarDate,
   getCalendarDays,
   getCalendarSprintSegments,
@@ -48,17 +56,19 @@ import {
   type CalendarSprintSegment,
 } from '../utils/sprintCalendar'
 import { AdoAvatar } from './AdoAvatar'
+import { visuallyHiddenSx } from './developmentCardDisplay'
 import { getFirstName } from './standupOrder'
 import { TipLines } from './TipLines'
 
 export type SprintCalendarEngine = Pick<AdoQueryEngine,
-  'getTeamMembers' | 'getCurrentUser' | 'getSprintDaysOffForCalendar' | 'updateSprintDaysOff'>
+  'getTeamMembers' | 'getCurrentUser' | 'getTeamIterations' | 'getSprintDaysOffForCalendar' | 'updateSprintDaysOff'>
 
 type Props = {
   onClose: () => void
   onSaved: () => void
   queryEngine: SprintCalendarEngine
   team: TeamProfile
+  teamOptions: readonly TeamProfile[]
   iterations: TeamIterationOption[]
 }
 
@@ -80,29 +90,23 @@ type SaveState =
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 const TEAM_OFF_BACKGROUND = 'var(--stratakit-color-bg-attention-muted)'
 
-function sprintKey(iteration: TeamIterationOption): string {
-  return iteration.id ?? iteration.path
-}
-
-function identityMatches(member: TeamMember, user: CurrentUser): boolean {
-  if (member.id && user.id && member.id.toLowerCase() === user.id.toLowerCase()) return true
-  return Boolean(member.uniqueName && user.uniqueName
-    && member.uniqueName.toLowerCase() === user.uniqueName.toLowerCase())
+function sprintKey(team: TeamProfile, iteration: TeamIterationOption): string {
+  return JSON.stringify([team.id, iteration.id ?? iteration.path])
 }
 
 function getRecipients(state: MemberLoadState) {
   if (state.status !== 'ready') return []
-  const me = state.members.find((member) => state.currentUser && identityMatches(member, state.currentUser))
+  const me = state.currentUser ? findCalendarMember(state.members, state.currentUser) : undefined
   return [
-    { key: 'me', label: me ? `Me (${me.displayName})` : 'Me', memberId: me?.id },
-    { key: 'team', label: 'Whole team', memberId: undefined },
+    { key: 'me', label: me ? `Me (${me.displayName})` : 'Me', member: me },
+    { key: 'team', label: 'Whole team', member: undefined },
     ...state.members
       .filter((member) => member !== me)
       .sort((a, b) => a.displayName.localeCompare(b.displayName))
       .map((member) => ({
         key: `member:${member.id ?? member.uniqueName ?? member.displayName}`,
         label: member.displayName,
-        memberId: member.id,
+        member,
       })),
   ]
 }
@@ -114,7 +118,7 @@ function MemberLabel({ member: { identity, name }, roster, compact = false }: {
   roster: readonly TeamMember[]
   compact?: boolean
 }) {
-  const person = roster.find((candidate) => identityMatches(candidate, identity))
+  const person = findCalendarMember(roster, identity)
   const parts = name.split(/\s+/)
   const lastInitial = parts.length > 1 ? parts.at(-1)!.charAt(0) : ''
   const size = compact ? 16 : 30
@@ -156,6 +160,7 @@ function getSprintRangeLabel(iteration: TeamIterationOption): string {
 
 function getCalendarDay(
   date: Date,
+  team: TeamProfile,
   iterations: readonly TeamIterationOption[],
   states: Readonly<Record<string, SprintLoadState>>,
 ) {
@@ -167,7 +172,7 @@ function getCalendarDay(
   })
   if (candidates.length !== 1) return { iteration: null, state: null, teamOff: false, members: [] }
   const iteration = candidates[0]
-  const state = states[sprintKey(iteration)] ?? { status: 'loading' as const }
+  const state = states[sprintKey(team, iteration)] ?? { status: 'loading' as const }
   if (state.status !== 'ready') return { iteration, state, teamOff: false, members: [] }
   return {
     iteration,
@@ -260,9 +265,10 @@ function DateRangeFields({ range, disabled, onChange }: {
   )
 }
 
-export function SprintCalendarDialog({ onClose, onSaved, queryEngine, team, iterations }: Props) {
+export function SprintCalendarDialog({ onClose, onSaved, queryEngine, team, teamOptions, iterations }: Props) {
   const theme = useTheme()
   const fullScreen = useMediaQuery(theme.breakpoints.down('sm'))
+  const teamChoiceId = useId()
   const today = useMemo(() => new Date(), [])
   const [windowStart, setWindowStart] = useState(() => startOfCalendarWeek(today))
   const [selectedDate, setSelectedDate] = useState(() => formatDateKey(today))
@@ -279,7 +285,7 @@ export function SprintCalendarDialog({ onClose, onSaved, queryEngine, team, iter
   const [discardPrompt, setDiscardPrompt] = useState(false)
   const [busy, setBusy] = useState(false)
   const dayButtons = useRef(new Map<string, HTMLButtonElement>())
-  const lastRefresh = useRef(-1)
+  const lastRefresh = useRef(new Map<string, number>())
   const days = useMemo(() => getCalendarDays(windowStart, 28), [windowStart])
   const windowEnd = days[27]
   const visibleIterations = useMemo(
@@ -288,42 +294,75 @@ export function SprintCalendarDialog({ onClose, onSaved, queryEngine, team, iter
   )
   const fromDate = range?.startDate ?? selectedDate
   const throughDate = range?.finishDate ?? selectedDate
-  const rangeSplit = useMemo(
-    () => splitCalendarRangeBySprint(fromDate, throughDate, iterations),
-    [fromDate, throughDate, iterations],
-  )
-  const requiredIterations = useMemo(() => {
-    const byId = new Map(visibleIterations.map((iteration) => [sprintKey(iteration), iteration]))
-    for (const segment of rangeSplit.segments) byId.set(sprintKey(segment.iteration), segment.iteration)
-    return [...byId.values()]
-  }, [rangeSplit.segments, visibleIterations])
   const recipients = useMemo(() => getRecipients(memberState), [memberState])
   const recipient = recipients.find(({ key }) => key === recipientKey) ?? null
   const target: SprintDaysOffTarget | null = recipient?.key === 'team'
     ? { kind: 'team' }
-    : recipient?.memberId ? { kind: 'member', memberId: recipient.memberId } : null
-  const review = rangeSplit.segments.map((segment) => {
-    const key = sprintKey(segment.iteration)
-    const state = sprintStates[key]
-    const changes = target && state?.status === 'ready'
-      ? getSprintDaysOffChangeCount(segment, state.daysOff, target, action)
-      : null
-    return { segment, key, state, changes, progress: saveStates[key] }
+    : recipient?.member?.id ? { kind: 'member', memberId: recipient.member.id } : null
+  const additional = useAdditionalCalendarTeams(queryEngine, team, teamOptions, action === 'add' ? recipient?.member : undefined)
+  const multiTeam = additional.selected.length > 0
+  const iterationError = additional.selected.find((entry) => entry.status === 'error')
+  const checkingTeam = additional.selected.find((entry) => entry.status === 'loading')
+
+  function teamLabel(profile: TeamProfile) {
+    const sameName = teamOptions.filter((other) => other.id !== profile.id && other.displayName === profile.displayName)
+    if (!sameName.length) return profile.displayName
+    const label = getTeamProfileLabel(profile)
+    return sameName.some((other) => getTeamProfileLabel(other) === label)
+      ? `${label} · ${resolveIterationOwnerTeamName(profile)}` : label
+  }
+
+  const ranges = useMemo(() => {
+    const destinations = [
+      { team, iterations, memberId: undefined },
+      ...additional.selected.filter((entry) => entry.status === 'ready'),
+    ]
+    return destinations.map(({ team, iterations, memberId }) => ({
+      team, memberId, ...splitCalendarRangeBySprint(fromDate, throughDate, iterations),
+    }))
+  }, [team, iterations, additional.selected, fromDate, throughDate])
+  const rangeError = ranges.find(({ error }) => error)
+  const requiredIterations = useMemo(() => {
+    const byId = new Map(visibleIterations.map((iteration) => [sprintKey(team, iteration), { team, iteration }]))
+    for (const { team, segments } of ranges) {
+      for (const { iteration } of segments) byId.set(sprintKey(team, iteration), { team, iteration })
+    }
+    return byId
+  }, [team, ranges, visibleIterations])
+  const review = ranges.flatMap(({ team, memberId, segments }) => {
+    const destination: SprintDaysOffTarget | null = memberId ? { kind: 'member', memberId } : target
+    if (!destination) return []
+    return segments.map((segment) => {
+      const key = sprintKey(team, segment.iteration)
+      const state = sprintStates[key]
+      const changes = state?.status === 'ready' ? getSprintDaysOffChangeCount(segment, state.daysOff, destination, action) : null
+      const label = multiTeam ? `${teamLabel(team)} · ${segment.iteration.name}` : segment.iteration.name
+      return { team, target: destination, segment, key, label, state, changes, progress: saveStates[key] }
+    })
   })
   const failed = review.filter(({ progress }) => progress?.status === 'error')
-  const saved = !busy && !failed.length && review.some(({ progress }) => progress?.status === 'saved')
+  const saved = !busy && !rangeError && !failed.length && review.some(({ progress }) => progress?.status === 'saved')
   const pending = (failed.length ? failed : review).filter(({ changes }) => changes !== 0)
   const readError = pending.find(({ state }) => state?.status === 'error')
-  const ready = pending.every(({ state }) => state?.status === 'ready')
-  const missingCapacity = target && ready && pending.find(({ changes }) => changes === null)
-  const canSave = Boolean(target && !rangeSplit.error && ready && !missingCapacity
+  const ready = !checkingTeam && !iterationError && pending.every(({ state }) => state?.status === 'ready')
+  const missingCapacity = ready && pending.find(({ changes }) => changes === null)
+  const canSave = Boolean(target && !rangeError && ready && !missingCapacity
     && pending.length && !busy && !saved)
-  const changeCount = pending.reduce((total, entry) => total + (entry.changes ?? 0), 0)
   const isTeam = target?.kind === 'team'
-  const actionLabel = action === 'add' ? 'Add' : 'Remove'
-  const dayLabel = isTeam ? 'team day' : 'day'
-  const daysLabel = changeCount > 1 ? `${changeCount} ${dayLabel}s off` : `${dayLabel} off`
-  const retryLabel = failed.length === 1 ? `Retry ${failed[0].segment.iteration.name}` : 'Retry failed sprints'
+
+  function submitLabel() {
+    if (busy) return 'Saving…'
+    if (failed.length) return failed.length === 1 ? `Retry ${failed[0].label}` : 'Retry failed sprints'
+    if (multiTeam) {
+      if (!canSave) return 'Add time off'
+      const count = new Set(pending.map(({ team }) => team.id)).size
+      return count === 1 ? `Add to ${teamLabel(pending[0].team)}` : `Add time off to ${count} teams`
+    }
+    const changeCount = pending.reduce((total, entry) => total + (entry.changes ?? 0), 0)
+    const dayLabel = isTeam ? 'team day' : 'day'
+    const daysLabel = changeCount > 1 ? `${changeCount} ${dayLabel}s off` : `${dayLabel} off`
+    return `${action === 'add' ? 'Add' : 'Remove'} ${daysLabel}`
+  }
 
   useEffect(() => {
     setTooltipDate(null)
@@ -346,20 +385,13 @@ export function SprintCalendarDialog({ onClose, onSaved, queryEngine, team, iter
   }, [queryEngine, team, memberRetry])
 
   useEffect(() => {
-    const forceRefresh = lastRefresh.current !== refreshNonce
-    lastRefresh.current = refreshNonce
     let active = true
-    setSprintStates((previous) => {
-      const next = { ...previous }
-      for (const iteration of requiredIterations) {
-        const key = sprintKey(iteration)
-        if (forceRefresh || !next[key]) next[key] = { status: 'loading' }
+    for (const [key, { team, iteration }] of requiredIterations) {
+      const forceRefresh = lastRefresh.current.get(key) !== refreshNonce
+      if (forceRefresh) {
+        lastRefresh.current.set(key, refreshNonce)
+        setSprintStates((previous) => ({ ...previous, [key]: { status: 'loading' } }))
       }
-      return next
-    })
-
-    for (const iteration of requiredIterations) {
-      const key = sprintKey(iteration)
       queryEngine.getSprintDaysOffForCalendar(team, iteration, { forceRefresh }).then(
         (daysOff) => {
           if (active) setSprintStates((previous) => ({ ...previous, [key]: { status: 'ready', daysOff } }))
@@ -376,19 +408,19 @@ export function SprintCalendarDialog({ onClose, onSaved, queryEngine, team, iter
     }
 
     return () => { active = false }
-  }, [queryEngine, requiredIterations, refreshNonce, team])
+  }, [queryEngine, requiredIterations, refreshNonce])
 
   useEffect(() => {
     setSaveStates({})
-  }, [recipientKey, action, fromDate, throughDate])
+  }, [recipientKey, action, fromDate, throughDate, additional.selected])
 
   const selected = parseDateOnly(selectedDate) ?? today
-  const selectedDay = getCalendarDay(selected, iterations, sprintStates)
+  const selectedDay = getCalendarDay(selected, team, iterations, sprintStates)
   const selectedMembers = selectedDay.members
   const weekendSelected = selected.getDay() === 0 || selected.getDay() === 6
   const roster = memberState.status === 'ready' ? memberState.members : []
-  const visibleErrors = visibleIterations.filter((iteration) => sprintStates[sprintKey(iteration)]?.status === 'error')
-  const loadedSprints = visibleIterations.filter((iteration) => sprintStates[sprintKey(iteration)]?.status === 'ready')
+  const visibleErrors = visibleIterations.filter((iteration) => sprintStates[sprintKey(team, iteration)]?.status === 'error')
+  const loadedSprints = visibleIterations.filter((iteration) => sprintStates[sprintKey(team, iteration)]?.status === 'ready')
 
   function changeWindow(weeks: number) {
     setWindowStart((current) => addCalendarDays(current, weeks * 7))
@@ -451,7 +483,7 @@ export function SprintCalendarDialog({ onClose, onSaved, queryEngine, team, iter
     setBusy(true)
     let savedCount = 0
 
-    for (const { key, segment } of pending) {
+    for (const { team, target, key, segment } of pending) {
       setSaveStates((previous) => ({ ...previous, [key]: { status: 'saving' } }))
       const change: SprintDaysOffChange = {
         target,
@@ -483,31 +515,44 @@ export function SprintCalendarDialog({ onClose, onSaved, queryEngine, team, iter
   }
 
   function renderEditStatus() {
+    if (iterationError) {
+      return (
+        <Alert severity="warning" action={<Button type="button" size="small" onClick={() => additional.toggle(iterationError, true)}>Retry</Button>}>
+          {teamLabel(iterationError.team)}: {iterationError.message}
+        </Alert>
+      )
+    }
     if (readError) {
       return (
         <Alert severity="warning" action={<Button type="button" size="small" onClick={() => setRefreshNonce((value) => value + 1)}>Retry</Button>}>
-          {readError.segment.iteration.name} days off are unavailable.
+          {readError.label} days off are unavailable.
+          {readError.team.id !== team.id && readError.state?.status === 'error' ? ` ${readError.state.message}` : null}
         </Alert>
       )
     }
     if (missingCapacity) {
       return (
         <Alert severity="warning" role="status">
-          Add this person to {missingCapacity.segment.iteration.name} capacity in Azure DevOps before editing their time off.
+          {multiTeam ? `${teamLabel(missingCapacity.team)}: ` : null}
+          Make sure this person is listed exactly once in {missingCapacity.segment.iteration.name} capacity in Azure DevOps.
         </Alert>
       )
     }
 
     let message: string | undefined
-    if (rangeSplit.error) {
+    if (rangeError?.error) {
       if (!fromDate || !throughDate || throughDate < fromDate) return null
-      message = !range && weekendSelected ? 'Select a weekday to edit time off.' : rangeSplit.error
+      message = !range && weekendSelected ? 'Select a weekday to edit time off.'
+        : multiTeam ? `${teamLabel(rangeError.team)}: ${rangeError.error}` : rangeError.error
+    } else if (checkingTeam) {
+      message = `Checking sprints for ${teamLabel(checkingTeam.team)}…`
     } else if (!ready) {
       message = 'Checking sprint capacity…'
     } else if (!recipient) {
       message = 'Choose a person or the whole team from the list.'
     } else if (!pending.length) {
-      message = action === 'add' ? 'Already marked off. Choose Remove to change it.' : 'No time off to remove for these dates.'
+      message = multiTeam ? 'Already marked off on all selected teams.'
+        : action === 'add' ? 'Already marked off. Choose Remove to change it.' : 'No time off to remove for these dates.'
     } else if (isTeam) {
       message = "This changes the whole team's working days, not individual entries."
     }
@@ -571,10 +616,10 @@ export function SprintCalendarDialog({ onClose, onSaved, queryEngine, team, iter
                 <Alert severity="info">No sprint overlaps these four weeks. Use the week controls to find a sprint.</Alert>
               ) : null}
               {visibleErrors.map((iteration) => {
-                const state = sprintStates[sprintKey(iteration)]
+                const state = sprintStates[sprintKey(team, iteration)]
                 return (
                   <Alert
-                    key={sprintKey(iteration)}
+                    key={sprintKey(team, iteration)}
                     severity="error"
                     role="alert"
                     sx={{ mb: 1 }}
@@ -587,10 +632,10 @@ export function SprintCalendarDialog({ onClose, onSaved, queryEngine, team, iter
               {loadedSprints.length > 0 ? (
                 <Stack direction={{ xs: 'column', sm: 'row' }} sx={{ gap: 1, mb: 1 }}>
                   {loadedSprints.map((iteration) => {
-                    const state = sprintStates[sprintKey(iteration)]
+                    const state = sprintStates[sprintKey(team, iteration)]
                     const totals = state?.status === 'ready' ? getSprintWorkingDays(iteration, state.daysOff, today) : null
                     return (
-                      <Box key={sprintKey(iteration)} sx={{
+                      <Box key={sprintKey(team, iteration)} sx={{
                         borderLeft: '3px solid',
                         borderColor: iteration.timeFrame === 'current' ? 'primary.main' : iteration.timeFrame === 'future' ? 'info.main' : 'divider',
                         pl: 1,
@@ -646,7 +691,7 @@ export function SprintCalendarDialog({ onClose, onSaved, queryEngine, team, iter
                       </Stack>
                       <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', minHeight: '1.25rem' }}>
                         {bands.map(({ segment, from, span }) => (
-                          <Typography key={`${sprintKey(segment.iteration)}-${segment.startDate}`} variant="caption" sx={{
+                          <Typography key={`${sprintKey(team, segment.iteration)}-${segment.startDate}`} variant="caption" sx={{
                             gridColumn: `${from} / span ${span}`,
                             minWidth: 0,
                             px: 0.6,
@@ -669,7 +714,7 @@ export function SprintCalendarDialog({ onClose, onSaved, queryEngine, team, iter
                       <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', minHeight: { xs: '4rem', sm: '6.5rem' } }}>
                         {week.map((date) => {
                           const dateKey = formatDateKey(date)
-                          const data = getCalendarDay(date, iterations, sprintStates)
+                          const data = getCalendarDay(date, team, iterations, sprintStates)
                           const todayMatch = dateKey === formatDateKey(today)
                           const selectedMatch = dateKey === selectedDate
                           const weekend = date.getDay() === 0 || date.getDay() === 6
@@ -784,7 +829,7 @@ export function SprintCalendarDialog({ onClose, onSaved, queryEngine, team, iter
               overflowWrap: 'break-word',
               // StrataKit sizes controls in a later layer. Leave room for both enlarged picker buttons.
               '@media (pointer: coarse)': {
-                '& button, & input': { minBlockSize: '2.75rem !important', minInlineSize: '2.75rem !important' },
+                '& button, & input:not([type="checkbox"])': { minBlockSize: '2.75rem !important', minInlineSize: '2.75rem !important' },
                 '& .MuiAutocomplete-inputRoot': { paddingInlineEnd: '6rem !important' },
               },
             }}>
@@ -819,7 +864,7 @@ export function SprintCalendarDialog({ onClose, onSaved, queryEngine, team, iter
                       </Typography>
                       <Stack component="ul" sx={{ listStyle: 'none', p: 0, m: 0, gap: 1, maxHeight: '10.5rem', overflowY: 'auto' }}>
                         {selectedMembers.map((member, index) => {
-                          const option = member.identity.id && recipients.find(({ memberId }) => memberId === member.identity.id)
+                          const option = member.identity.id && recipients.find((entry) => entry.member?.id === member.identity.id)
                           return (
                             <Stack component="li" key={member.identity.id ?? member.identity.uniqueName ?? index}
                               direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
@@ -869,7 +914,7 @@ export function SprintCalendarDialog({ onClose, onSaved, queryEngine, team, iter
                       value={recipient}
                       clearOnBlur={false}
                       getOptionKey={(option) => option.key}
-                      getOptionDisabled={(option) => option.key !== 'team' && !option.memberId}
+                      getOptionDisabled={(option) => option.key !== 'team' && !option.member?.id}
                       disabled={busy}
                       onChange={(_event, option) => setRecipientKey(option?.key ?? null)}
                       onInputChange={(_event, _value, reason) => { if (reason === 'input') setRecipientKey(null) }}
@@ -880,6 +925,41 @@ export function SprintCalendarDialog({ onClose, onSaved, queryEngine, team, iter
                     {recipientKey === 'me' && !target ? (
                       <Alert severity="warning">Your account couldn't be matched to this team. Choose a teammate or the whole team.</Alert>
                     ) : null}
+                    {additional.checking ? (
+                      <Typography variant="body-sm" color="text.secondary">Checking other teams…</Typography>
+                    ) : null}
+                    {additional.choices.length > 0 ? (
+                      <FormControl render={<fieldset />} sx={{ minWidth: 0, my: -1.5 }}>
+                        <FormLabel render={<legend />} sx={visuallyHiddenSx}>Additional teams</FormLabel>
+                        <FormGroup>
+                          {additional.choices.map((choice, index) => (
+                            <FormControlLabel
+                              key={choice.team.id}
+                              htmlFor={`${teamChoiceId}-${index}`}
+                              label={`Also add to ${teamLabel(choice.team)}`}
+                              sx={{ minBlockSize: '2.75rem', '@media (pointer: coarse)': { minBlockSize: '3rem' } }}
+                              control={(
+                                <Checkbox
+                                  id={`${teamChoiceId}-${index}`}
+                                  name="additionalTeam"
+                                  value={choice.team.id}
+                                  checked={additional.selected.some((entry) => entry.team.id === choice.team.id)}
+                                  disabled={busy}
+                                  onChange={(event) => additional.toggle(choice, event.target.checked)}
+                                />
+                              )}
+                            />
+                          ))}
+                        </FormGroup>
+                      </FormControl>
+                    ) : null}
+                    {additional.errors.map(({ team, message }) => (
+                      <Alert key={team.id} severity="warning" role="status" action={(
+                        <Button type="button" size="small" disabled={busy} onClick={additional.retryRosters}>Retry</Button>
+                      )}>
+                        Could not check membership for {teamLabel(team)}. {message}
+                      </Alert>
+                    ))}
                     <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
                       <Typography variant="body-md" sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
                         <Icon href={svgCalendar} />
@@ -899,17 +979,21 @@ export function SprintCalendarDialog({ onClose, onSaved, queryEngine, team, iter
                         <DateRangeFields range={range} disabled={busy} onChange={(next) => { setRange(next); setDirty(true) }} />
                       </Box>
                     ) : null}
-                    {range && review.length > 0 ? (
+                    {(range || multiTeam) && review.length > 0 ? (
                       <Stack aria-label="Sprint breakdown" component="ul" sx={{ listStyle: 'none', m: 0, p: 2, gap: 1.5, bgcolor: 'action.hover', borderRadius: 1 }}>
-                        {review.map(({ segment, key, changes, progress }) => (
+                        {review.map(({ segment, key, label, changes, progress }) => (
                           <Box component="li" key={key}>
-                            <Stack direction="row" sx={{ gap: 1, alignItems: 'baseline', flexWrap: 'wrap' }}>
-                              <Typography variant="body-sm" sx={{ fontWeight: 650 }}>{segment.iteration.name}</Typography>
-                              <Typography variant="body-sm" color="text.secondary">
-                                {segment.startDate === segment.finishDate ? formatDateLabel(segment.startDate)
-                                  : formatSprintDateRange(segment.startDate, segment.finishDate, { short: true })}
-                              </Typography>
-                              <Typography variant="body-sm" sx={{ ml: 'auto' }}>
+                            <Stack direction="row" sx={{ gap: 1, alignItems: 'baseline', justifyContent: 'space-between' }}>
+                              <Stack direction="row" sx={{ minWidth: 0, columnGap: 1, flexWrap: 'wrap', alignItems: 'baseline' }}>
+                                <Typography variant="body-sm" sx={{ fontWeight: 650, textWrap: 'balance' }}>{label}</Typography>
+                                {range ? (
+                                  <Typography variant="body-sm" color="text.secondary">
+                                    {segment.startDate === segment.finishDate ? formatDateLabel(segment.startDate)
+                                      : formatSprintDateRange(segment.startDate, segment.finishDate, { short: true })}
+                                  </Typography>
+                                ) : null}
+                              </Stack>
+                              <Typography variant="body-sm" sx={{ flexShrink: 0 }}>
                                 {getSegmentStatus(changes, progress)}
                               </Typography>
                             </Stack>
@@ -917,18 +1001,18 @@ export function SprintCalendarDialog({ onClose, onSaved, queryEngine, team, iter
                         ))}
                       </Stack>
                     ) : null}
-                    {failed.map(({ segment, key, progress }) => progress?.status === 'error' ? (
-                      <Alert key={key} severity="error" role="alert">{segment.iteration.name}: {progress.message}</Alert>
+                    {failed.map(({ label, key, progress }) => progress?.status === 'error' ? (
+                      <Alert key={key} severity="error" role="alert">{label}: {progress.message}</Alert>
                     ) : null)}
                     {saved ? (
                       <Alert severity="success" role="status">
-                        Time off {action === 'add' ? 'added' : 'removed'} for {isTeam ? 'the whole team' : recipientKey === 'me' ? 'you' : recipient?.label}.
+                        Time off {action === 'add' ? 'added' : 'removed'} for {isTeam ? 'the whole team' : recipientKey === 'me' ? 'you' : recipient?.label}{multiTeam ? ' on all selected teams' : ''}.
                       </Alert>
                     ) : (
                       <>
                         {renderEditStatus()}
                         <Button type="submit" variant="contained" color={action === 'remove' ? 'error' : 'primary'} disabled={!canSave}>
-                          {busy ? 'Saving…' : failed.length ? retryLabel : `${actionLabel} ${daysLabel}`}
+                          {submitLabel()}
                         </Button>
                       </>
                     )}

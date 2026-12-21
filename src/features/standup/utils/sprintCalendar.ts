@@ -1,4 +1,4 @@
-import type { SprintDaysOff, SprintDaysOffChange, TeamIterationOption } from '../../../ado/types'
+import type { SprintDaysOff, SprintDaysOffChange, TeamIterationOption, TeamMember } from '../../../ado/types'
 import { formatDateKey, parseDateOnly } from './dateOnly'
 
 export type CalendarRange = {
@@ -14,6 +14,19 @@ export type CalendarSprintSegment = CalendarRange & {
 export type SprintWorkingDays = {
   total: number
   remaining: number
+}
+
+/** Prefer the Azure DevOps ID. A sign-in can bridge rosters with different IDs, but a display name cannot. */
+export function findCalendarMember(members: readonly TeamMember[], identity: Pick<TeamMember, 'id' | 'uniqueName'>) {
+  const id = identity.id?.trim().toLowerCase()
+  if (id) {
+    const matches = members.filter((member) => member.id?.toLowerCase() === id)
+    if (matches.length) return matches.length === 1 ? matches[0] : undefined
+  }
+  const signIn = identity.uniqueName?.trim().toLowerCase()
+  if (!signIn) return undefined
+  const matches = members.filter((member) => member.uniqueName?.trim().toLowerCase() === signIn)
+  return matches.length === 1 ? matches[0] : undefined
 }
 
 export function addCalendarDays(date: Date, amount: number): Date {
@@ -151,17 +164,19 @@ export function splitCalendarRangeBySprint(
   return { segments: [...segments.values()], error: null }
 }
 
-/** A missing capacity entry is different from a schedule with no days off. */
+/** A missing or ambiguous capacity entry is different from a schedule with no days off. */
 export function getSprintDaysOffChangeCount(
   segment: CalendarSprintSegment,
   daysOff: SprintDaysOff,
   target: SprintDaysOffChange['target'],
   action: SprintDaysOffChange['action'],
 ): number | null {
-  const days = target.kind === 'team'
-    ? daysOff.teamDays
-    : daysOff.members.find(({ identity }) => identity.id === target.memberId)?.days
-  if (!days) return null
+  let days = daysOff.teamDays
+  if (target.kind === 'member') {
+    const matches = daysOff.members.filter(({ identity }) => identity.id === target.memberId)
+    if (matches.length !== 1) return null
+    days = matches[0].days
+  }
 
   const scheduled = days.filter((date) => date >= segment.startDate && date <= segment.finishDate).length
   return action === 'add' ? segment.workingDays - scheduled : scheduled

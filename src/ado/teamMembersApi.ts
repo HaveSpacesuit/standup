@@ -15,6 +15,7 @@ type TeamMemberApiItem = {
   imageUrl?: string
   descriptor?: string
   identity?: {
+    id?: string
     displayName?: string
     uniqueName?: string
     imageUrl?: string
@@ -30,7 +31,7 @@ function normalizeTeamMember(item: TeamMemberApiItem): TeamMember | null {
   }
 
   return {
-    id: item.id,
+    id: item.id?.trim() || item.identity?.id?.trim(),
     isTeamAdmin: item.isTeamAdmin,
     displayName,
     uniqueName: item.uniqueName ?? item.identity?.uniqueName,

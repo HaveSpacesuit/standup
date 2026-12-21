@@ -474,6 +474,7 @@ export function TeamAssignmentsPage({
               onSaved={onRefresh}
               queryEngine={queryEngine}
               team={calendar.team}
+              teamOptions={teamOptions}
               iterations={teamIterationsLoading ? calendar.iterations : teamIterations}
             />
           ) : null}
