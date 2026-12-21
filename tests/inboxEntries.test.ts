@@ -301,7 +301,7 @@ const sprintForecast = (projected: number) => ({
   removedEffort: 0,
 })
 
-test('Sprint at risk shows only a sprint projected to miss its scope, with every one of Sprint recovery’s ideas', () => {
+test('Sprint actions shows only a sprint projected to miss its scope, with every one of Sprint recovery’s ideas', () => {
   const recovery = buildRecovery(getSprintRecovery)
   assert.deepEqual(getSprintEntries(sprintForecast(80), recovery, 'S1', {}, today, 'T1'), [], 'on track')
   assert.deepEqual(getSprintEntries({ status: 'unavailable', reason: 'No sprint' }, recovery, 'S1', {}, today, 'T1'), [])

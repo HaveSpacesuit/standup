@@ -34,7 +34,7 @@ type UseTeamInboxDataArgs = {
   /** Null while there is no connection to Azure DevOps; nothing is read then. */
   queryEngine: AdoQueryEngine | null
   team: TeamProfile
-  /** The team sources that are on. A source that is off reads nothing, so the board loads only for My pull requests or Sprint at risk. */
+  /** The team sources that are on. A source that is off reads nothing, so the board loads only for My pull requests or Sprint actions. */
   sources: readonly TeamInboxSourceId[]
   tagRulesByTeam: Record<string, TagRule[]>
   assignmentOptionsByTeam: Record<string, AssignmentOptions>
@@ -43,7 +43,7 @@ type UseTeamInboxDataArgs = {
 }
 
 /**
- * One team's data for the Inbox: its Development board and what Sprint at risk reads from it, the Triage queue, and the
+ * One team's data for the Inbox: its Development board and what Sprint actions reads from it, the Triage queue, and the
  * editor that changes a work item in place. It reads what the team's sources need, and none of the Development page's
  * quick or member filter applies, so the sections match the team's real sprint however that page was last filtered.
  */
@@ -155,7 +155,7 @@ export function useTeamInboxData({
     teamIterations,
   })
 
-  // What Sprint at risk reads, which My pull requests alone does not need.
+  // What Sprint actions reads, which My pull requests alone does not need.
   const { highlightsByItemId: changeHighlightsByItemId, changeDetailsByItemId } = useAdoHistoryHighlights({
     adoQueryEngine: sprintEngine,
     team: historyTeam,
@@ -303,7 +303,7 @@ export function useTeamInboxData({
     currentIterationName: currentIteration?.name ?? null,
     teamIterations,
     rolledOverItemIds,
-    /** The reason the board could not be read, which My pull requests and Sprint at risk cannot work without. */
+    /** The reason the board could not be read, which My pull requests and Sprint actions cannot work without. */
     boardError,
     boardLoading,
     /** When the board last loaded fresh, or null before its first load or while no source reads it. */

@@ -99,6 +99,25 @@ const section = createInboxSectionBuilder({ hidden: {}, filter: '', now: Date.no
 const renderEntry = (entry: { key: string; value: string }) => createElement('li', { key: entry.key }, entry.value)
 const entries = (...values: string[]) => values.map((value, index) => ({ key: `e${index}`, signature: String(index), searchText: value, value }))
 
+test('a snoozed sprint action leaves a neutral empty state and can still be brought back', () => {
+  const [entry] = entries('Review the sprint forecast')
+  const now = 1000
+  const buildSection = createInboxSectionBuilder({
+    hidden: { [entry.key]: { signature: entry.signature, savedAt: now, until: now + 1000 } },
+    filter: '', now, limit: 5, headingLevel: 'h3', onRestoreHidden: () => {},
+  })
+  const model = buildSection('sprint', [entry], { loading: false, error: null, renderEntry })
+  const dom = new JSDOM(renderToStaticMarkup(createElement(Root, null, model.render(false))))
+  try {
+    const card = dom.window.document.querySelector('[data-inbox-source="sprint"]')!
+    assert.equal(card.querySelector('h3')?.textContent, 'Sprint actions')
+    assert.equal(card.querySelector('[role="status"]')?.textContent, 'No sprint actions to show.')
+    assert.match(card.textContent!, /Bring back 1 put away/)
+  } finally {
+    dom.window.close()
+  }
+})
+
 /** Builds the section as its group would, with what the group has tracked so far, and renders it. */
 function renderSection(previous: ReadonlySet<InboxSourceId>, model: { id: InboxSourceId; render: (clear: boolean) => unknown }) {
   const clear: ReadonlySet<InboxSourceId> = trackClearSections(previous, [model])

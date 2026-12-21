@@ -37,12 +37,12 @@ export const INBOX_SOURCE_META: Record<InboxSourceId, InboxSourceMeta> = {
     allClear: 'No pull request is ready for your review.',
   },
   sprint: {
-    label: 'Sprint at risk',
+    label: 'Sprint actions',
     description: 'Shows when the sprint is projected to miss its scope, with the ideas Sprint recovery suggests.',
     iconHref: svgCalendar,
     pageHref: '#development',
     pageLabel: 'Development',
-    allClear: 'The sprint is on track.',
+    allClear: 'No sprint actions to show.',
   },
   triage: {
     label: 'Triage',
