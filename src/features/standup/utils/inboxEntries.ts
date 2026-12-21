@@ -100,6 +100,11 @@ export type InboxPullRequest = {
   soleBlocker: QueueableCheck[]
 }
 
+/** Whether a pull request has a quick action to offer: publish a draft, queue the validations that alone block it, or complete it. */
+export function hasPullRequestQuickAction(pr: TeamPullRequest, queueChecks: readonly QueueableCheck[], completable: boolean): boolean {
+  return pr.isDraft || queueChecks.length > 0 || completable
+}
+
 function toPullRequestEntry(source: InboxSourceId, pr: TeamPullRequest, currentUserId: string | undefined): InboxEntry<InboxPullRequest> {
   const step = getPullRequestTableStep(pr, currentUserId)
   return {

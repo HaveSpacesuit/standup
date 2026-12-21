@@ -16,7 +16,7 @@ import { usePullRequestReviewWaits } from '../hooks/usePullRequestReviewWaits'
 import { useSavedQueryInbox } from '../hooks/useSavedQueryInbox'
 import { useTeamInboxData } from '../hooks/useTeamInboxData'
 import type { AssignmentOptions } from '../utils/assignmentOptions'
-import { countDraftPullRequests, groupPullRequestsByWorkItem } from '../utils/assignmentPullRequests'
+import { countDraftPullRequests, getPullRequestKey, groupPullRequestsByWorkItem } from '../utils/assignmentPullRequests'
 import type { AutoRefreshOptions } from '../utils/autoRefresh'
 import type { CardHighlightOptions } from '../utils/cardHighlightOptions'
 import { canFoldInboxSections } from '../utils/inboxClearSections'
@@ -323,6 +323,8 @@ function InboxTeamSections({
     onOpenPage: grouped ? () => onOpenTeamPage(team.id) : undefined,
   })
 
+  const sprintRefresh = { busy: data.boardLoading, onRefresh: refreshBoard }
+
   const buildSection = (id: TeamInboxSourceId): InboxSectionModel => {
     switch (id) {
       case 'my-prs':
@@ -332,7 +334,7 @@ function InboxTeamSections({
           onRetry: pullRequestInbox.error ? pullRequestInbox.retry : refreshBoard,
           renderEntry: (entry) => {
             if (isPullRequestEntry(entry)) {
-              return <InboxPullRequestRow key={entry.key} entry={entry} team={team} actions={pullRequestInbox.actions} onHide={onHide} />
+              return <InboxPullRequestRow key={entry.key} entry={entry} team={team} actions={pullRequestInbox.actions} reloading={pullRequestInbox.reloadingKeys.has(getPullRequestKey(entry.value.pr))} onReload={pullRequestInbox.reloadPullRequest} onHide={onHide} />
             }
             if (!isWorkItemEntry(entry)) return null
             return (
@@ -346,6 +348,7 @@ function InboxTeamSections({
                 currentUserId={pullRequestInbox.currentUserId}
                 pullRequestActions={pullRequestInbox.error ? undefined : pullRequestInbox.actions}
                 reloadingPullRequests={pullRequestInbox.reloadingKeys}
+                onReloadPullRequest={pullRequestInbox.reloadPullRequest}
                 onHide={onHide}
               />
             )
@@ -357,7 +360,7 @@ function InboxTeamSections({
           error: pullRequestError,
           onRetry: pullRequestInbox.retry,
           renderEntry: (entry) => (
-            <InboxPullRequestRow key={entry.key} entry={entry} team={team} actions={pullRequestInbox.actions} onReviewWait={onReviewWait} onHide={onHide} />
+            <InboxPullRequestRow key={entry.key} entry={entry} team={team} actions={pullRequestInbox.actions} reloading={pullRequestInbox.reloadingKeys.has(getPullRequestKey(entry.value.pr))} onReload={pullRequestInbox.reloadPullRequest} onReviewWait={onReviewWait} onHide={onHide} />
           ),
         })
       case 'sprint':
@@ -365,7 +368,7 @@ function InboxTeamSections({
           loading: data.sprintForecast.status === 'loading',
           error: data.sprintForecast.status === 'unavailable' ? data.sprintForecast.reason : null,
           onRetry: refreshBoard,
-          renderEntry: (entry) => <InboxSprintRow key={entry.key} entry={entry} team={team} onHide={onHide} />,
+          renderEntry: (entry) => <InboxSprintRow key={entry.key} entry={entry} team={team} refresh={sprintRefresh} onHide={onHide} />,
         })
       case 'triage':
         return section(id, triageEntries, {

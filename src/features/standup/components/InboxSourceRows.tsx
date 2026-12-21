@@ -1,7 +1,6 @@
 import { Fragment, memo, useMemo, useState } from 'react'
-import { Box, Button, Link, ListItemIcon, ListItemText, MenuItem, Typography } from '@mui/material'
+import { Box, Button, IconButton, Link, Typography } from '@mui/material'
 import { Icon } from '@stratakit/mui'
-import svgPlay from '@stratakit/icons/play.svg'
 import svgWindowPopout from '@stratakit/icons/window-popout.svg'
 import { pipelineDefinitionUrl } from '../../../ado/pipelineRunsApi'
 import type { TriageItem } from '../../../ado/types'
@@ -12,16 +11,16 @@ import { formatEffortPoints } from '../utils/sprintEffortTotals'
 import { TEST_HEALTH_STATUS_LABELS, testPipelineShortName, testRunUrl, type TestHealthStatus } from '../utils/testHealth'
 import { testStageLabel } from '../utils/testPipelines'
 import { getTriageTitleTags } from '../utils/triageDisplay'
+import type { EditableWorkItem } from '../utils/workItemEditing'
 import { formatTriageWhen, getTriageEntry } from '../utils/triageInbox'
-import { InboxRow, type InboxHideAction } from './InboxSection'
+import { InboxRow, type InboxHideAction, type InboxRowRefresh } from './InboxSection'
 import { HealthSparkline } from './TestHealthStrip'
-import { EditTagsButton, WorkItemActions } from './WorkItemActions'
 import { WorkItemTypeIcon } from './WorkItemCardParts'
 import { StateLabel } from './WorkItemFields'
 import { WorkItemTitle } from './WorkItemTitle'
 import { TERTIARY_TEXT_COLOR, formatShortAge, getToneColor } from './developmentCardDisplay'
 import { TEST_HEALTH_STATUS_PRESENTATION } from './testHealthPresentation'
-import { getEditableRowProps, useWorkItemEditing } from './workItemEditingContext'
+import { useWorkItemEditing } from './workItemEditingContext'
 import { workItemTitleCellSx } from './workItemTableDisplay'
 
 const metaSx = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1, color: TERTIARY_TEXT_COLOR } as const
@@ -29,21 +28,31 @@ const metaSx = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1
 /** How many recovery ideas the sprint row lists before "Show more". */
 const SPRINT_IDEA_PREVIEW = 3
 
-const openInNewTab = (href: string, label: string, close: () => void) => (
-  <MenuItem key={href} component="a" href={href} target="_blank" rel="noopener noreferrer" onClick={close}>
-    <ListItemIcon><Icon href={svgWindowPopout} /></ListItemIcon>
-    <ListItemText>{label}</ListItemText>
-  </MenuItem>
-)
+/** An icon button that opens a run in a new tab, the quick action of a pipeline or test row. */
+function OpenRunButton({ href, label }: { href: string; label: string }) {
+  return (
+    <IconButton size="small" label={label} component="a" href={href} target="_blank" rel="noopener noreferrer">
+      <Icon href={svgWindowPopout} />
+    </IconButton>
+  )
+}
 
-/** An item new in the triage queue: the same title, tags and edit buttons as Triage, and when it arrived. */
+/** Refresh for a work item row: reads the item again from Azure DevOps, and every list showing it takes the update. */
+function useWorkItemRefresh(item: EditableWorkItem): InboxRowRefresh {
+  const editing = useWorkItemEditing()
+  return {
+    busy: editing?.editor.isBusy(item) ?? false,
+    onRefresh: () => void editing?.editor.reload(item),
+  }
+}
+
+/** An item new in the triage queue: its title and tags as on Triage, and when it arrived. */
 export const InboxTriageRow = memo(function InboxTriageRow({ entry, onHide }: {
   entry: InboxEntry<TriageItem>
   onHide: (entry: InboxEntry<TriageItem>, action: InboxHideAction) => void
 }) {
   const item = entry.value
-  const editing = useWorkItemEditing()
-  const canEdit = editing?.editor.canEdit(item) ?? false
+  const refresh = useWorkItemRefresh(item)
   const arrived = getTriageEntry(item)
 
   return (
@@ -51,17 +60,13 @@ export const InboxTriageRow = memo(function InboxTriageRow({ entry, onHide }: {
       itemLabel={`work item ${item.id}`}
       data-inbox-key={entry.key}
       onHide={(action) => onHide(entry, action)}
-      menuItems={(close) => [openInNewTab(item.workItemUrl, 'Open in a new tab', close)]}
-      rowProps={canEdit ? getEditableRowProps(editing, item) : undefined}
+      refresh={refresh}
     >
-      <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 1, ...workItemTitleCellSx, '& > :not(.row-tools)': { minWidth: 0 }, '& > .row-tools': { ml: 'auto', my: -0.5, flex: 'none', display: 'inline-flex' } }}>
+      <Box sx={{ ...workItemTitleCellSx, minWidth: 0 }}>
         <WorkItemTitle
-          item={{ ...item, tags: getTriageTitleTags(item) }}
+          item={{ id: item.id, title: item.title, tags: getTriageTitleTags(item), workItemUrl: item.workItemUrl }}
           icon={<WorkItemTypeIcon item={item} />}
-          editableTags={canEdit}
-          tagsAction={canEdit ? <EditTagsButton item={item} /> : undefined}
         />
-        {canEdit ? <Box className="row-tools"><WorkItemActions item={item} /></Box> : null}
       </Box>
       <Typography component="div" variant="body-sm" sx={metaSx}>
         <StateLabel state={item.state} />
@@ -72,8 +77,10 @@ export const InboxTriageRow = memo(function InboxTriageRow({ entry, onHide }: {
 })
 
 /** A watched pipeline whose latest run failed: which one, when, and a link to the run. */
-export const InboxPipelineRow = memo(function InboxPipelineRow({ entry, onHide }: {
+export const InboxPipelineRow = memo(function InboxPipelineRow({ entry, refresh, onHide }: {
   entry: InboxEntry<InboxPipelineRun>
+  /** Pipelines are read together, so refreshing one reads them all. */
+  refresh: InboxRowRefresh
   onHide: (entry: InboxEntry<InboxPipelineRun>, action: InboxHideAction) => void
 }) {
   const { watch, run } = entry.value
@@ -85,29 +92,16 @@ export const InboxPipelineRow = memo(function InboxPipelineRow({ entry, onHide }
       itemLabel={`pipeline ${name}`}
       data-inbox-key={entry.key}
       onHide={(action) => onHide(entry, action)}
-      menuItems={(close) => [openInNewTab(pipelineDefinitionUrl(watch), 'Open the pipeline in a new tab', close)]}
+      refresh={refresh}
+      quickAction={<OpenRunButton href={run.url} label={`Open the failed run of ${name} in a new tab`} />}
     >
       <Box sx={{ minWidth: 0 }}>
-        <Typography component="div" sx={{ fontWeight: 600, overflowWrap: 'anywhere' }}>{name}</Typography>
+        <Link href={pipelineDefinitionUrl(watch)} target="_blank" rel="noopener noreferrer" underline="hover" color="inherit" sx={{ display: 'block', fontWeight: 600, overflowWrap: 'anywhere' }}>{name}</Link>
         <Typography component="div" variant="body-sm" sx={{ ...metaSx, color: 'text.secondary', overflowWrap: 'anywhere' }}>
           <Box component="span" sx={{ color: getToneColor('critical'), fontWeight: 600 }}>Failed</Box>
           <span>{run.name}</span>
           {age ? <span>{age === 'now' ? 'just now' : `${age} ago`}</span> : null}
         </Typography>
-      </Box>
-      <Box sx={{ ml: -1.5 }}>
-        <Button
-          size="small"
-          variant="text"
-          startIcon={<Icon href={svgPlay} />}
-          href={run.url}
-          target="_blank"
-          rel="noopener noreferrer"
-          aria-label={`Open the failed run of ${name} in a new tab`}
-          sx={{ whiteSpace: 'nowrap' }}
-        >
-          Open run
-        </Button>
       </Box>
     </InboxRow>
   )
@@ -129,8 +123,10 @@ function TestStatusChip({ status }: { status: TestHealthStatus }) {
 }
 
 /** A test pipeline whose latest run stands out: its status on Tests, what is off about the run, the last three weeks, and a link to the run. */
-export const InboxTestRow = memo(function InboxTestRow({ entry, onHide }: {
+export const InboxTestRow = memo(function InboxTestRow({ entry, refresh, onHide }: {
   entry: InboxEntry<InboxTestAlert>
+  /** Test pipelines are read together, so refreshing one reads them all. */
+  refresh: InboxRowRefresh
   onHide: (entry: InboxEntry<InboxTestAlert>, action: InboxHideAction) => void
 }) {
   const { pipeline, health, axis } = entry.value
@@ -144,11 +140,17 @@ export const InboxTestRow = memo(function InboxTestRow({ entry, onHide }: {
       itemLabel={`test pipeline ${name}`}
       data-inbox-key={entry.key}
       onHide={(action) => onHide(entry, action)}
-      menuItems={(close) => [openInNewTab(pipelineDefinitionUrl(pipeline), 'Open the pipeline in a new tab', close)]}
+      refresh={refresh}
+      quickAction={(
+        <OpenRunButton
+          href={testRunUrl(pipeline, health.latest.runId)}
+          label={`Open the ${health.status === 'stale' ? 'last' : 'latest'} test run of ${name} in a new tab`}
+        />
+      )}
     >
       <Box sx={{ minWidth: 0 }}>
         <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 1, rowGap: 0.25 }}>
-          <Typography component="span" sx={{ fontWeight: 600, overflowWrap: 'anywhere' }}>{name}</Typography>
+          <Link href={pipelineDefinitionUrl(pipeline)} target="_blank" rel="noopener noreferrer" underline="hover" color="inherit" sx={{ fontWeight: 600, overflowWrap: 'anywhere' }}>{name}</Link>
           <Typography component="span" variant="body-sm" sx={{ color: TERTIARY_TEXT_COLOR, overflowWrap: 'anywhere' }}>{testStageLabel(pipeline.stageName)}</Typography>
           <TestStatusChip status={health.status} />
         </Box>
@@ -164,28 +166,16 @@ export const InboxTestRow = memo(function InboxTestRow({ entry, onHide }: {
       <Box sx={{ width: 'min(100%, 260px)' }}>
         <HealthSparkline health={health} axis={axis} />
       </Box>
-      <Box sx={{ ml: -1.5 }}>
-        <Button
-          size="small"
-          variant="text"
-          startIcon={<Icon href={svgPlay} />}
-          href={testRunUrl(pipeline, health.latest.runId)}
-          target="_blank"
-          rel="noopener noreferrer"
-          aria-label={`Open the ${health.status === 'stale' ? 'last' : 'latest'} test run of ${name} in a new tab`}
-          sx={{ whiteSpace: 'nowrap' }}
-        >
-          {health.status === 'stale' ? 'Open last run' : 'Open run'}
-        </Button>
-      </Box>
     </InboxRow>
   )
 })
 
 /** The sprint forecast and its recovery ideas, each a link to its work item; the first few show, and the rest open on request. */
-export const InboxSprintRow = memo(function InboxSprintRow({ entry, team, onHide }: {
+export const InboxSprintRow = memo(function InboxSprintRow({ entry, team, refresh, onHide }: {
   entry: InboxEntry<InboxSprint>
   team: { orgName: string; projectName: string }
+  /** The forecast comes from the team's board, so refreshing it reads the board again. */
+  refresh: InboxRowRefresh
   onHide: (entry: InboxEntry<InboxSprint>, action: InboxHideAction) => void
 }) {
   const { name, forecast, ideas } = entry.value
@@ -200,6 +190,7 @@ export const InboxSprintRow = memo(function InboxSprintRow({ entry, team, onHide
       itemLabel={name ? `sprint ${name}` : 'the sprint'}
       data-inbox-key={entry.key}
       onHide={(action) => onHide(entry, action)}
+      refresh={refresh}
     >
       <Box sx={{ minWidth: 0 }}>
         <Typography component="div" sx={{ fontWeight: 600, color: getToneColor(tone) }}>
@@ -232,34 +223,26 @@ export const InboxSprintRow = memo(function InboxSprintRow({ entry, team, onHide
   )
 })
 
-/** An item that entered a pinned query since it was last seen: the same title, tags and edit buttons as Queries, and which queries. */
+/** An item that entered a pinned query since it was last seen: its title and tags as on Queries, and which queries. */
 export const InboxQueryRow = memo(function InboxQueryRow({ entry, team, onHide }: {
   entry: InboxEntry<InboxQueryItem>
   team: { orgName: string; projectName: string }
   onHide: (entry: InboxEntry<InboxQueryItem>, action: InboxHideAction) => void
 }) {
   const { item, queryNames } = entry.value
-  const editing = useWorkItemEditing()
   const workItemUrl = item.workItemUrl ?? workItemUrlFor(team, item.id)
-  const editableItem = useMemo(() => ({ ...item, workItemUrl }), [item, workItemUrl])
-  const canEdit = editing?.editor.canEdit(editableItem) ?? false
+  const reloadable = useMemo(() => ({ ...item, workItemUrl }), [item, workItemUrl])
+  const refresh = useWorkItemRefresh(reloadable)
 
   return (
     <InboxRow
       itemLabel={`work item ${item.id}`}
       data-inbox-key={entry.key}
       onHide={(action) => onHide(entry, action)}
-      menuItems={(close) => [openInNewTab(workItemUrl, 'Open in a new tab', close)]}
-      rowProps={canEdit ? getEditableRowProps(editing, editableItem) : undefined}
+      refresh={refresh}
     >
-      <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 1, ...workItemTitleCellSx, '& > :not(.row-tools)': { minWidth: 0 }, '& > .row-tools': { ml: 'auto', my: -0.5, flex: 'none', display: 'inline-flex' } }}>
-        <WorkItemTitle
-          item={canEdit ? editableItem : { id: item.id, title: item.title, tags: item.tags, workItemUrl }}
-          icon={<WorkItemTypeIcon item={item} />}
-          editableTags={canEdit}
-          tagsAction={canEdit ? <EditTagsButton item={editableItem} /> : undefined}
-        />
-        {canEdit ? <Box className="row-tools"><WorkItemActions item={editableItem} /></Box> : null}
+      <Box sx={{ ...workItemTitleCellSx, minWidth: 0 }}>
+        <WorkItemTitle item={{ id: item.id, title: item.title, tags: item.tags, workItemUrl }} icon={<WorkItemTypeIcon item={item} />} />
       </Box>
       <Typography component="div" variant="body-sm" sx={{ ...metaSx, overflowWrap: 'anywhere' }}>
         <StateLabel state={item.state} />

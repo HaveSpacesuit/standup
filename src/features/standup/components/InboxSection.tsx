@@ -1,4 +1,4 @@
-import { useId, useState, type HTMLAttributes, type ReactNode } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import { Alert, Box, Button, CircularProgress, Divider, IconButton, ListItemIcon, ListItemText, Menu, MenuItem, Paper, Skeleton, Typography } from '@mui/material'
 import type { SxProps, Theme } from '@mui/material/styles'
 import { Icon } from '@stratakit/mui'
@@ -7,6 +7,7 @@ import svgCheckmark from '@stratakit/icons/checkmark.svg'
 import svgClock from '@stratakit/icons/clock.svg'
 import svgDismiss from '@stratakit/icons/dismiss.svg'
 import svgMoreHorizontal from '@stratakit/icons/more-horizontal.svg'
+import svgRefresh from '@stratakit/icons/refresh.svg'
 import type { InboxEntry } from '../utils/inboxEntries'
 import type { InboxSourceId } from '../utils/inboxPreferences'
 import { INBOX_SOURCE_META } from './inboxDisplay'
@@ -29,15 +30,23 @@ const rowSx: SxProps<Theme> = {
   '& > .inbox-row-tools': { flex: 'none', display: 'inline-flex', alignItems: 'center', my: -0.5 },
 }
 
-/** One item in a section: its content, then the buttons to put it away. */
-export function InboxRow({ itemLabel, onHide, menuItems, rowProps, children, ...rest }: {
+/** Reads one item again; `busy` shows while that read, or the read that covers the item, is under way. */
+export type InboxRowRefresh = { onRefresh: () => void; busy: boolean }
+
+/**
+ * One item in a section: its content, then the same buttons on every item: an optional quick action, Refresh, Snooze
+ * until tomorrow and More, whose menu holds the longer snoozes and Dismiss. The buttons that are always there keep
+ * their places at the row's end, and the quick action takes the slot before them.
+ */
+export function InboxRow({ itemLabel, onHide, refresh, quickAction, menuItems, children, ...rest }: {
   /** Names the item for the buttons, such as "PR 481". */
   itemLabel: string
   onHide: (action: InboxHideAction) => void
-  /** Extra menu entries, such as MenuItems that open or copy the item, placed above Snooze. */
+  refresh: InboxRowRefresh
+  /** One icon button that moves the item along, such as Complete or Open run. */
+  quickAction?: ReactNode
+  /** Other ways to put the item away, as MenuItems placed after Snooze for a week. */
   menuItems?: (close: () => void) => ReactNode
-  /** Attributes for the row itself, such as the keyboard and context-menu handlers that edit a work item. */
-  rowProps?: HTMLAttributes<HTMLElement> & { 'data-busy'?: string }
   children: ReactNode
 } & { 'data-inbox-key'?: string }) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null)
@@ -49,11 +58,20 @@ export function InboxRow({ itemLabel, onHide, menuItems, rowProps, children, ...
   }
 
   return (
-    <Box component="li" sx={rowSx} {...rowProps} {...rest}>
+    <Box component="li" sx={rowSx} {...rest}>
       <Box className="inbox-row-body">{children}</Box>
-      <Box className="inbox-row-tools">
-        <IconButton size="small" label={`Dismiss ${itemLabel}`} onClick={() => onHide('dismiss')}>
-          <Icon href={svgDismiss} />
+      <Box className="inbox-row-tools" role="group" aria-label={`Actions for ${itemLabel}`}>
+        {quickAction}
+        <IconButton
+          size="small"
+          label={refresh.busy ? `Refreshing ${itemLabel}…` : `Refresh ${itemLabel}`}
+          aria-busy={refresh.busy || undefined}
+          onClick={refresh.onRefresh}
+        >
+          {refresh.busy ? <CircularProgress size={14} aria-hidden="true" /> : <Icon href={svgRefresh} />}
+        </IconButton>
+        <IconButton size="small" label={`Snooze ${itemLabel} until tomorrow`} onClick={() => onHide('snooze-day')}>
+          <Icon href={svgClock} />
         </IconButton>
         <IconButton
           size="small"
@@ -66,16 +84,12 @@ export function InboxRow({ itemLabel, onHide, menuItems, rowProps, children, ...
           <Icon href={svgMoreHorizontal} />
         </IconButton>
         <Menu id={menuId} anchorEl={anchor} open={anchor !== null} onClose={close} slotProps={{ list: { 'aria-label': `Actions for ${itemLabel}`, dense: true } }}>
-          {menuItems?.(close)}
-          {menuItems ? <Divider component="li" /> : null}
-          <MenuItem onClick={() => hide('snooze-day')}>
-            <ListItemIcon><Icon href={svgClock} /></ListItemIcon>
-            <ListItemText>Snooze until tomorrow</ListItemText>
-          </MenuItem>
           <MenuItem onClick={() => hide('snooze-week')}>
             <ListItemIcon><Icon href={svgClock} /></ListItemIcon>
             <ListItemText>Snooze for a week</ListItemText>
           </MenuItem>
+          {menuItems?.(close)}
+          <Divider component="li" />
           <MenuItem onClick={() => hide('dismiss')}>
             <ListItemIcon><Icon href={svgDismiss} /></ListItemIcon>
             <ListItemText>Dismiss</ListItemText>

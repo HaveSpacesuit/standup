@@ -178,6 +178,8 @@ export function useAssignmentPullRequests({ queryEngine, team, enabled, reloadKe
     syncedAt: result?.syncedAt ?? null,
     error: current?.error ?? null,
     retry,
+    /** Reads one pull request again, keeping the rest in place; a failed read falls back to reading the whole inbox. */
+    reloadPullRequest: reloadRow,
     reloadingKeys,
     actions,
   }

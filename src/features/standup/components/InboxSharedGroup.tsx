@@ -105,6 +105,8 @@ export function InboxSharedGroup({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const now = useMemo(() => Date.now(), [hidden, pipelineEntries, testEntries])
 
+  const pipelineRefresh = { busy: pipelineRuns.loading, onRefresh: () => setPipelineNonce((current) => current + 1) }
+  const testRefresh = { busy: testHealth.loading, onRefresh: () => setTestNonce((current) => current + 1) }
   const section = createInboxSectionBuilder({ hidden, filter, now, limit, headingLevel: showHeading ? 'h3' : 'h2', onRestoreHidden })
   const buildSection = (id: SharedInboxSourceId): InboxSectionModel => {
     if (id === 'pipelines') {
@@ -112,16 +114,16 @@ export function InboxSharedGroup({
         loading: pipelineRuns.loading && pipelineEntries.length === 0,
         error: pipelineWatches.error,
         notSetUp: pipelineWatches.watches.length === 0 ? 'No pipelines are watched.' : undefined,
-        onRetry: () => setPipelineNonce((current) => current + 1),
-        renderEntry: (entry) => <InboxPipelineRow key={entry.key} entry={entry} onHide={onHide} />,
+        onRetry: pipelineRefresh.onRefresh,
+        renderEntry: (entry) => <InboxPipelineRow key={entry.key} entry={entry} refresh={pipelineRefresh} onHide={onHide} />,
       })
     }
     return section(id, testEntries, {
       loading: testHealth.loading && testEntries.length === 0,
       error: testHealth.error,
       notSetUp: testHealth.configured === 0 ? 'No test pipelines are chosen.' : undefined,
-      onRetry: () => setTestNonce((current) => current + 1),
-      renderEntry: (entry) => <InboxTestRow key={entry.key} entry={entry} onHide={onHide} />,
+      onRetry: testRefresh.onRefresh,
+      renderEntry: (entry) => <InboxTestRow key={entry.key} entry={entry} refresh={testRefresh} onHide={onHide} />,
     })
   }
   const sections = sources.map(buildSection)
