@@ -34,6 +34,14 @@ export function resolveIterationOwnerTeamName(team: Pick<TeamProfile, 'teamName'
   return iterationOwnerTeamName || team.teamName
 }
 
+export function sprintCapacityUrl(
+  team: Pick<TeamProfile, 'orgName' | 'projectName' | 'teamName' | 'iterationPath'>,
+  iteration: Pick<TeamIterationOption, 'path'>,
+): string {
+  const path = [resolveIterationOwnerTeamName(team), ...iteration.path.split('\\')].map(encodeURIComponent).join('/')
+  return `https://dev.azure.com/${encodeURIComponent(team.orgName)}/${encodeURIComponent(team.projectName)}/_sprints/capacity/${path}`
+}
+
 function resolveIterationName(iteration: { name?: string; path?: string } | undefined): string | null {
   if (!iteration) {
     return null

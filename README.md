@@ -360,17 +360,21 @@ next sprint. The chart shades the sprint's remaining days and marks today with a
 count and its current-sprint effort in points.
 
 Select the sprint name or dates to open the **Team calendar**. It shows four weeks of sprint
-boundaries and time off for the whole team. Select a weekday to add time off for yourself, search
-for a teammate, or choose **Whole team**. The pencil beside an existing absence sets up a removal.
+boundaries and time off for the whole team. Select a day and follow the **capacity** link below
+the date to open that sprint's Capacity page in Azure DevOps in a new tab.
+
+Select a weekday to add time off for yourself, search for a teammate, or choose **Whole team**.
+The pencil beside an existing absence sets up a removal.
 If the person also belongs to another configured team, check **Also add to** beside that team's
 name to include it. Profiles that share a sprint calendar need only one update. The calendar
 view, removals, and whole-team edits stay scoped to the current team.
 
 **Use date range** shows how many weekdays will change in each sprint. The preview uses each
 selected team's own sprints and skips dates already marked off. The person must be listed in
-each affected sprint's Azure DevOps capacity. Nothing is written until you confirm with the Add
-or Remove button below the preview. If a save fails, retry just the failed teams and sprints
-without resubmitting successful changes.
+each affected sprint's Azure DevOps capacity. If they're missing, follow the link in the warning
+to that team's sprint, update capacity in Azure DevOps, then choose **Recheck** in the calendar.
+The calendar writes nothing until you confirm with the Add or Remove button below the preview.
+If a save fails, retry just the failed teams and sprints without resubmitting successful changes.
 
 The forecast tag shows the share of today's scope projected to be Done at sprint end: "On track"
 at 90% or more, "At risk" below 70%, and just the percentage in between. Hover or focus it for a

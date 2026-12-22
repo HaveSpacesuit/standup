@@ -229,6 +229,19 @@ async function typeInto(input: HTMLInputElement, value: string) {
   })
 }
 
+test('the capacity link follows the selected day and disappears between sprints', async (t) => {
+  await openCalendar(t, async () => {})
+  const link = () => document.querySelector<HTMLAnchorElement>('[aria-label="Day details"] a')
+  assert.equal(link()?.href, 'https://dev.azure.com/org/Project/_sprints/capacity/Team/Project/S1')
+  assert.equal(link()?.target, '_blank')
+  assert.ok(link()?.relList.contains('noopener'))
+
+  await click(document.querySelector('[aria-label="Next week"]')!)
+  assert.equal(link()?.href, 'https://dev.azure.com/org/Project/_sprints/capacity/Team/Project/S2')
+  await click(document.querySelector('button[aria-label*=", No sprint,"]')!)
+  assert.equal(link(), null)
+})
+
 test('search invalidates the old recipient and an absence shortcut only prepares a removal', async (t) => {
   const writes: SprintDaysOffChange[] = []
   const { form, submit } = await openCalendar(t, async (change) => { writes.push(change) })
@@ -416,10 +429,39 @@ test('unreadable or missing capacity on a selected team blocks all writes until 
   assert.equal(submit().disabled, true)
   offline = false
   await click(button('Retry'))
-  assert.match(form().textContent!, /Mobile: Make sure this person is listed exactly once in S1 capacity/)
+  assert.match(form().textContent!, /Mobile: This person needs exactly one capacity entry/)
   assert.equal(submit().disabled, true)
   assert.deepEqual(writes, [])
   await click(checkbox())
   await click(submit())
   assert.deepEqual(writes, [team.id])
+})
+
+test('a missing-capacity warning opens the affected team and sprint and lets the calendar recheck the edit', async (t) => {
+  const writes: string[] = []
+  let configured = false
+  const other = { ...mobile, orgName: 'other', projectName: 'Apps', iterationPath: '[Apps]\\Mobile & Web' }
+  const { checkbox, form, button, submit } = await openCalendar(t, async (_, id) => { writes.push(id) }, [other], {
+    getTeamIterations: async () => [
+      { ...calendarSprints[0], path: 'Apps\\Release 1\\S1' },
+      { ...calendarSprints[1], path: 'Apps\\Release 1\\S2' },
+    ],
+    getSprintDaysOffForCalendar: async (profile, sprint) => ({
+      teamDays: [],
+      members: profile.id === other.id && sprint.id === 's2' && !configured ? [] : [{ identity: baseProps.members[0], days: [] }],
+    }),
+  })
+  await click(checkbox())
+  await click(button('Use date range'))
+  await typeInto(form().querySelector('input[name="through"]')!, '2026-10-26')
+  const link = form().querySelector<HTMLAnchorElement>('[role="status"] a')
+  assert.equal(link?.href, 'https://dev.azure.com/other/Apps/_sprints/capacity/Mobile%20%26%20Web/Apps/Release%201/S2')
+  assert.equal(submit().disabled, true)
+
+  configured = true
+  await click(button('Recheck'))
+  assert.equal(form().querySelector<HTMLInputElement>('input[name="through"]')?.value, '2026-10-26')
+  assert.equal(submit().textContent, 'Add time off to 2 teams')
+  assert.equal(submit().disabled, false)
+  assert.deepEqual(writes, [])
 })

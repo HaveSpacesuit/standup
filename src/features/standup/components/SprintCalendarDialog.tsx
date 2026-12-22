@@ -15,6 +15,7 @@ import {
   FormGroup,
   FormLabel,
   IconButton,
+  Link,
   Stack,
   TextField,
   ToggleButton,
@@ -32,9 +33,10 @@ import svgChevronLeft from '@stratakit/icons/chevron-left.svg'
 import svgChevronRight from '@stratakit/icons/chevron-right.svg'
 import svgEdit from '@stratakit/icons/edit.svg'
 import svgMinus from '@stratakit/icons/minus.svg'
+import svgWindowPopout from '@stratakit/icons/window-popout.svg'
 import type { AdoQueryEngine, SprintDaysOff, SprintDaysOffChange, SprintDaysOffTarget, TeamIterationOption, TeamMember } from '../../../ado/queryEngine'
 import type { CurrentUser } from '../../../ado/currentUserApi'
-import { resolveIterationOwnerTeamName } from '../../../ado/teamIterationsApi'
+import { resolveIterationOwnerTeamName, sprintCapacityUrl } from '../../../ado/teamIterationsApi'
 import { getTeamProfileLabel, type TeamProfile } from '../../../appSettings'
 import { useAdditionalCalendarTeams } from '../hooks/useAdditionalCalendarTeams'
 import { formatDateKey, formatDateLabel, parseDateOnly } from '../utils/dateOnly'
@@ -514,6 +516,24 @@ export function SprintCalendarDialog({ onClose, onSaved, queryEngine, team, team
     }
   }
 
+  function renderCapacityLink(profile: TeamProfile, iteration: TeamIterationOption) {
+    return (
+      <Link
+        href={sprintCapacityUrl(profile, iteration)}
+        target="_blank"
+        rel="noopener noreferrer"
+        sx={{
+          display: 'inline-flex', alignItems: 'center', gap: 0.5, maxWidth: '100%', overflowWrap: 'anywhere',
+          minBlockSize: '1.5rem', '@media (pointer: coarse)': { minBlockSize: '2.75rem' },
+        }}
+      >
+        {iteration.name} capacity
+        <Icon href={svgWindowPopout} alt="" />
+        <Box component="span" sx={visuallyHiddenSx}> for {teamLabel(profile)} in Azure DevOps (opens in a new tab)</Box>
+      </Link>
+    )
+  }
+
   function renderEditStatus() {
     if (iterationError) {
       return (
@@ -534,7 +554,11 @@ export function SprintCalendarDialog({ onClose, onSaved, queryEngine, team, team
       return (
         <Alert severity="warning" role="status">
           {multiTeam ? `${teamLabel(missingCapacity.team)}: ` : null}
-          Make sure this person is listed exactly once in {missingCapacity.segment.iteration.name} capacity in Azure DevOps.
+          This person needs exactly one capacity entry in Azure DevOps.
+          <Stack direction="row" sx={{ mt: 1, gap: 1, alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
+            {renderCapacityLink(missingCapacity.team, missingCapacity.segment.iteration)}
+            <Button type="button" size="small" onClick={() => setRefreshNonce((value) => value + 1)}>Recheck</Button>
+          </Stack>
         </Alert>
       )
     }
@@ -837,9 +861,9 @@ export function SprintCalendarDialog({ onClose, onSaved, queryEngine, team, team
                 {getDateLabel(selected)}
               </Typography>
               <Typography variant="body-sm" color="text.secondary" sx={{ mt: 0.75 }}>
-                {selectedDay.iteration
-                  ? `${selectedDay.iteration.name} · ${getSprintRangeLabel(selectedDay.iteration)}`
-                  : 'No single sprint covers this date.'}
+                {selectedDay.iteration ? (
+                  <>{renderCapacityLink(team, selectedDay.iteration)} · {getSprintRangeLabel(selectedDay.iteration)}</>
+                ) : 'No single sprint covers this date.'}
               </Typography>
               {selectedDay.state?.status === 'loading' ? (
                 <Typography variant="body-sm" color="text.secondary" role="status" sx={{ mt: 3 }}>Loading days off…</Typography>
