@@ -1184,8 +1184,11 @@ current sprint and the team's earliest future sprint as **Current sprint** and *
 Within each sprint,
 PBIs come first by effort descending and creation date ascending, then Bugs with the exact
 `attention needed` tag (case-insensitive), then Bugs without that tag. Each Bug group follows
-the Backlog value ranking, highest first. The Developers view's **Unassigned** row uses the same
-sprint and priority ordering within each status column; other item types follow PBIs and Bugs.
+the Backlog value ranking, highest first. Quick assign puts items with unfinished predecessors in
+**Waiting on predecessors** at the end, even if they belong to an earlier sprint. When both items
+are listed, predecessors come before their successors. Waiting items remain assignable but aren't
+suggested picks. The Developers view's **Unassigned** row uses the same sprint and priority ordering
+within each status column, without the separate predecessor group; other item types follow PBIs and Bugs.
 Rows use the cards' type icons, bold IDs, and numeric effort badges, without
 dates or value scores. Matching team Attention tags appear as badges on already-eligible rows;
 they do not add candidates, change ordering, or relax assignment rules. Assignment changes only Assigned To:

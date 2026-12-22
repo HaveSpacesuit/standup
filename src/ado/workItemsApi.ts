@@ -81,15 +81,6 @@ type WorkItemRelation = {
   attributes?: Record<string, unknown>
 }
 
-type WorkItemRelationsBatchResponse = {
-  value?: WorkItemRelationsItem[]
-}
-
-type WorkItemRelationsItem = {
-  id?: number
-  relations?: WorkItemRelation[]
-}
-
 type PullRequestListResponse = {
   value?: PullRequestApiResponse[]
 }
@@ -414,21 +405,17 @@ export async function fetchLinkedPullRequests(
   }
 }
 
-/** Fetches PR artifact links for a set of work items via a separate Relations-expanded
- * request — Azure DevOps rejects combining `$expand` with `fields` on workitemsbatch. */
-async function fetchPullRequestRefsByWorkItem(
+/** Azure DevOps rejects combining `$expand` with `fields` on workitemsbatch. */
+export async function fetchWorkItemsWithRelations(
   client: AdoRequestClient,
   team: Pick<TeamProfile, 'orgName'>,
   workItemIds: number[],
   signal?: AbortSignal,
-): Promise<Map<number, PullRequestRef[]>> {
-  if (workItemIds.length === 0) {
-    return new Map()
-  }
-
-  const refsByWorkItem = new Map<number, PullRequestRef[]>()
+  errorPolicy?: 'Omit',
+): Promise<Map<number, WorkItemApiItem>> {
+  const items = new Map<number, WorkItemApiItem>()
   for (const workItemIdsChunk of chunkArray(workItemIds, WORK_ITEM_BATCH_LIMIT)) {
-    const relationsResponse = await client.request<WorkItemRelationsBatchResponse>({
+    const relationsResponse = await client.request<{ value?: WorkItemApiItem[] }>({
       method: 'GET',
       orgName: team.orgName,
       path: '/_apis/wit/workitems',
@@ -436,6 +423,7 @@ async function fetchPullRequestRefsByWorkItem(
         'api-version': '7.1',
         ids: workItemIdsChunk.join(','),
         '$expand': 'Relations',
+        ...(errorPolicy ? { errorPolicy } : {}),
       },
       signal,
     })
@@ -445,11 +433,11 @@ async function fetchPullRequestRefsByWorkItem(
         continue
       }
 
-      refsByWorkItem.set(item.id, parsePullRequestRefs(item.relations))
+      items.set(item.id, item)
     }
   }
 
-  return refsByWorkItem
+  return items
 }
 
 export async function fetchWorkItemIdsByWiql(
@@ -559,7 +547,8 @@ export async function fetchWorkItemSummariesByIds<T extends WorkItemSummary = Wo
       return new Map<number, PullRequestRef[]>()
     }
     try {
-      return await fetchPullRequestRefsByWorkItem(client, team, ids, signal)
+      const items = await fetchWorkItemsWithRelations(client, team, ids, signal)
+      return new Map([...items].map(([id, item]) => [id, parsePullRequestRefs(item.relations)]))
     } catch {
       return new Map<number, PullRequestRef[]>()
     }

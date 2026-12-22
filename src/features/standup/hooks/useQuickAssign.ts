@@ -1,11 +1,11 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { IdentityRef } from '../../../ado/identity'
 import type { AdoQueryEngine, TeamIterationOption, WorkItemSummary } from '../../../ado/queryEngine'
 import { isAssignmentAccessError } from '../../../ado/workItemAssignmentApi'
 import type { TeamProfile } from '../../../appSettings'
 import type { TagRule } from '../../../ado/workItemStatus'
 import { workItemUrlFor } from '../../../ado/workItemPatch'
-import { getQuickAssignGroups, isQuickAssignable } from '../utils/quickAssign'
+import { getQuickAssignGroups, groupQuickAssignDependencies, isQuickAssignable } from '../utils/quickAssign'
 import type { QuickAssignAdvice } from '../utils/quickAssignAdvice'
 import { toErrorMessage } from './queryErrors'
 import type { WorkItemPreviewSource } from './useWorkItemPreview'
@@ -20,6 +20,8 @@ export type QuickAssignController = {
   developer: IdentityRef | null
   busy: boolean
   error: string | null
+  dependenciesLoading: boolean
+  dependencyWarning: string | null
   /** The last assignment; the picker closes on success, so the developer's cell announces it. */
   success: { developer: IdentityRef; message: string } | null
   open: (developer: IdentityRef) => void
@@ -52,14 +54,42 @@ export function useQuickAssign({
   })
   if (state.scope !== scope) setState({ scope, developer: null, busy: false, error: null, success: null })
   const current = state.scope === scope ? state : { developer: null, busy: false, error: null, success: null }
-  const groups = useMemo(() => getQuickAssignGroups(items, iterations, tagRules), [items, iterations, tagRules])
+  const baseGroups = useMemo(() => getQuickAssignGroups(items, iterations, tagRules), [items, iterations, tagRules])
+  const developer = current.developer
+  const request = useMemo(() => ({ scope, developer, baseGroups }), [scope, developer, baseGroups])
+  const [dependencies, setDependencies] = useState<{
+    request: typeof request
+    groups: typeof baseGroups
+    warning: string | null
+  } | null>(null)
+  const shouldCheck = Boolean(engine && developer && baseGroups.length)
+  useEffect(() => {
+    if (!shouldCheck || !engine) return
+    const abort = new AbortController()
+    const ids = request.baseGroups.flatMap((group) => group.items.map((item) => item.id))
+    engine.getUnfulfilledPredecessors(team, ids, abort.signal).then((predecessors) => {
+      if (!abort.signal.aborted) {
+        setDependencies({ request, groups: groupQuickAssignDependencies(request.baseGroups, predecessors), warning: null })
+      }
+    }, (error: unknown) => {
+      if (!abort.signal.aborted) {
+        const detail = toErrorMessage(error, 'Reopen Quick assign to retry.')
+        setDependencies({ request, groups: request.baseGroups, warning: `Couldn't check predecessors. Using the usual order. ${detail}` })
+      }
+    })
+    return () => abort.abort()
+  }, [engine, team, request, shouldCheck])
+  const checked = dependencies?.request === request ? dependencies : null
+  const dependenciesLoading = shouldCheck && !checked
   return {
     ...current,
     attentionTags,
     previewSource,
     advise,
     getWorkItemUrl: (id) => workItemUrlFor(team, id),
-    groups,
+    groups: checked?.groups ?? baseGroups,
+    dependenciesLoading,
+    dependencyWarning: checked?.warning ?? null,
     open: (developer) => {
       if (!pending.current) setState({ scope, developer, busy: false, error: null, success: null })
     },
@@ -67,7 +97,7 @@ export function useQuickAssign({
       if (!pending.current) setState({ scope, developer: null, busy: false, error: null, success: null })
     },
     assign: async (id) => {
-      if (pending.current) return
+      if (pending.current || dependenciesLoading) return
       const item = items.find((candidate) => candidate.id === id)
       const developer = current.developer
       if (!engine || !developer || !item || !isQuickAssignable(item, tagRules)) {

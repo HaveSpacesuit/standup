@@ -17,7 +17,46 @@ export function isQuickAssignable(item: WorkItemSummary, tagRules: TagRule[] = D
     && applyTagRulesToItem(item, tagRules)?.status === 'New'
 }
 
-export type QuickAssignGroup = { key: string; label: string; detail?: 'Current sprint' | 'Next sprint'; items: WorkItemSummary[] }
+export type QuickAssignGroup = {
+  key: string
+  label: string
+  detail?: 'Current sprint' | 'Next sprint'
+  waitingForPredecessors?: true
+  items: WorkItemSummary[]
+}
+
+export function groupQuickAssignDependencies(
+  groups: QuickAssignGroup[],
+  predecessors: ReadonlyMap<number, ReadonlySet<number>>,
+): QuickAssignGroup[] {
+  if (!predecessors.size) return groups
+  const ready: QuickAssignGroup[] = []
+  const waiting = new Map<number, WorkItemSummary>()
+  for (const group of groups) {
+    const items = group.items.filter((item) => {
+      if (!predecessors.has(item.id)) return true
+      waiting.set(item.id, item)
+      return false
+    })
+    if (items.length) ready.push({ ...group, items })
+  }
+  if (!waiting.size) return groups
+
+  const ordered: WorkItemSummary[] = []
+  const visited = new Set<number>()
+  const visit = (item: WorkItemSummary) => {
+    if (visited.has(item.id)) return
+    // Mark before walking links so a cycle stays in the waiting group without looping.
+    visited.add(item.id)
+    for (const id of predecessors.get(item.id) ?? []) {
+      const predecessor = waiting.get(id)
+      if (predecessor) visit(predecessor)
+    }
+    ordered.push(item)
+  }
+  for (const item of waiting.values()) visit(item)
+  return [...ready, { key: 'waiting-for-predecessors', label: 'Waiting on predecessors', waitingForPredecessors: true, items: ordered }]
+}
 
 const normalize = (value: string) => value.trim().toLowerCase()
 const time = (value?: string) => {

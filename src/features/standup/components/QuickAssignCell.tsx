@@ -51,8 +51,10 @@ export function QuickAssignCell({ developer, memberKey, controller }: { develope
   const allItems = controller.groups.flatMap((group) => group.items)
   const selectedItem = allItems.find((item) => item.id === selected)
   const advice = open && memberKey ? controller.advise?.(memberKey) ?? null : null
-  const suggestedItems = advice
-    ? advice.suggestedIds.flatMap((suggestedId) => allItems.find((item) => item.id === suggestedId) ?? [])
+  const waitingItems = controller.groups.find((group) => group.waitingForPredecessors)?.items
+  const suggestedItems = advice && !controller.dependencyWarning
+    ? advice.suggestedIds.flatMap((id) => waitingItems?.some((item) => item.id === id)
+      ? [] : allItems.find((item) => item.id === id) ?? [])
     : []
   const previewItem = open && controller.previewSource ? preview : null
   const announcement = controller.success && isSameDeveloper(developer, controller.success.developer) ? controller.success.message : ''
@@ -81,7 +83,7 @@ export function QuickAssignCell({ developer, memberKey, controller }: { develope
         ?? picker.current?.querySelector<HTMLButtonElement>('button')
       control?.focus()
     }
-  }, [open, controller.busy])
+  }, [open, controller.busy, controller.dependenciesLoading])
 
   // The same item can show twice, as a suggestion and in its sprint; each list is its own radio group, so both rows read as chosen.
   const renderItem = (item: WorkItemSummary, radioName: string, key: string) => (
@@ -158,7 +160,7 @@ export function QuickAssignCell({ developer, memberKey, controller }: { develope
           ref={picker}
           id={id}
           aria-label={`Quick assign to ${name}`}
-          aria-busy={controller.busy}
+          aria-busy={controller.busy || controller.dependenciesLoading}
           onKeyDown={(event) => {
             if (event.key === 'Escape' && !controller.busy) {
               event.stopPropagation()
@@ -172,14 +174,18 @@ export function QuickAssignCell({ developer, memberKey, controller }: { develope
             <Button size="small" variant="text" disabled={controller.busy} onClick={controller.close}>Close</Button>
           </Box>
           {controller.error ? <Alert severity="error" role="alert">{controller.error}</Alert> : null}
+          {controller.dependencyWarning ? <Alert severity="warning" role="alert">{controller.dependencyWarning}</Alert> : null}
           {advice ? (
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, px: 1.5, pb: 1, typography: 'body-sm', color: 'text.secondary' }}>
               <Icon href={svgInfo} />
               <span>{advice.firstName} {advice.state}{advice.daysOff ? `. ${advice.daysOff}, already counted` : ''}.</span>
             </Box>
           ) : null}
-          <Box role="radiogroup" aria-label="Available work items" sx={{ maxHeight: 320, overflowY: 'auto', overscrollBehavior: 'contain' }}>
-            {advice && suggestedItems.length > 0 ? (
+          {controller.dependenciesLoading ? (
+            <Typography role="status" variant="body-sm" color="text.secondary" sx={{ p: 1.5 }}>Checking predecessors...</Typography>
+          ) : null}
+          <Box role="radiogroup" hidden={controller.dependenciesLoading} aria-label="Available work items" sx={{ maxHeight: 320, overflowY: 'auto', overscrollBehavior: 'contain' }}>
+            {!controller.dependenciesLoading && advice && suggestedItems.length > 0 ? (
               <Box component="section" aria-label={`Suggested for ${advice.firstName}`}>
                 <Typography
                   render={<h4 />}
@@ -197,12 +203,12 @@ export function QuickAssignCell({ developer, memberKey, controller }: { develope
                 {suggestedItems.map((item) => renderItem(item, `${id}-suggested`, `suggested-${item.id}`))}
               </Box>
             ) : null}
-            {controller.groups.length === 0 ? (
+            {controller.dependenciesLoading ? null : controller.groups.length === 0 ? (
               <Typography role="status" variant="body-sm" color="text.secondary" sx={{ p: 1.5 }}>
                 No unassigned, unblocked PBIs or bugs in New for this board scope.
               </Typography>
             ) : controller.groups.map((group) => (
-              <Box component="section" key={group.key} aria-label={`Sprint ${group.label}`}>
+              <Box component="section" key={group.key} aria-label={group.waitingForPredecessors ? group.label : `Sprint ${group.label}`}>
                 <Typography
                   render={<h4 />}
                   variant="body-sm"
@@ -233,7 +239,7 @@ export function QuickAssignCell({ developer, memberKey, controller }: { develope
             <Button
               size="small"
               color="primary"
-              disabled={!selectedItem || controller.busy}
+              disabled={!selectedItem || controller.busy || controller.dependenciesLoading}
               onClick={() => { if (selectedItem) void controller.assign(selectedItem.id) }}
             >
               {controller.busy ? 'Assigning...' : `Assign to ${name}`}

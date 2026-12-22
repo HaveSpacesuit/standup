@@ -1,7 +1,7 @@
 import type { TeamProfile } from '../appSettings'
 import { AdoWriteError, type AdoRequestClient } from './httpClient'
-import { chunkArray, WORK_ITEM_BATCH_LIMIT, type WorkItemApiItem } from './workItemsApi'
-import type { ProjectWorkItemState } from './workItemTypesApi'
+import { chunkArray, fetchWorkItemsWithRelations, WORK_ITEM_BATCH_LIMIT, type WorkItemApiItem } from './workItemsApi'
+import type { ProjectWorkItemState, ProjectWorkItemTypeInfo } from './workItemTypesApi'
 import { isWorkItemWriteAccessError, readWorkItem, readWorkItemFields, WorkItemNotSavedError, type WorkItemReadResult } from './workItemUpdateApi'
 
 type Team = Pick<TeamProfile, 'orgName' | 'projectName'>
@@ -16,6 +16,8 @@ export type WorkItemLinkType = {
 export const PARENT_LINK = 'System.LinkTypes.Hierarchy-Reverse'
 export const CHILD_LINK = 'System.LinkTypes.Hierarchy-Forward'
 export const DUPLICATE_OF_LINK = 'System.LinkTypes.Duplicate-Reverse'
+const PREDECESSOR_LINK = 'System.LinkTypes.Dependency-Reverse'
+const SUCCESSOR_LINK = 'System.LinkTypes.Dependency-Forward'
 
 /** The link types offered first, as Azure DevOps names them. */
 export const COMMON_LINK_TYPES: readonly WorkItemLinkType[] = [
@@ -24,8 +26,8 @@ export const COMMON_LINK_TYPES: readonly WorkItemLinkType[] = [
   { rel: 'System.LinkTypes.Related', name: 'Related' },
   { rel: DUPLICATE_OF_LINK, name: 'Duplicate Of' },
   { rel: 'System.LinkTypes.Duplicate-Forward', name: 'Duplicate' },
-  { rel: 'System.LinkTypes.Dependency-Reverse', name: 'Predecessor' },
-  { rel: 'System.LinkTypes.Dependency-Forward', name: 'Successor' },
+  { rel: PREDECESSOR_LINK, name: 'Predecessor' },
+  { rel: SUCCESSOR_LINK, name: 'Successor' },
 ]
 
 // An item can have only one parent, and be a duplicate of only one item; adding another replaces it.
@@ -303,6 +305,56 @@ export async function fetchWorkItemLinks(client: AdoRequestClient, team: Team, i
     const target = targets.find((candidate) => candidate.id === link.targetId)
     return target ? { ...link, target } : link
   })
+}
+
+/** Outstanding predecessor IDs for the assignment picker, including items outside its candidate list. */
+export async function fetchUnfulfilledPredecessors(
+  client: AdoRequestClient,
+  team: Team,
+  ids: number[],
+  getStates: (projectName: string) => Promise<ProjectWorkItemTypeInfo['statesByType']>,
+  signal?: AbortSignal,
+): Promise<ReadonlyMap<number, ReadonlySet<number>>> {
+  const candidates = await fetchWorkItemsWithRelations(client, team, ids, signal)
+  if (ids.some((id) => !candidates.has(id))) {
+    throw new Error('Azure DevOps did not return every assignment candidate.')
+  }
+  const predecessors = new Map<number, Set<number>>()
+  const add = (successor: number, predecessor: number) => {
+    const links = predecessors.get(successor) ?? new Set<number>()
+    links.add(predecessor)
+    predecessors.set(successor, links)
+  }
+  for (const [id, item] of candidates) {
+    for (const { rel, targetId } of readLinks(item)) {
+      if (sameLinkType(rel, PREDECESSOR_LINK)) add(id, targetId)
+      if (sameLinkType(rel, SUCCESSOR_LINK) && candidates.has(targetId)) add(targetId, id)
+    }
+  }
+  const externalIds = [...new Set([...predecessors.values()].flatMap((links) => [...links]))]
+    .filter((id) => !candidates.has(id))
+  if (!externalIds.length) return predecessors
+
+  const external = await fetchWorkItemsWithRelations(client, team, externalIds, signal, 'Omit')
+  const projects = new Map([...external.values()].map(({ fields }) => {
+    const project = text(fields?.['System.TeamProject']) ?? team.projectName
+    return [project.toLowerCase(), project] as const
+  }))
+  const metadata = new Map(await Promise.all([...projects].map(async ([key, project]) => [key, await getStates(project)] as const)))
+  for (const [id, links] of predecessors) {
+    for (const predecessor of links) {
+      const fields = external.get(predecessor)?.fields
+      if (!fields) continue
+      const project = text(fields['System.TeamProject']) ?? team.projectName
+      const type = text(fields['System.WorkItemType'])?.toLowerCase()
+      const state = text(fields['System.State'])?.toLowerCase()
+      const category = type && metadata.get(project.toLowerCase())?.[type]
+        ?.find(({ name }) => name.trim().toLowerCase() === state)?.category.trim().toLowerCase()
+      if (category === 'completed') links.delete(predecessor)
+    }
+    if (!links.size) predecessors.delete(id)
+  }
+  return predecessors
 }
 
 function validateLinks(id: number, change: WorkItemLinkChange): void {

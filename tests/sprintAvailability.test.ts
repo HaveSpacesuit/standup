@@ -44,6 +44,14 @@ test('people match the capacity page by account or name, ignoring case', () => {
   assert.deepEqual(availability.daysOffFor({ uniqueName: 'Billy@Example.com' }), ['2026-10-21', '2026-10-28'])
 })
 
+test('people match sprint capacity by Azure DevOps identity when their profile text changed', () => {
+  const availability = createSprintAvailability(daysOff, [
+    { id: 'a', displayName: 'Rivera, Alex', uniqueName: 'new@example.com' },
+  ])
+
+  assert.deepEqual(availability.daysOffFor({ id: 'A' }), ['2026-10-20', '2026-10-21', '2026-10-28'])
+})
+
 test('someone missing from the capacity page is out only on team days', () => {
   const availability = createSprintAvailability(daysOff, [casey])
 

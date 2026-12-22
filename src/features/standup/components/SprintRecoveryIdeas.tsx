@@ -201,12 +201,18 @@ function ReviewIdeaRow({ idea, ctx }: FinishRowProps) {
   const [{ busy, error }, run] = useRun()
   const candidates = useReviewCandidates(actions, idea.itemId)
   const top = candidates?.find((candidate) => !candidate.outToday)
+  const noMatchingReviewer = candidates?.length === 0
+  const noAvailableReviewer = candidates !== undefined && candidates.length > 0 && !top
 
   const mention = () => run(async () => {
     const { pr } = await actions.openPullRequest(idea.itemId, 'review')
     const fresh = actions.candidatesFor(idea.itemId, pr)
     const initial = fresh.find((candidate) => !candidate.outToday)
-    if (!initial) throw new Error('Nobody who hasn’t voted is in today. Worth raising at standup.')
+    if (!initial) {
+      throw new Error(fresh.length > 0
+        ? 'Everyone who hasn’t voted is out today. Worth raising at standup.'
+        : 'No reviewer who hasn’t voted could be matched to the team board. Worth raising at standup.')
+    }
     ctx.onOpenDialog({ kind: 'mention', ideaKey: idea.key, itemId: idea.itemId, pr, candidates: fresh, initialId: initial.id })
   })
   return (
@@ -233,7 +239,8 @@ function ReviewIdeaRow({ idea, ctx }: FinishRowProps) {
           </ChipRow>
         </Meta>
       ) : null}
-      {candidates !== undefined && !top ? <Note>Nobody who hasn’t voted is in today. Worth raising at standup.</Note> : null}
+      {noAvailableReviewer ? <Note>Everyone who hasn’t voted is out today. Worth raising at standup.</Note> : null}
+      {noMatchingReviewer ? <Note>No reviewer who hasn’t voted could be matched to the team board. Worth raising at standup.</Note> : null}
     </IdeaFrame>
   )
 }

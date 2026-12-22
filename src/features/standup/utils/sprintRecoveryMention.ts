@@ -44,7 +44,7 @@ export function getMentionCandidates({ reviewers, plan, identities, excludeLaneK
   for (const reviewer of reviewers) {
     if (reviewer.isContainer || reviewer.vote !== 0 || !reviewer.id) continue
     if (authorId && reviewer.id.toLowerCase() === authorId.toLowerCase()) continue
-    const laneKey = toIdentityKeys({ displayName: reviewer.displayName, uniqueName: reviewer.uniqueName })
+    const laneKey = toIdentityKeys({ id: reviewer.id, displayName: reviewer.displayName, uniqueName: reviewer.uniqueName })
       .map((key) => laneByIdentity.get(key))
       .find((key): key is string => key !== undefined)
     if (!laneKey || seen.has(laneKey) || excludeLaneKeys.includes(laneKey)) continue

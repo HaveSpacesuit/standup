@@ -6,7 +6,8 @@ import type { AdoRequestOptions, AdoRequestClient } from '../src/ado/httpClient.
 
 const server = await createServer({ configFile: false, server: { middlewareMode: true, ws: false } })
 after(() => server.close())
-const { getQuickAssignGroups, isQuickAssignable } = await server.ssrLoadModule('/src/features/standup/utils/quickAssign.ts')
+const { getQuickAssignGroups, groupQuickAssignDependencies, isQuickAssignable } = await server.ssrLoadModule('/src/features/standup/utils/quickAssign.ts')
+const { fetchUnfulfilledPredecessors } = await server.ssrLoadModule('/src/ado/workItemLinksApi.ts')
 const { assignWorkItem, AssignmentChangedError, isAssignmentAccessError } = await server.ssrLoadModule('/src/ado/workItemAssignmentApi.ts')
 const { AdoHttpClient, AdoWriteError } = await server.ssrLoadModule('/src/ado/httpClient.ts')
 const { DEFAULT_TAG_RULES } = await server.ssrLoadModule('/src/ado/workItemStatus.ts')
@@ -114,6 +115,48 @@ function clientWith(request: (options: AdoRequestOptions) => unknown | Promise<u
     requestPage: async () => { throw new Error('Unexpected paginated request') },
   }
 }
+
+test('Quick assign moves unfinished dependencies behind ready work across sprints, with predecessors first', async () => {
+  const secondSprint = 'Project\\S2'
+  const items = [item(1, { effort: 40 }), item(2, { iterationPath: secondSprint }), item(3),
+    item(4, { iterationPath: secondSprint }), item(5), item(6)]
+  const link = (direction: string, id: number) => ({
+    rel: `System.LinkTypes.Dependency-${direction}`, url: `https://dev.azure.com/org/_apis/wit/workItems/${id}`,
+  })
+  const rows = new Map([
+    [1, { id: 1, relations: [link('Reverse', 2)] }],
+    [2, { id: 2, relations: [link('Reverse', 90)] }],
+    [3, { id: 3, relations: [link('Reverse', 91)] }],
+    [4, { id: 4, relations: [link('Forward', 5)] }],
+    [5, { id: 5 }],
+    [6, { id: 6, relations: [link('Reverse', 92)] }],
+    [90, { id: 90, fields: { 'System.WorkItemType': 'Task', 'System.State': 'Active' } }],
+    [91, { id: 91, fields: { 'System.TeamProject': 'Other', 'System.WorkItemType': 'Task', 'System.State': 'Shipped' } }],
+  ])
+  const batches: string[] = []
+  const client = clientWith(({ path, params }) => {
+    assert.equal(path, '/_apis/wit/workitems')
+    assert.equal(params?.$expand, 'Relations')
+    const ids = String(params?.ids)
+    batches.push(ids)
+    return { value: ids.split(',').flatMap((id) => rows.get(Number(id)) ?? []) }
+  })
+  const predecessors = await fetchUnfulfilledPredecessors(client, team, items.map(({ id }) => id), async (project: string) =>
+    ({ task: project === 'Other' ? [{ name: 'Shipped', category: 'Completed' }] : [{ name: 'Active', category: 'InProgress' }] }))
+  const groups = groupQuickAssignDependencies(getQuickAssignGroups(items, [
+    iteration('Project\\S1', '2026-03-01'), iteration(secondSprint, '2026-04-01'),
+  ]), predecessors)
+  assert.deepEqual(batches, ['1,2,3,4,5,6', '90,91,92'])
+  assert.deepEqual(groups.map((group: { items: WorkItemSummary[] }) => group.items.map(({ id }) => id)), [[3], [4], [2, 1, 5, 6]])
+  assert.equal(groups.at(-1).label, 'Waiting on predecessors')
+})
+
+test('a dependency cycle leaves each item available once at the end', () => {
+  const groups = groupQuickAssignDependencies(getQuickAssignGroups([item(1), item(2), item(3)], []),
+    new Map([[1, new Set([2])], [2, new Set([1])]]))
+  assert.deepEqual(groups[0].items.map(({ id }: WorkItemSummary) => id), [3])
+  assert.deepEqual(groups[1].items.map(({ id }: WorkItemSummary) => id).sort(), [1, 2])
+})
 
 test('assignment preflights a fresh revision and patches only Assigned To using a distinct identity', async () => {
   const calls: AdoRequestOptions[] = []

@@ -52,6 +52,7 @@ import { fetchWorkItemPreview, resolveAdoAttachmentRequest } from './workItemPre
 import {
   CHILD_LINK,
   fetchParentCandidates,
+  fetchUnfulfilledPredecessors,
   fetchWorkItemLinks,
   fetchWorkItemLinkTargets,
   fetchWorkItemLinkTypes,
@@ -719,6 +720,11 @@ export class AdoQueryEngine {
     patchCachedValues(this.backlogBugsCache, patch)
     patchCachedValues(this.triageItemsCache, (result) => ({ ...result, items: patch(result.items) }))
     patchCachedValues(this.qaRawDataCache, (data) => ({ ...data, candidates: patch(data.candidates) }))
+  }
+
+  getUnfulfilledPredecessors(team: Pick<TeamProfile, 'orgName' | 'projectName'>, ids: number[], signal?: AbortSignal) {
+    return fetchUnfulfilledPredecessors(this.client, team, ids, async (projectName) =>
+      (await this.getProjectWorkItemTypeInfo({ orgName: team.orgName, projectName })).statesByType, signal)
   }
 
   /**

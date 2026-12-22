@@ -90,3 +90,17 @@ test('who to ask leaves out people who already voted, the author, and the item\'
   )
   assert.deepEqual(getMentionCandidates({ reviewers: [], plan, identities }), [])
 })
+
+test('reviewers match lanes by Azure DevOps identity when their name and account differ', () => {
+  const identitiesWithIds = new Map([
+    ['alex smith', { id: '1', displayName: 'Alex Smith', uniqueName: 'old@example.com' }],
+    ['billy nye', { id: '2', displayName: 'Billy Nye', uniqueName: 'billy@example.com' }],
+  ])
+  const candidate = getMentionCandidates({
+    reviewers: [reviewer('1', 'Smith, Alex', 'new@example.com')],
+    plan,
+    identities: identitiesWithIds,
+  })
+
+  assert.deepEqual(candidate.map(({ name, laneKey }) => ({ name, laneKey })), [{ name: 'Smith, Alex', laneKey: 'alex smith' }])
+})

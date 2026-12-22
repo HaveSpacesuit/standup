@@ -1,4 +1,5 @@
 export type IdentityRef = {
+  id?: string
   displayName?: string
   uniqueName?: string
   imageUrl?: string
@@ -10,7 +11,8 @@ export function parseAssignedTo(value: unknown): IdentityRef | undefined {
   }
 
   if (typeof value === 'object') {
-    const candidate = value as { displayName?: unknown; uniqueName?: unknown; name?: unknown; imageUrl?: unknown }
+    const candidate = value as { id?: unknown; displayName?: unknown; uniqueName?: unknown; name?: unknown; imageUrl?: unknown }
+    const id = typeof candidate.id === 'string' ? candidate.id.trim() || undefined : undefined
     const displayName =
       typeof candidate.displayName === 'string'
         ? candidate.displayName
@@ -20,8 +22,8 @@ export function parseAssignedTo(value: unknown): IdentityRef | undefined {
     const uniqueName = typeof candidate.uniqueName === 'string' ? candidate.uniqueName : undefined
     const imageUrl = typeof candidate.imageUrl === 'string' ? candidate.imageUrl : undefined
 
-    if (displayName || uniqueName) {
-      return { displayName, uniqueName, imageUrl }
+    if (id || displayName || uniqueName) {
+      return { id, displayName, uniqueName, imageUrl }
     }
 
     return undefined
@@ -52,7 +54,7 @@ export function toIdentityKeys(identity?: IdentityRef): string[] {
     return []
   }
 
-  const keys = [identity.uniqueName, identity.displayName]
+  const keys = [identity.id, identity.uniqueName, identity.displayName]
     .filter((value): value is string => Boolean(value && value.trim()))
     .map((value) => value.toLowerCase())
 

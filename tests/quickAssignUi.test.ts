@@ -83,7 +83,8 @@ function Harness({ lens = 'people', emptyDeveloper = false, extraSprints = false
   }))
 }
 
-async function render(t: TestContext, props = {}) {
+async function render(t: TestContext, props = {}, predecessors: ReadonlyMap<number, ReadonlySet<number>> = new Map()) {
+  t.mock.method(engine, 'getUnfulfilledPredecessors', async () => predecessors)
   const host = document.createElement('div')
   document.body.append(host)
   const root = createRoot(host)
@@ -91,6 +92,19 @@ async function render(t: TestContext, props = {}) {
   await act(async () => root.render(createElement(Root, null, createElement(Harness, props))))
   return host
 }
+
+test('Quick assign renders waiting items last and does not suggest them', async (t) => {
+  const host = await render(t, { initialItems: adviceItems(), advise: () => makeAdvice() }, new Map([[1, new Set([2])]]))
+  await click(trigger(host))
+  const groups = [...host.querySelectorAll('[aria-label="Available work items"] > section')]
+  assert.equal(groups.at(-1)?.getAttribute('aria-label'), 'Waiting on predecessors')
+  const inputs = [...host.querySelectorAll<HTMLInputElement>('[aria-label="Available work items"] input[type="radio"]')]
+  assert.deepEqual(inputs.filter(({ value }) => value === '1').map((input) => input.closest('section')?.getAttribute('aria-label')),
+    ['Waiting on predecessors'])
+  assert.ok(inputs.findIndex(({ value }) => value === '2') < inputs.findIndex(({ value }) => value === '1'))
+  await click(inputs.find(({ value }) => value === '1')!)
+  assert.equal(button(host, 'Assign to Developer').disabled, false)
+})
 const click = (element: Element) => act(async () => (element as HTMLElement).click())
 const button = (host: Element, text: string) => [...host.querySelectorAll('button')].find((item) => item.textContent?.trim() === text)!
 const trigger = (host: Element) => host.querySelector('[aria-label="Quick assign to Developer"]')!
