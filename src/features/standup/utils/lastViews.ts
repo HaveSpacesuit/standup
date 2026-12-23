@@ -52,6 +52,7 @@ const RESTORABLE_PAGES: Record<AppView, true> = {
   inbox: true,
   assignments: true,
   development: true,
+  'sprint-planning': true,
   'qa-activity': true,
   triage: true,
   queries: true,

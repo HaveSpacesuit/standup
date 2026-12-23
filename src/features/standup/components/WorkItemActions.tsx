@@ -26,7 +26,7 @@ import { AppTooltip } from './AppTooltip'
 import { TERTIARY_TEXT_COLOR } from './developmentCardDisplay'
 import { haveSameDataProps } from '../utils/sameData'
 import { useWorkItemDetails } from './workItemDetailsContext'
-import { useWorkItemEditing, WORK_ITEM_MENU_ATTRIBUTE, workItemEditKey, type WorkItemEditingApi } from './workItemEditingContext'
+import { useWorkItemEditing, WORK_ITEM_MENU_ATTRIBUTE, workItemEditKey, type FieldChoices, type WorkItemEditingApi } from './workItemEditingContext'
 import type { BoardDragProps } from '../hooks/useBoardDrag'
 
 /** The class on each item's Reload and More buttons; revealPreviewToggles shows them with the row's preview button. */
@@ -212,7 +212,7 @@ const canEditField = (editing: WorkItemEditingApi, item: EditableWorkItem, field
   editing.editor.canEdit(item) && getEditableFields(item).includes(field)
 
 /** What makes a button open the field's editor, named for the field and its value. */
-function fieldButtonProps(editing: WorkItemEditingApi, item: EditableWorkItem, field: EditableWorkItemField) {
+function fieldButtonProps(editing: WorkItemEditingApi, item: EditableWorkItem, field: EditableWorkItemField, choices?: FieldChoices) {
   const value = describeFieldValue(field, getWorkItemFields(item)[field])
   return {
     'aria-label': `${WORK_ITEM_FIELD_LABELS[field]}: ${value}. Change`,
@@ -221,7 +221,7 @@ function fieldButtonProps(editing: WorkItemEditingApi, item: EditableWorkItem, f
     'data-edit-field': field,
     onClick: (event: MouseEvent<HTMLElement>) => {
       event.stopPropagation()
-      editing.openField(item, field, event.currentTarget)
+      editing.openField(item, field, event.currentTarget, choices)
     },
   } as const
 }
@@ -230,16 +230,17 @@ function fieldButtonProps(editing: WorkItemEditingApi, item: EditableWorkItem, f
  * A field's value in a table cell or panel, as a button that opens its editor. Shows the value alone when the item or
  * field cannot be edited.
  */
-export function EditableFieldButton({ item, field, children, sx }: {
+export function EditableFieldButton({ item, field, choices, children, sx }: {
   item: EditableWorkItem
   field: EditableWorkItemField
+  choices?: FieldChoices
   children: ReactNode
   sx?: SxProps<Theme>
 }) {
   const editing = useWorkItemEditing()
   if (!editing || !canEditField(editing, item, field)) return <>{children}</>
   return (
-    <ButtonBase nativeButton {...fieldButtonProps(editing, item, field)} sx={[fieldButtonSx, ...(Array.isArray(sx) ? sx : [sx])]}>
+    <ButtonBase nativeButton {...fieldButtonProps(editing, item, field, choices)} sx={[fieldButtonSx, ...(Array.isArray(sx) ? sx : [sx])]}>
       {children}
     </ButtonBase>
   )

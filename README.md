@@ -906,6 +906,82 @@ shown as on Triage, where links can be added and removed the same way. Refresh r
 the panel as **No longer in the backlog** until **Down** moves on. The panel shares its width with the Triage preview.
 The Map has a side panel of its own, so switching to the Map closes the preview, as does switching teams.
 
+### Sprint planning view
+
+Sprint planning recommends how much work to commit to at sprint kickoff, learning from the team's last
+five finished sprints with dates (or all available if fewer). Use **View** to switch between **Plan**
+and **History**, which shows the sprints the forecast learns from.
+
+Each past sprint's work items under the team's area path, limited to the Development board's work item
+types, are placed from their revision history:
+
+- **Planned** items were in the sprint at local midnight on its first day; **Added** items joined later.
+- **Completed** items became Done during the sprint and count toward velocity. This includes work
+  finished early in the next sprint and moved back at close-out, which also counts as **Added**.
+- **Carried over** items were still open at the end, or moved to the next sprint on the sprint's last day.
+  One that QA finished after the Friday close-out and before the next sprint started is marked as
+  finished between sprints.
+- **Moved out** items left earlier, or for anywhere other than the next sprint, or were removed.
+- **Finished between sprints** items were carried in already Done because they missed the previous
+  sprint's close-out; they count for the previous sprint, not this one. **Already done** items were
+  finished before that.
+
+An item is credited to the last developer who held it before it was handed to QA (testers are the ones
+chosen in QA options or, without any, the people whose recent history shows more QA work than hand-offs
+to QA), so work still counts for its developer after the hand-off. Velocity is completed effort (Effort,
+then Story Points, then Size). An item added and removed between two midnights is not found.
+
+**Plan** defaults to the next sprint, or to the current one during its first two weekdays, and the menu
+picks among the current and next two sprints.
+
+- **Expected delivery** is each developer's effort finished per day worked in the baseline (completed
+  items plus carried-over items finished between sprints, over weekdays less team and personal days
+  off), times the days they work in the planned sprint. A developer's history starts at the first
+  baseline sprint with work credited to them.
+- **Recommended commitment** is expected delivery times the median share of each baseline sprint's
+  estimated kickoff plan that was done by the next sprint's first day, counting each item at its kickoff
+  estimate; the rest is **Flexible room** for work that comes up. **Why this recommendation?** shows each
+  sprint's share and the arithmetic.
+- **Scheduled** is the effort of the planned sprint's open work. **Refresh scheduled work** (or the
+  toolbar refresh, which also rereads days off) reads it again and shows the change since the last check.
+  Open **Scheduled** or **Unassigned and others** and select an assignee, effort estimate or sprint to
+  edit it in Azure DevOps. Changes save immediately, update the plan and can be undone.
+  If either the team or personal days off can't be verified, a warning lists the affected sprints.
+  The estimate assumes full weekday attendance for those sprints until the calendar can be read.
+- **Team workload** gives each developer a bar of their assigned work against their own share of the
+  commitment, labelled Room to plan, Near, At, or Above recommended share. Points and individual
+  throughput aren't shown, since shares come from each person's own history and aren't comparable. Click
+  a bar for their scheduled items. **Adjust availability** opens the sprint calendar; saved days off
+  update the forecast.
+- **Choose developers** (also available from the settings gear) saves the selection on this device
+  for this team and sprint only. Excluded developers contribute no capacity and receive no backlog
+  suggestions. Their scheduled work still counts and is flagged for reassignment in **Unassigned and
+  others**. Check their names again to restore them. This doesn't change team membership, days off or
+  historical credit.
+- **Fill from backlog** (when the Development board includes bugs) suggests estimated, value-ranked
+  bugs from the backlog or ended sprints that fit the gap. Balance the workload, choose one developer,
+  or **Keep current assignments** to check only the team gap and skip bugs assigned to excluded
+  developers. Untick any to skip. Confirming **Add N bugs** moves each selected bug into the sprint in
+  Azure DevOps with the assignment shown. A bug is skipped if its sprint, assignee, state, or effort
+  changed since the list was read.
+- An insight card flags a latest sprint where additions and carry-over both ran above the baseline
+  medians (work may need splitting or handing off sooner), or where an unusual share of delivered effort
+  came from additions (the kickoff plan may have been light). Select a labelled pair of bars to open
+  that sprint in History.
+
+**History** lists the baseline sprints with their completed effort (planned and added), velocity, share
+of the kickoff plan done, and items added, moved out, and carried over, beside the team's medians. Pick a
+sprint, or click a count, to see its items. The detail shows the kickoff plan completed, how scope
+changed, a planning question, and the items finished around the Friday close-out. An outcome chip, or a
+count, highlights those items without hiding or reordering the rest, and scrolls the list to the first
+one. Expand **Explore scope changes by day** and choose a bar to narrow the list to that day's additions
+or removals. Last-day carry-over is separate from removals. The developer menu and the quick filter
+narrow the list further; the quick filter matches row text (type and
+ID, title, Planned or Added, outcome and detail, state, credited developer or "Unassigned", and effort),
+ignoring case.
+/ or Ctrl/Cmd + F focuses it. Finished sprints are cached until the toolbar refresh rereads the selected
+one.
+
 ### Tests view
 
 The Tests page charts e2e pass percentages across a configurable lookback window (60 days by default) for each configured Azure DevOps build/YAML pipeline or classic release pipeline. Use Test options to set the number of days, enter the organization and project, type to search pipelines and stages, choose a test-publishing stage (or the whole build pipeline), and add it to the chart. The lookback window is saved in browser local storage and applies to all configured pipelines. Build history is filtered by finish time; release history is queried by creation time, then charted by the selected stage's completion time when available. Each point is passed tests divided by the tests that ran: `NotExecuted` (how skipped tests are usually published), `Skipped`, `NotApplicable`, `NotImpacted`, `None`, `Unspecified`, `InProgress`, and `Paused` results are left out of every test count, so a pipeline that skips most of a shared suite is measured by the tests it actually ran. Tests must be published to Azure DevOps for the chart to find them; stages without executed test results are shown as missing data, not 0% passed. If test results cannot be loaded, the page or options dialog reminds you to ensure your PAT has Test Management (Read) access. The refresh button reloads the latest results, and "Synced 3m ago" beside it shows when they last loaded. Tests has no filter or team controls; pipeline selections are saved in browser local storage.
@@ -1281,9 +1357,9 @@ Unreadable saved team profiles or QA options produce a recovery warning. Only re
 - member filter for the current board
 - hidden-tag filters persisted per team
 - board toggles for work-item types and sprint scope
-- keyboard shortcut: / or Ctrl/Cmd + F focuses the quick filter on Development, Quality Assurance, Triage, Queries, Pull requests, Backlog, and Pipelines
+- keyboard shortcut: / or Ctrl/Cmd + F focuses the quick filter on Development, Quality Assurance, Triage, Queries, Pull requests, Backlog, Sprint planning (History), and Pipelines
 - keyboard shortcut: Ctrl + Up/Down cycles the Development member filter, or moves between speakers during a standup
-- navigation between Development, Quality Assurance, Triage, Queries, Pull requests, Backlog, Tests, and Pipelines pages
+- navigation between Development, Quality Assurance, Triage, Queries, Pull requests, Backlog, Sprint planning, Tests, and Pipelines pages
 - the browser window title shows the selected team's display name and current page, for example
   `ADO Team Explorer | Team Alpha | Pull requests`. With no team selected, it shows `ADO Team Explorer | Pull requests`.
 

@@ -1,0 +1,394 @@
+import type { ReactNode } from 'react'
+import {
+  Alert,
+  Box,
+  Button,
+  ButtonBase,
+  CircularProgress,
+  FormControl,
+  Link,
+  MenuItem,
+  Select,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableRow,
+  Typography,
+} from '@mui/material'
+import type { SxProps, Theme } from '@mui/material/styles'
+import { Icon } from '@stratakit/mui'
+import svgCalendar from '@stratakit/icons/calendar.svg'
+import svgCloudSync from '@stratakit/icons/cloud-sync.svg'
+import type { ScheduledWork } from '../hooks/useSprintPlanningData'
+import { formatRetrospectiveDay as formatDay } from '../utils/retrospectiveDisplay'
+import {
+  WORKLOAD_LABELS,
+  getSprintPattern,
+  getWorkloadFill,
+  getWorkloadStatus,
+  type BaselineSummary,
+  type PlanningSprint,
+  type SprintPlan,
+  type WorkloadStatus,
+} from '../utils/sprintPlanning'
+import { readStringSelectValue } from '../utils/selectValues'
+import { AdoAvatar } from './AdoAvatar'
+import { AppTooltip } from './AppTooltip'
+import { METER_TRACK_COLOR } from './workItemTableDisplay'
+import { PLANNING_COLORS, formatPoints, formatShare, plural, type WorkSelection } from './sprintPlanningDisplay'
+
+type Props = {
+  plan: SprintPlan
+  summary: BaselineSummary
+  target: PlanningSprint
+  planningSprints: readonly PlanningSprint[]
+  onTargetChange: (path: string) => void
+  scheduled: ScheduledWork
+  scheduledPending: boolean
+  onRefreshScheduled: () => void
+  teamDaysOff: number | null
+  onAdjustAvailability: (() => void) | null
+  onChooseDevelopers: (() => void) | null
+  onShowWork: (selection: WorkSelection) => void
+  onExplain: () => void
+  onFill: (() => void) | null
+  onExploreSprint: (path: string) => void
+}
+
+const cardSx: SxProps<Theme> = { border: 1, borderColor: 'divider', borderRadius: 1, p: 2, display: 'grid', gap: 1.5, alignContent: 'start' }
+const swatchSx = (background: string): SxProps<Theme> => ({ display: 'inline-block', width: 10, height: 10, borderRadius: 0.25, background, flex: '0 0 auto' })
+const legendItemSx: SxProps<Theme> = { display: 'inline-flex', alignItems: 'center', gap: 0.75, whiteSpace: 'nowrap' }
+
+const STATUS_TEXT_COLOR: Partial<Record<WorkloadStatus, string>> = {
+  above: 'var(--stratakit-color-text-attention-base)',
+  out: 'text.secondary',
+  unknown: 'text.secondary',
+  none: 'text.secondary',
+}
+
+function describeRefresh(scheduled: ScheduledWork, load: number): string {
+  const time = new Date(scheduled.syncedAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+  if (scheduled.previousLoad === null) return `Checked ${time}`
+  const delta = load - scheduled.previousLoad
+  if (!delta) return `Checked again ${time} · no change`
+  return `Checked again ${time} · ${delta > 0 ? '+' : '−'}${formatPoints(Math.abs(delta))} points since last check`
+}
+
+function CommitmentMeter({ plan }: { plan: SprintPlan }) {
+  const { load, goal, capacity, flexible, gap } = plan
+  const scale = Math.max(load, capacity, goal, 1)
+  const at = (value: number) => `${Math.min(100, value / scale * 100)}%`
+  const label = `${formatPoints(load)} points scheduled; recommended commitment ${goal} points; ${gap >= 0
+    ? `${formatPoints(gap)} points left to plan`
+    : `${formatPoints(-gap)} points over`}; ${formatPoints(flexible)} points of flexible room; expected delivery ${formatPoints(capacity)} points.`
+  return (
+    <Box role="img" aria-label={label} sx={{ position: 'relative', height: 18, borderRadius: 0.5, bgcolor: METER_TRACK_COLOR, overflow: 'hidden' }}>
+      <Box sx={{ position: 'absolute', insetBlock: 0, left: 0, width: at(Math.min(load, goal)), bgcolor: PLANNING_COLORS.scheduled }} />
+      <Box sx={{ position: 'absolute', insetBlock: 0, left: at(goal), width: at(flexible), background: PLANNING_COLORS.flexible }} />
+      {gap < 0 ? <Box sx={{ position: 'absolute', insetBlock: 0, left: at(goal), width: at(-gap), bgcolor: PLANNING_COLORS.over }} /> : null}
+      <Box sx={{ position: 'absolute', insetBlock: 0, left: at(goal), width: 2, ml: '-1px', bgcolor: 'var(--stratakit-color-text-neutral-primary)' }} />
+    </Box>
+  )
+}
+
+function LegendButton({ onClick, children }: { onClick: () => void; children: ReactNode }) {
+  return <Link component="button" type="button" onClick={onClick} sx={{ ...legendItemSx, typography: 'body-sm' }}>{children}</Link>
+}
+
+function Summary({ plan, summary, scheduledPending, onFill, onShowWork, onExplain }: Pick<Props, 'plan' | 'summary' | 'scheduledPending' | 'onFill' | 'onShowWork' | 'onExplain'>) {
+  const { gap, load, goal, capacity, flexible, commitmentRate, unestimated } = plan
+  const over = gap < 0
+  if (!plan.rows.some((row) => row.forecast !== null)) {
+    const noParticipants = !plan.rows.length && plan.excluded.size > 0
+    return (
+      <Box component="section" aria-labelledby="sprint-plan-summary" sx={cardSx}>
+        <Typography variant="headline-sm" render={<h2 id="sprint-plan-summary" />} sx={{ m: 0 }}>
+          {noParticipants ? 'No forecast for the selected developers' : 'Not enough history to recommend a commitment'}
+        </Typography>
+        <Typography variant="body-md">A forecast needs at least one included developer with working days and work attributed to them in the available sprints.</Typography>
+        <LegendButton onClick={() => onShowWork({ kind: 'all' })}>Scheduled work · {formatPoints(load)} points</LegendButton>
+      </Box>
+    )
+  }
+  return (
+    <Box component="section" aria-labelledby="sprint-plan-summary" sx={cardSx}>
+      <Box sx={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1.5 }}>
+        <Box sx={{ display: 'grid', gap: 0.5 }}>
+          <Typography variant="headline-sm" render={<h2 id="sprint-plan-summary" />} sx={{ m: 0 }}>
+            {gap === 0 ? 'Right at the recommended commitment' : (
+              <>
+                <Box component="span" sx={{ color: over ? 'var(--stratakit-color-text-attention-base)' : 'var(--stratakit-color-text-positive-base)', fontVariantNumeric: 'tabular-nums' }}>
+                  {formatPoints(Math.abs(gap))}
+                </Box>
+                {over ? ' points over the recommended commitment' : ' points left to plan'}
+              </>
+            )}
+          </Typography>
+          <Typography variant="body-md">
+            {formatPoints(load)} scheduled against a recommended kickoff commitment of <b>{goal} points</b>.
+          </Typography>
+        </Box>
+        {over
+          ? <Button variant="outlined" onClick={() => onShowWork({ kind: 'all' })}>Review scheduled work</Button>
+          : gap > 0 && onFill ? <Button variant="contained" onClick={onFill} disabled={scheduledPending}>Fill from backlog</Button> : null}
+      </Box>
+      <CommitmentMeter plan={plan} />
+      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', columnGap: 2, rowGap: 0.75 }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', columnGap: 2, rowGap: 0.5, typography: 'body-sm' }}>
+          <LegendButton onClick={() => onShowWork({ kind: 'all' })}>
+            <Box component="span" sx={swatchSx(PLANNING_COLORS.scheduled)} />Scheduled <b>{formatPoints(load)}</b>
+          </LegendButton>
+          <Box component="span" sx={legendItemSx}>
+            <Box component="span" sx={{ width: 2, height: 12, bgcolor: 'var(--stratakit-color-text-neutral-primary)' }} />Recommended commitment <b>{goal}</b>
+          </Box>
+          <Box component="span" sx={legendItemSx}>
+            <Box component="span" sx={swatchSx(PLANNING_COLORS.flexible)} />Flexible room <b>{formatPoints(flexible)}</b>
+          </Box>
+          <LegendButton onClick={onExplain}>Expected delivery <b>{formatPoints(capacity)}</b></LegendButton>
+        </Box>
+        <Link component="button" type="button" onClick={onExplain} sx={{ typography: 'body-sm' }}>Why this recommendation?</Link>
+      </Box>
+      <Typography variant="body-sm" color="text.secondary">
+        {summary.commitmentRate === null
+          ? 'Past sprints had no estimated kickoff work to measure, so the commitment uses all of expected delivery.'
+          : `The commitment is ${formatShare(commitmentRate)} of expected delivery: the median share of kickoff plans completed by Monday over the last ${plural(summary.sprints.length, 'sprint')}.`}
+        {' '}Flexible room is for work that comes up mid-sprint. It isn&apos;t a quota.
+      </Typography>
+      {over ? (
+        <Alert severity="warning">
+          {load > capacity
+            ? `Scheduled work is ${formatPoints(load - capacity)} points beyond expected delivery.`
+            : 'Scheduled work is above the recommended commitment and uses flexible room.'}
+          {' '}Consider what can wait before adding more.
+        </Alert>
+      ) : null}
+      {unestimated ? (
+        <Typography variant="body-sm" color="text.secondary">
+          {plural(unestimated, 'scheduled item has', 'scheduled items have')} no effort estimate and {unestimated === 1 ? 'counts' : 'count'} as 0.
+        </Typography>
+      ) : null}
+    </Box>
+  )
+}
+
+function WorkloadBar({ status, fill }: { status: WorkloadStatus; fill: number }) {
+  return (
+    <Box sx={{
+      display: 'grid', gridTemplateColumns: 'minmax(80px, 1fr) minmax(12ch, auto)', alignItems: 'center', gap: 1.5, width: '100%',
+      '@container (max-width: 480px)': { gridTemplateColumns: '1fr', gap: 0.5 },
+    }}>
+      <Box aria-hidden="true" sx={{ height: 10, borderRadius: 0.5, bgcolor: METER_TRACK_COLOR, overflow: 'hidden' }}>
+        <Box sx={{ height: '100%', width: `${fill * 100}%`, bgcolor: status === 'above' ? PLANNING_COLORS.over : PLANNING_COLORS.scheduled }} />
+      </Box>
+      <Typography variant="body-sm" component="span" sx={{ textAlign: 'start', color: STATUS_TEXT_COLOR[status] }}>
+        {WORKLOAD_LABELS[status]}
+      </Typography>
+    </Box>
+  )
+}
+
+function Workload({ plan, onShowWork, onAdjustAvailability, onChooseDevelopers }: Pick<Props, 'plan' | 'onShowWork' | 'onAdjustAvailability' | 'onChooseDevelopers'>) {
+  const { rows, otherItems, excluded, reassignIds } = plan
+  return (
+    <Box component="section" aria-labelledby="sprint-plan-workload" sx={{ display: 'grid', gap: 1, alignContent: 'start', minWidth: 0, containerType: 'inline-size' }}>
+      <Box sx={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 1, flexWrap: 'wrap' }}>
+        <Typography variant="body-lg" render={<h2 id="sprint-plan-workload" />} sx={{ m: 0, fontWeight: 600 }}>Team workload</Typography>
+        <Box sx={{ display: 'flex', gap: 1.5, flexWrap: 'wrap' }}>
+          {onChooseDevelopers ? (
+            <Link component="button" type="button" onClick={onChooseDevelopers} sx={{ typography: 'body-sm' }}>
+              Choose developers{excluded.size ? ` (${excluded.size} excluded)` : ''}
+            </Link>
+          ) : null}
+          {onAdjustAvailability ? <Link component="button" type="button" onClick={onAdjustAvailability} sx={{ typography: 'body-sm' }}>Adjust availability</Link> : null}
+        </Box>
+      </Box>
+      <Typography variant="body-sm" color="text.secondary">
+        Each bar compares assigned work with that person&apos;s share of the recommended commitment, so you can see where there&apos;s room. Individual throughput isn&apos;t shown.
+      </Typography>
+      {reassignIds.size ? (
+        <Alert severity="warning">
+          <Link component="button" type="button" onClick={() => onShowWork({ kind: 'other' })}>
+            {plural(reassignIds.size, 'item needs', 'items need')} reassignment
+          </Link>
+          {' '}because the assignee is excluded this sprint. This work still counts as scheduled.
+        </Alert>
+      ) : null}
+      {rows.length || otherItems.length ? (
+        <Table size="small" aria-labelledby="sprint-plan-workload"
+          sx={{ '@container (max-width: 480px)': { '& th, & td': { whiteSpace: 'normal', overflowWrap: 'anywhere', width: 'auto' } } }}>
+          <TableHead>
+            <TableRow>
+              <TableCell>Team member</TableCell>
+              <TableCell>Assigned work compared with their share</TableCell>
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            {rows.map((row) => {
+              const status = getWorkloadStatus(row)
+              return (
+                <TableRow key={row.member.id ?? row.member.displayName}>
+                  <TableCell component="th" scope="row" sx={{ whiteSpace: 'nowrap', width: '1%' }}>
+                    <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 1 }}>
+                      <AdoAvatar alt="" src={row.member.imageUrl} sx={{ width: 20, height: 20, fontSize: 10 }}>
+                        {row.member.displayName.trim().charAt(0).toUpperCase()}
+                      </AdoAvatar>
+                      {row.member.displayName}
+                    </Box>
+                  </TableCell>
+                  <TableCell>
+                    <ButtonBase
+                      nativeButton
+                      onClick={() => onShowWork({ kind: 'member', member: row.member })}
+                      aria-label={`${row.member.displayName}: ${WORKLOAD_LABELS[status]}. ${plural(row.items.length, 'item')} assigned. View assigned work.`}
+                      sx={{ width: '100%', justifyContent: 'stretch', borderRadius: 0.5, p: 0.5, m: -0.5, '&:hover': { bgcolor: 'action.hover' }, '&.Mui-focusVisible': { outline: '2px solid var(--stratakit-color-border-accent-strong)' } }}
+                    >
+                      <WorkloadBar status={status} fill={getWorkloadFill(row)} />
+                    </ButtonBase>
+                  </TableCell>
+                </TableRow>
+              )
+            })}
+            {otherItems.length ? (
+              <TableRow>
+                <TableCell component="th" scope="row" sx={{ whiteSpace: 'nowrap', color: 'text.secondary' }}>Unassigned and others</TableCell>
+                <TableCell>
+                  <Link component="button" type="button" onClick={() => onShowWork({ kind: 'other' })} sx={{ typography: 'body-sm' }}>
+                    Review {plural(otherItems.length, 'item')}
+                  </Link>
+                </TableCell>
+              </TableRow>
+            ) : null}
+          </TableBody>
+        </Table>
+      ) : (
+        <Typography color="text.secondary">No included developer has history to forecast or work in this sprint yet.</Typography>
+      )}
+      <Typography variant="caption-md" color="text.secondary">
+        Shares come from each person&apos;s own recent history and days off, so the bars aren&apos;t comparable between people.
+      </Typography>
+    </Box>
+  )
+}
+
+function Insight({ summary, onExploreSprint }: Pick<Props, 'summary' | 'onExploreSprint'>) {
+  const latest = summary.sprints.at(-1)
+  if (!latest) return null
+  const count = summary.sprints.length
+  const pattern = getSprintPattern(latest, summary)
+  const addedShare = latest.velocity > 0 ? latest.velocityAdded / latest.velocity : null
+  const { committed, completed, weekend } = latest.commitment
+  const maxCount = Math.max(1, ...summary.sprints.map((signal) => Math.max(signal.added, signal.carried)))
+  const heading = pattern === 'stretched' ? 'Additions and carry-over ran high together'
+    : pattern === 'underfilled' ? 'More of the work came from additions' : 'Did the work fit the team?'
+  return (
+    <Box component="aside" aria-labelledby="sprint-plan-insight" sx={{ ...cardSx, bgcolor: 'var(--stratakit-color-bg-page-depth)' }}>
+      <Typography variant="caption-md" color="text.secondary" sx={{ textTransform: 'uppercase', letterSpacing: '0.04em', fontWeight: 600 }}>
+        {pattern === 'typical' ? `Latest sprint · ${latest.sprint.name}` : `Worth discussing · ${latest.sprint.name}`}
+      </Typography>
+      <Typography variant="body-lg" render={<h2 id="sprint-plan-insight" />} sx={{ m: 0, fontWeight: 600 }}>{heading}</Typography>
+      <Typography variant="body-sm">
+        {pattern === 'stretched'
+          ? `${plural(latest.added, 'item was', 'items were')} added while ${latest.carried} carried over, both above the ${count}-sprint medians (${summary.medianAdded} added, ${summary.medianCarried} carried). Could some work be split smaller or handed off sooner, so people with room can pick it up?`
+          : pattern === 'underfilled'
+            ? `${formatShare(addedShare ?? 0)} of delivered effort came from work added mid-sprint (typically ${formatShare(summary.addedShare ?? 0)}), and little carried over. The kickoff plan may have room for more.`
+            : `${plural(latest.added, 'item was', 'items were')} added and ${latest.carried} carried over. The ${count}-sprint medians are ${summary.medianAdded} added and ${summary.medianCarried} carried.`}
+      </Typography>
+      <Typography variant="body-sm">
+        Kickoff plan completed by Monday: <b>{committed ? formatShare(completed / committed) : '—'}</b>.
+        {weekend ? ` That includes ${formatPoints(weekend)} points QA finished after the Friday close-out.` : ''}
+      </Typography>
+      <Box component="figure" sx={{ m: 0, display: 'grid', gap: 0.75, minWidth: 0 }}>
+        <Box sx={{ display: 'grid', gridTemplateColumns: `repeat(${count}, minmax(0, 1fr))`, gap: 0.75 }}>
+          {summary.sprints.map(({ sprint, added, carried }) => {
+            const shortName = sprint.name.replace(/\s+\(\d{1,2}[./]\d{1,2}\s*[-–]\s*\d{1,2}[./]\d{1,2}\)$/, '')
+            const prefix = /^\d+$/.test(shortName) ? 'Sprint ' : ''
+            const label = `${prefix}${sprint.name}: ${added} added, ${carried} carried over`
+            return (
+              <AppTooltip key={sprint.path} title={label}>
+                <ButtonBase
+                  nativeButton
+                  onClick={() => onExploreSprint(sprint.path)}
+                  aria-label={`${label}. Explore this sprint.`}
+                  sx={{ display: 'grid', alignContent: 'start', gridTemplateColumns: '100%', gap: 0.5, borderRadius: 0.5, '&:hover': { bgcolor: 'action.hover' } }}
+                >
+                  <Box component="span" sx={{ height: 72, display: 'flex', alignItems: 'flex-end', justifyContent: 'center', gap: '2px' }}>
+                    <Box component="span" sx={{ width: '40%', height: `${added / maxCount * 100}%`, minHeight: 2, bgcolor: PLANNING_COLORS.added, borderRadius: '2px 2px 0 0' }} />
+                    <Box component="span" sx={{ width: '40%', height: `${carried / maxCount * 100}%`, minHeight: 2, bgcolor: PLANNING_COLORS.carried, borderRadius: '2px 2px 0 0' }} />
+                  </Box>
+                  <Typography component="span" variant="caption-md" sx={{ textAlign: 'center', overflowWrap: 'anywhere' }}>
+                    {prefix}{shortName}
+                  </Typography>
+                </ButtonBase>
+              </AppTooltip>
+            )
+          })}
+        </Box>
+        <Box component="figcaption" sx={{ display: 'flex', flexWrap: 'wrap', gap: 1.5, typography: 'caption-md', color: 'text.secondary' }}>
+          <Box component="span" sx={legendItemSx}><Box component="span" sx={swatchSx(PLANNING_COLORS.added)} />Added</Box>
+          <Box component="span" sx={legendItemSx}><Box component="span" sx={swatchSx(PLANNING_COLORS.carried)} />Carried over</Box>
+          <span>· oldest to newest</span>
+        </Box>
+      </Box>
+      <Link component="button" type="button" onClick={() => onExploreSprint(latest.sprint.path)} sx={{ typography: 'body-sm', justifySelf: 'start' }}>
+        Explore {latest.sprint.name}
+      </Link>
+    </Box>
+  )
+}
+
+/** The plan for one sprint: how much to commit at kickoff, how much is scheduled, and where there's room. */
+export function SprintPlanView(props: Props) {
+  const { plan, target, planningSprints, onTargetChange, scheduled, scheduledPending, onRefreshScheduled, teamDaysOff, onAdjustAvailability } = props
+  const developerDays = `${plural(plan.developerDays, 'developer day')}${teamDaysOff ? ` · ${plural(teamDaysOff, 'team day')} off` : ''}`
+  return (
+    <Box sx={{ display: 'grid', gap: 2 }}>
+      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1.5 }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1.5 }}>
+          <FormControl sx={{ minWidth: 180 }}>
+            <Select
+              aria-label="Sprint to plan"
+              value={target.path}
+              renderValue={() => target.name}
+              onChange={(event) => onTargetChange(readStringSelectValue(event.target.value))}
+            >
+              {planningSprints.map((option) => (
+                <MenuItem key={option.path} value={option.path}>
+                  {option.name}
+                  <Typography variant="body-sm" color="text.secondary" component="span" sx={{ ml: 1 }}>
+                    {formatDay(option.startDate)} – {formatDay(option.finishDate)}{option.timeFrame === 'current' ? ' · Current' : ''}
+                  </Typography>
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+          <Typography variant="body-sm" color="text.secondary">{formatDay(target.startDate)} – {formatDay(target.finishDate)}</Typography>
+          {onAdjustAvailability ? (
+            <Button variant="text" size="small" startIcon={<Icon href={svgCalendar} />} onClick={onAdjustAvailability}>
+              {developerDays}
+            </Button>
+          ) : <Typography variant="body-sm">{developerDays}</Typography>}
+        </Box>
+        <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
+          <Typography variant="body-sm" color="text.secondary" role="status">
+            {scheduledPending ? 'Checking scheduled work…' : describeRefresh(scheduled, plan.load)}
+          </Typography>
+          <Button
+            variant="outlined"
+            size="small"
+            onClick={onRefreshScheduled}
+            disabled={scheduledPending}
+            startIcon={scheduledPending ? <CircularProgress size={14} aria-hidden="true" /> : <Icon href={svgCloudSync} />}
+          >
+            Refresh scheduled work
+          </Button>
+        </Box>
+      </Box>
+      <Summary {...props} />
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: 'minmax(0, 2fr) minmax(280px, 1fr)' }, gap: 2, alignItems: 'start' }}>
+        <Workload {...props} />
+        <Insight {...props} />
+      </Box>
+    </Box>
+  )
+}

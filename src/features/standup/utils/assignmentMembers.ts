@@ -36,7 +36,7 @@ export function getAssignmentMemberRows(
       label: member.displayName,
       avatarDescriptor: member.descriptor,
       avatarUrl: member.imageUrl,
-      memberIdentity: { id: member.id, displayName: member.displayName, uniqueName: member.uniqueName, imageUrl: member.imageUrl },
+      memberIdentity: { ...(member.id ? { id: member.id } : {}), displayName: member.displayName, uniqueName: member.uniqueName, imageUrl: member.imageUrl },
       isUnassigned: false,
     }))
 }

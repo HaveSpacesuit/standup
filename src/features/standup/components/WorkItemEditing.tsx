@@ -27,7 +27,7 @@ import {
   copyRichText, formatPullRequestLink, formatWorkItemLink, getPullRequestLinkLabel, getWorkItemLinkLabel, type ClipboardContent,
 } from '../utils/workItemLink'
 import {
-  prepareFocusRestore, workItemEditKey, WorkItemEditingContext, WorkItemEditOptionsContext, type EditAnchor, type WorkItemEditingApi,
+  prepareFocusRestore, workItemEditKey, WorkItemEditingContext, WorkItemEditOptionsContext, type EditAnchor, type FieldChoices, type WorkItemEditingApi,
 } from './workItemEditingContext'
 import { WIDE_FIELD_EDITORS, WorkItemFieldEditor } from './WorkItemFieldEditors'
 import { WorkItemLinkEditor } from './WorkItemLinkEditor'
@@ -35,7 +35,7 @@ import { WorkItemLinkEditor } from './WorkItemLinkEditor'
 type Position = { top: number; left: number }
 type OpenEditor =
   | { kind: 'menu'; item: EditableWorkItem; position: Position }
-  | { kind: 'field'; item: EditableWorkItem; field: EditableWorkItemField; position: Position }
+  | { kind: 'field'; item: EditableWorkItem; field: EditableWorkItemField; position: Position; choices?: FieldChoices }
   | { kind: 'link'; item: EditableWorkItem; position: Position; rel?: string }
 function toPosition(anchor: EditAnchor): Position {
   if (!(anchor instanceof Element)) return anchor
@@ -218,7 +218,13 @@ function FieldPopover({ open, editor, onSave, onClose }: {
       }}
     >
       <EditorHeader id={labelId} label={FIELD_EDIT_LABELS[open.field]} item={open.item} shortcut={FIELD_SHORTCUT_KEYS[open.field]} />
-      <WorkItemFieldEditor field={open.field} item={open.item} options={editor.options} onSave={onSave} onCancel={onClose} />
+      <WorkItemFieldEditor
+        field={open.field}
+        item={open.item}
+        options={open.choices ? { ...editor.options, ...open.choices } : editor.options}
+        onSave={onSave}
+        onCancel={onClose}
+      />
     </Popover>
   )
 }
@@ -327,8 +333,8 @@ export function WorkItemEditingProvider({ editor, children }: { editor: WorkItem
     const openMenu = (item: EditableWorkItem, anchor: EditAnchor) => {
       if (hasItemActions(item)) setOpen({ kind: 'menu', item, position: toPosition(anchor) })
     }
-    const openField = (item: EditableWorkItem, field: EditableWorkItemField, anchor: EditAnchor) => {
-      if (actions.canEdit(item)) setOpen({ kind: 'field', item, field, position: toPosition(anchor) })
+    const openField = (item: EditableWorkItem, field: EditableWorkItemField, anchor: EditAnchor, choices?: FieldChoices) => {
+      if (actions.canEdit(item)) setOpen({ kind: 'field', item, field, position: toPosition(anchor), choices })
     }
     const canOpenLink = (item: EditableWorkItem) => canLink && actions.canEdit(item) && isEditableWorkItem(item)
     const openLink = (item: EditableWorkItem, anchor: EditAnchor, rel?: string) => {

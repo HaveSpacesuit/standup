@@ -1,0 +1,505 @@
+import { useEffect, useId, useMemo, useState } from 'react'
+import {
+  Alert,
+  Box,
+  Button,
+  Checkbox,
+  CircularProgress,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  FormControl,
+  FormControlLabel,
+  InputLabel,
+  Link,
+  MenuItem,
+  Select,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableRow,
+  Typography,
+} from '@mui/material'
+import { Icon } from '@stratakit/mui'
+import svgWindowPopout from '@stratakit/icons/window-popout.svg'
+import type { AdoQueryEngine } from '../../../ado/queryEngine'
+import type { TeamIterationOption, TeamMember, WorkItemSummary } from '../../../ado/types'
+import { workItemUrlFor } from '../../../ado/workItemPatch'
+import type { TeamProfile } from '../../../appSettings'
+import { toErrorMessage } from '../hooks/queryErrors'
+import { rankBacklogBugs, type RankedBacklogBug } from '../utils/backlogValue'
+import { commitBugsToSprint } from '../utils/sprintCommitmentWrites'
+import {
+  getCommitmentShare,
+  getFillCandidates,
+  getSprintPattern,
+  suggestCommitmentFill,
+  type BaselineSummary,
+  type FillOwner,
+  type FillStatus,
+  type MemberLookup,
+  type PlanningSprint,
+  type SprintPlan,
+} from '../utils/sprintPlanning'
+import { readStringSelectValue } from '../utils/selectValues'
+import { getShortcutAction } from '../utils/workItemEditing'
+import { visuallyHiddenSx } from './developmentCardDisplay'
+import { formatPoints, formatShare, memberKey, plural } from './sprintPlanningDisplay'
+import { EditableFieldButton } from './WorkItemActions'
+import { useWorkItemEditing, type FieldChoices } from './workItemEditingContext'
+import { PersonLabel } from './WorkItemFields'
+import { stickyHeadCellSx } from './workItemTableDisplay'
+
+function ItemLink({ team, id, label, url }: { team: Pick<TeamProfile, 'orgName' | 'projectName'>; id: number; label: string; url?: string }) {
+  return (
+    <Link href={url || workItemUrlFor(team, id)} target="_blank" rel="noopener noreferrer">
+      {label}
+      <Box component="span" sx={{ display: 'inline-flex', verticalAlign: 'text-bottom', ml: 0.5 }}><Icon href={svgWindowPopout} alt="" /></Box>
+      <Box component="span" sx={visuallyHiddenSx}> (opens in a new tab)</Box>
+    </Link>
+  )
+}
+
+const stepHeadingSx = { m: 0, mt: 1, fontWeight: 600 } as const
+
+/** Walks through how the recommended commitment is worked out, at team level only. */
+export function CommitmentExplanationDialog({ plan, summary, target, unforecast, failedSprints, onClose }: {
+  plan: SprintPlan
+  summary: BaselineSummary
+  target: PlanningSprint
+  /** Developers left out of the forecast because they have no recent history. */
+  unforecast: readonly TeamMember[]
+  failedSprints: readonly string[]
+  onClose: () => void
+}) {
+  const count = summary.sprints.length
+  const stretched = summary.sprints.filter((signal) => getSprintPattern(signal, summary) === 'stretched').length
+  return (
+    <Dialog open onClose={onClose} fullWidth maxWidth="md">
+      <DialogTitle>Why this recommendation?</DialogTitle>
+      <DialogContent sx={{ display: 'grid', gap: 1.5 }}>
+        <Typography variant="body-lg" render={<h3 />} sx={stepHeadingSx}>1. Forecast what the team will deliver</Typography>
+        <Typography variant="body-md">
+          For each developer, effort delivered per day worked over the last {plural(count, 'sprint')}, times their working days in {target.name} after
+          team and personal days off. The results are added into one team forecast; individual rates aren&apos;t shown anywhere.
+          Expected delivery: <b>{formatPoints(plan.capacity)} points</b> across {plural(plan.developerDays, 'developer day')}.
+        </Typography>
+        <Typography variant="body-sm" color="text.secondary">
+          Work is credited to the last developer before it went to testing, even after QA took it over. Carried-over work that QA finished between
+          the Friday close-out and Monday counts for the sprint it was planned in.
+          {unforecast.length ? ` ${unforecast.map((member) => member.displayName).join(', ')} ${unforecast.length === 1 ? 'has' : 'have'} no recent history, so the forecast leaves them out for now.` : ''}
+        </Typography>
+
+        <Typography variant="body-lg" render={<h3 />} sx={stepHeadingSx}>2. Look at how much of the kickoff plan gets done</Typography>
+        <Typography variant="body-md">
+          {summary.commitmentRate === null
+            ? 'None of these sprints had estimated work at kickoff, so there is nothing to measure yet and the commitment uses all of expected delivery.'
+            : <>The median share of estimated kickoff work completed by Monday was <b>{formatShare(summary.commitmentRate)}</b>.</>}
+          {' '}Work already done at kickoff and work added mid-sprint aren&apos;t part of this measure.
+        </Typography>
+        {count ? (
+          <Table size="small" aria-label="Kickoff plan completed by sprint">
+            <TableHead>
+              <TableRow>
+                <TableCell>Sprint</TableCell>
+                <TableCell align="right">Kickoff plan</TableCell>
+                <TableCell align="right">Completed by Monday</TableCell>
+                <TableCell align="right">Share</TableCell>
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {[...summary.sprints].reverse().map(({ sprint, commitment }) => {
+                const share = getCommitmentShare(commitment)
+                return (
+                  <TableRow key={sprint.path}>
+                    <TableCell component="th" scope="row">{sprint.name}</TableCell>
+                    <TableCell align="right">
+                      {formatPoints(commitment.committed)} pts
+                      {commitment.unestimated ? <Typography variant="caption-md" color="text.secondary" component="div">{plural(commitment.unestimated, 'item')} unestimated</Typography> : null}
+                    </TableCell>
+                    <TableCell align="right">
+                      {formatPoints(commitment.completed)} pts
+                      {commitment.weekend ? <Typography variant="caption-md" color="text.secondary" component="div">{formatPoints(commitment.weekend)} after close-out</Typography> : null}
+                    </TableCell>
+                    <TableCell align="right">{share === null ? '—' : formatShare(share)}</TableCell>
+                  </TableRow>
+                )
+              })}
+            </TableBody>
+          </Table>
+        ) : null}
+        {failedSprints.length ? (
+          <Typography variant="body-sm" color="text.secondary">Left out because they couldn&apos;t be read: {failedSprints.join(', ')}.</Typography>
+        ) : null}
+
+        <Typography variant="body-lg" render={<h3 />} sx={stepHeadingSx}>3. Commit to that share and keep the rest flexible</Typography>
+        <Box sx={{ border: 1, borderColor: 'divider', borderRadius: 1, p: 1.5, typography: 'body-md' }}>
+          <b>{formatPoints(plan.capacity)}</b> expected delivery × {formatShare(plan.commitmentRate, 1)} kickoff completion = <b>{plan.goal} points</b> recommended kickoff commitment, rounded down
+        </Box>
+        <Typography variant="body-md">
+          The other <b>{formatPoints(plan.flexible)} points</b> are flexible room for work that comes up during the sprint. Additions aren&apos;t
+          subtracted from the commitment; they&apos;re what the flexible room is for.
+        </Typography>
+
+        <Typography variant="body-lg" render={<h3 />} sx={stepHeadingSx}>4. Compare scope signals</Typography>
+        <Typography variant="body-md">
+          {summary.addedShare === null ? 'No effort was delivered in these sprints, so there is no added-work share yet.'
+            : `Typically ${formatShare(summary.addedShare)} of delivered effort came from work added mid-sprint.`}
+          {' '}{stretched} of {plural(count, 'sprint')} had both additions and carry-over above their medians.
+          These are prompts for discussion, not adjustments to the commitment.
+        </Typography>
+        <Typography variant="body-sm" color="text.secondary">
+          This is a starting heuristic. Compare it with how sprints actually finish before relying on it.
+        </Typography>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose}>Close</Button>
+      </DialogActions>
+    </Dialog>
+  )
+}
+
+export function PlanningDevelopersDialog({ sprint, developers, excludedIds, onSave, onClose }: {
+  sprint: PlanningSprint
+  developers: readonly TeamMember[]
+  excludedIds: ReadonlySet<string>
+  onSave: (ids: ReadonlySet<string>) => string | null
+  onClose: () => void
+}) {
+  const [excluded, setExcluded] = useState(excludedIds)
+  const [error, setError] = useState<string | null>(null)
+  const apply = () => {
+    const message = onSave(excluded)
+    if (message) setError(message)
+    else onClose()
+  }
+  return (
+    <Dialog open onClose={onClose} fullWidth maxWidth="sm">
+      <DialogTitle>Developers for {sprint.name}</DialogTitle>
+      <DialogContent>
+        <Typography variant="body-md">
+          Include these developers in the forecast and backlog suggestions. Work assigned to anyone you exclude still counts as scheduled and is flagged for reassignment.
+        </Typography>
+        <Box role="group" aria-label="Included developers" sx={{ display: 'grid', my: 1 }}>
+          {developers.map((member) => {
+            const id = memberKey(member)
+            return (
+              <FormControlLabel
+                key={id}
+                sx={{ m: 0, minHeight: 44, overflowWrap: 'anywhere' }}
+                label={member.displayName}
+                control={(
+                  <Checkbox
+                    checked={!excluded.has(id)}
+                    onChange={(_event, checked) => {
+                      const next = new Set(excluded)
+                      if (checked) next.delete(id)
+                      else next.add(id)
+                      setExcluded(next)
+                    }}
+                  />
+                )}
+              />
+            )
+          })}
+        </Box>
+        <Typography variant="body-sm" color="text.secondary">
+          Saved on this device for this team and sprint only. Team membership, days off and history won&apos;t change.
+        </Typography>
+        {error ? <Alert role="alert" severity="error">{error}</Alert> : null}
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose}>Cancel</Button>
+        <Button variant="contained" onClick={apply}>Save</Button>
+      </DialogActions>
+    </Dialog>
+  )
+}
+
+/** Only the team-wide lists show estimates and allow edits, not the individual workload drill-down. */
+export function ScheduledWorkDialog({ heading, items, team, choices, reassignIds, onClose }: {
+  heading: string
+  items: readonly WorkItemSummary[]
+  team: Pick<TeamProfile, 'orgName' | 'projectName'>
+  choices: FieldChoices | null
+  reassignIds: ReadonlySet<number>
+  onClose: () => void
+}) {
+  const editing = useWorkItemEditing()
+  const sorted = useMemo(() => [...items].sort((a, b) =>
+    Number(reassignIds.has(b.id)) - Number(reassignIds.has(a.id))
+    || (a.assignedTo?.displayName ?? '\uffff').localeCompare(b.assignedTo?.displayName ?? '\uffff') || a.id - b.id), [items, reassignIds])
+  return (
+    <Dialog open onClose={onClose} fullWidth maxWidth={choices ? 'lg' : 'md'}>
+      <DialogTitle>{heading}</DialogTitle>
+      {/* Anchor the links' visually hidden labels to this scroller so they don't extend the outer dialog. */}
+      <DialogContent sx={{ position: 'relative', containerType: 'inline-size', overscrollBehavior: 'contain' }}>
+        {choices && editing && sorted.length ? (
+          <Typography variant="body-sm" color="text.secondary" sx={{ mb: 1.5 }}>
+            {editing.editor.lockedReason ?? 'Select an assignee, effort estimate or sprint to change it. Changes save immediately in Azure DevOps.'}
+          </Typography>
+        ) : null}
+        {sorted.length ? (
+          <Table
+            size="small"
+            stickyHeader
+            aria-label={heading}
+            sx={{
+              '@container (max-width: 720px)': {
+                display: 'block',
+                '& thead': { display: 'none' },
+                '& tbody, & tr, & th': { display: 'block' },
+                '& tr': { mb: 1.5, border: 1, borderColor: 'divider', borderRadius: 1 },
+                '& td': { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, border: 0, overflowWrap: 'anywhere' },
+                '& td::before': { content: 'attr(data-label)', color: 'text.secondary', whiteSpace: 'nowrap' },
+              },
+            }}
+          >
+            <TableHead>
+              <TableRow>
+                <TableCell sx={stickyHeadCellSx}>Work item</TableCell>
+                <TableCell sx={stickyHeadCellSx}>State</TableCell>
+                {choices ? (
+                  <>
+                    <TableCell sx={stickyHeadCellSx}>Assigned to</TableCell>
+                    <TableCell sx={stickyHeadCellSx} align="right">Effort</TableCell>
+                    <TableCell sx={{ ...stickyHeadCellSx, minInlineSize: '9rem' }}>Sprint</TableCell>
+                  </>
+                ) : null}
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {sorted.map((item) => (
+                <TableRow
+                  key={item.id}
+                  aria-busy={editing?.editor.isBusy(item) || undefined}
+                  sx={{ '&[aria-busy="true"]': { opacity: 0.65 } }}
+                  onKeyDown={(event) => {
+                    const action = getShortcutAction(event)
+                    if (action?.kind !== 'field' || event.defaultPrevented) return
+                    const button = event.currentTarget.querySelector<HTMLButtonElement>(`[data-edit-field="${action.field}"]`)
+                    if (!button) return
+                    event.preventDefault()
+                    event.stopPropagation()
+                    button.click()
+                  }}
+                >
+                  <TableCell component="th" scope="row" sx={{ overflowWrap: 'anywhere' }}>
+                    <Typography variant="body-sm" color="text.secondary" component="span" sx={{ mr: 0.75 }}>{item.workItemType} {item.id}</Typography>
+                    <ItemLink team={team} id={item.id} label={item.title} url={item.workItemUrl} />
+                  </TableCell>
+                  <TableCell data-label="State">{item.state ?? '—'}</TableCell>
+                  {choices ? (
+                    <>
+                      <TableCell data-label="Assigned to">
+                        <Box>
+                          <EditableFieldButton item={item} field="assignedTo" choices={choices}>
+                            <PersonLabel person={item.assignedTo} emptyLabel="Unassigned" />
+                          </EditableFieldButton>
+                          {reassignIds.has(item.id) ? (
+                            <Typography component="div" variant="caption-md" sx={{ color: 'var(--stratakit-color-text-attention-base)' }}>
+                              Reassign · excluded this sprint
+                            </Typography>
+                          ) : null}
+                        </Box>
+                      </TableCell>
+                      <TableCell data-label="Effort" align="right">
+                        <EditableFieldButton item={item} field="effort">
+                          {item.effort === undefined ? 'Not set' : formatPoints(item.effort)}
+                        </EditableFieldButton>
+                      </TableCell>
+                      <TableCell data-label="Sprint" sx={{ overflowWrap: 'anywhere' }}>
+                        <EditableFieldButton item={item} field="iterationPath" choices={choices}>
+                          {item.sprintName || item.iterationPath?.split('\\').at(-1)}
+                        </EditableFieldButton>
+                      </TableCell>
+                    </>
+                  ) : null}
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        ) : <Typography>Nothing is scheduled here yet.</Typography>}
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose}>Close</Button>
+      </DialogActions>
+    </Dialog>
+  )
+}
+
+const FILL_REASONS: Record<Exclude<FillStatus, 'picked'>, string> = {
+  skipped: 'Skipped',
+  'too-big': 'Bigger than what’s left',
+  'no-fit': 'No one has room for it',
+}
+
+type FillEngine = Pick<AdoQueryEngine, 'getBacklogBugs' | 'updateWorkItem' | 'clearBacklogDataCache'>
+
+/**
+ * Suggests the most valuable estimated backlog bugs that fit the rest of the recommended commitment and moves the
+ * chosen ones into the sprint, assigning them as shown.
+ */
+export function FillCommitmentDialog({ queryEngine, team, iterations, target, plan, memberFor, onClose, onCommitted }: {
+  queryEngine: FillEngine
+  team: TeamProfile
+  iterations: readonly TeamIterationOption[]
+  target: PlanningSprint
+  plan: SprintPlan
+  memberFor: MemberLookup
+  onClose: () => void
+  /** Called after at least one bug was moved, so the plan rereads the sprint. */
+  onCommitted: () => void
+}) {
+  const ownerLabelId = useId()
+  const [bugs, setBugs] = useState<{ status: 'loading' } | { status: 'ready'; value: RankedBacklogBug[] } | { status: 'error'; message: string }>({ status: 'loading' })
+  const [ownerKey, setOwnerKey] = useState('balance')
+  const [skipped, setSkipped] = useState<ReadonlySet<number>>(new Set())
+  const [saving, setSaving] = useState(false)
+  const [problems, setProblems] = useState<string[]>([])
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    queryEngine.getBacklogBugs(team, undefined, { forceRefresh: true }).then(
+      (value) => { if (!cancelled) setBugs({ status: 'ready', value: getFillCandidates(rankBacklogBugs(value, iterations), target.path) }) },
+      (reason: unknown) => { if (!cancelled) setBugs({ status: 'error', message: toErrorMessage(reason, 'The backlog could not be read.') }) },
+    )
+    return () => { cancelled = true }
+  }, [queryEngine, team, iterations, target.path])
+
+  const owners = useMemo(() => plan.rows.filter((row) => row.allowance !== null).map((row) => row.member), [plan.rows])
+  const owner: FillOwner = ownerKey === 'balance' ? { kind: 'balance' } : ownerKey === 'keep' ? { kind: 'keep' }
+    : owners[Number(ownerKey)] ? { kind: 'member', member: owners[Number(ownerKey)] } : { kind: 'balance' }
+  const fill = useMemo(
+    () => bugs.status === 'ready' ? suggestCommitmentFill(bugs.value, plan, owner, skipped, memberFor) : null,
+    // owner is rebuilt from ownerKey each render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [bugs, plan, ownerKey, owners, skipped, memberFor],
+  )
+  const done = problems.length > 0
+
+  const toggle = (id: number, checked: boolean) => setSkipped((current) => {
+    const next = new Set(current)
+    if (checked) next.delete(id)
+    else next.add(id)
+    return next
+  })
+
+  const commit = async () => {
+    if (!fill?.picks.length) return
+    setSaving(true)
+    setError(null)
+    try {
+      const outcome = await commitBugsToSprint(queryEngine, team, fill.picks.map(({ bug, owner: pickOwner }) => ({ bug, owner: pickOwner })), target.path)
+      if (outcome.committed.length) {
+        queryEngine.clearBacklogDataCache(team.id)
+        onCommitted()
+      }
+      const unsaved = outcome.failed.map(({ id, message }) => message.includes(`#${id}`) ? message : `#${id}: ${message}`)
+      if (outcome.skipped.length) unsaved.push(`Not tried because Azure DevOps refused a change: ${outcome.skipped.map((id) => `#${id}`).join(', ')}.`)
+      if (!unsaved.length) {
+        onClose()
+        return
+      }
+      setProblems([`${outcome.committed.length} of ${plural(fill.picks.length, 'bug')} added to ${target.name}.`, ...unsaved])
+    } catch (reason) {
+      setError(toErrorMessage(reason, 'The bugs could not be added.'))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  if (done) {
+    return (
+      <Dialog open onClose={onClose} fullWidth maxWidth="sm">
+        <DialogTitle>Some bugs couldn&apos;t be added</DialogTitle>
+        <DialogContent>
+          <Alert severity="warning" role="alert">{problems.map((problem) => <div key={problem}>{problem}</div>)}</Alert>
+        </DialogContent>
+        <DialogActions><Button onClick={onClose}>Close</Button></DialogActions>
+      </Dialog>
+    )
+  }
+
+  return (
+    <Dialog open onClose={() => !saving && onClose()} fullWidth maxWidth="md">
+      <DialogTitle>Fill the {formatPoints(plan.gap)}-point gap from the backlog</DialogTitle>
+      <DialogContent sx={{ display: 'grid', gap: 1.5 }}>
+        <Typography variant="body-md">
+          Estimated bugs from the backlog or ended sprints, in value order.
+          {owner.kind === 'keep' ? ' Only the team gap is checked, not individual workloads.' : ' Each suggestion fits both the team gap and the developer’s remaining share.'}
+          {owner.kind === 'keep' && plan.excluded.size ? ' Bugs assigned to excluded developers are skipped.' : null}
+        </Typography>
+        <FormControl sx={{ mt: 1, maxWidth: 320 }} disabled={saving}>
+          <InputLabel id={ownerLabelId}>Assign to</InputLabel>
+          <Select labelId={ownerLabelId} label="Assign to" value={ownerKey} onChange={(event) => setOwnerKey(readStringSelectValue(event.target.value))}>
+            <MenuItem value="balance">Balance workload</MenuItem>
+            <MenuItem value="keep">Keep current assignments</MenuItem>
+            {owners.map((member, index) => <MenuItem key={member.id ?? member.displayName} value={String(index)}>{member.displayName}</MenuItem>)}
+          </Select>
+        </FormControl>
+        {bugs.status === 'loading' ? (
+          <Box role="status" sx={{ display: 'flex', alignItems: 'center', gap: 1 }}><CircularProgress size={16} aria-hidden="true" />Reading the backlog…</Box>
+        ) : bugs.status === 'error' ? (
+          <Alert severity="error" role="alert">{bugs.message}</Alert>
+        ) : fill && fill.rows.length ? (
+          <Box component="ul" aria-label="Suggested bugs" sx={{ m: 0, p: 0, listStyle: 'none', display: 'grid', border: 1, borderColor: 'divider', borderRadius: 1 }}>
+            {fill.rows.map(({ bug, effort, status, owner: rowOwner }) => {
+              const assignee = rowOwner ?? bug.assignedTo
+              const detail = status === 'picked' ? assignee?.displayName ?? assignee?.uniqueName ?? assignee?.id ?? 'Unassigned' : FILL_REASONS[status]
+              const checkboxId = `fill-${bug.id}`
+              return (
+                <Box component="li" key={bug.id} sx={{ display: 'grid', gridTemplateColumns: 'auto minmax(0, 1fr) auto', alignItems: 'center', gap: 1, px: 1, py: 0.5, '& + &': { borderTop: 1, borderColor: 'divider' } }}>
+                  <Checkbox
+                    id={checkboxId}
+                    checked={status === 'picked'}
+                    disabled={saving || status === 'too-big' || status === 'no-fit'}
+                    onChange={(_event, checked) => toggle(bug.id, checked)}
+                    slotProps={{ input: { 'aria-describedby': `${checkboxId}-detail` } }}
+                  />
+                  <Box sx={{ minWidth: 0 }}>
+                    <Box component="label" htmlFor={checkboxId} sx={{ display: 'block', cursor: 'pointer' }}>
+                      <Typography variant="body-sm" color="text.secondary" component="span" sx={{ mr: 0.25 }}>Bug {bug.id}</Typography>
+                      {' '}
+                      {bug.title}
+                    </Box>
+                    <Typography id={`${checkboxId}-detail`} variant="caption-md" color="text.secondary">
+                      Backlog rank {bug.rank} · {detail}
+                    </Typography>
+                  </Box>
+                  <Typography variant="body-sm" sx={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>{formatPoints(effort)} pts</Typography>
+                </Box>
+              )
+            })}
+          </Box>
+        ) : (
+          <Typography color="text.secondary">
+            {bugs.value.length ? `No estimated backlog bug fits the remaining ${formatPoints(plan.gap)} points${owner.kind === 'keep' ? '' : ' and someone’s share'}.` : 'There are no estimated backlog bugs to suggest.'}
+          </Typography>
+        )}
+        {fill ? (
+          <Typography variant="body-md" role="status" sx={{ fontWeight: 600 }}>
+            {plural(fill.picks.length, 'bug')} selected · {formatPoints(fill.used)} of {formatPoints(Math.max(0, plan.gap))} points · {formatPoints(fill.left)} left
+          </Typography>
+        ) : null}
+        {fill?.picks.length ? (
+          <Alert severity="info">
+            This moves the selected bugs to {target.name} in Azure DevOps {owner.kind === 'keep' ? 'without changing assignments' : 'and assigns them as shown'}.
+            {' '}Bugs whose sprint, assignee, state or effort has changed will be skipped.
+          </Alert>
+        ) : null}
+        {error ? <Alert severity="error" role="alert">{error}</Alert> : null}
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose} disabled={saving}>Cancel</Button>
+        <Button variant="contained" onClick={commit} disabled={saving || !fill?.picks.length}
+          startIcon={saving ? <CircularProgress size={14} aria-hidden="true" /> : undefined}>
+          Add {plural(fill?.picks.length ?? 0, 'bug')} to {target.name}
+        </Button>
+      </DialogActions>
+    </Dialog>
+  )
+}

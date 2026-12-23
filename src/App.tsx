@@ -35,6 +35,7 @@ function App({ colorScheme, onToggleColorScheme }: AppProps) {
   const queriesQuickFilterInputRef = useRef<HTMLInputElement | null>(null)
   const pullRequestsQuickFilterInputRef = useRef<HTMLInputElement | null>(null)
   const pipelinesQuickFilterInputRef = useRef<HTMLInputElement | null>(null)
+  const sprintPlanningQuickFilterInputRef = useRef<HTMLInputElement | null>(null)
   const {
     teamProfiles,
     teamProfilesUnreadable,
@@ -238,6 +239,7 @@ function App({ colorScheme, onToggleColorScheme }: AppProps) {
       queries: queriesQuickFilterInputRef,
       'pull-requests': pullRequestsQuickFilterInputRef,
       pipelines: pipelinesQuickFilterInputRef,
+      'sprint-planning': sprintPlanningQuickFilterInputRef,
     },
   })
 
@@ -474,6 +476,17 @@ function App({ colorScheme, onToggleColorScheme }: AppProps) {
           onTeamChange,
           teamManagementUrl,
           quickFilterInputRef: pullRequestsQuickFilterInputRef,
+        }}
+        sprintPlanningPageProps={{
+          patConfigured,
+          queryEngine,
+          teamOptions: teamProfiles,
+          selectedTeamId,
+          onTeamChange,
+          teamManagementUrl,
+          workItemTypes: selectedAssignmentWorkItemTypes,
+          qaOptions,
+          quickFilterInputRef: sprintPlanningQuickFilterInputRef,
         }}
         backlogPageProps={{
           patConfigured,

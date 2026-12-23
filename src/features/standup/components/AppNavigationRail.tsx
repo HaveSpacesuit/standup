@@ -26,6 +26,7 @@ import { AppTooltip as Tooltip } from './AppTooltip'
 import { Icon } from '@stratakit/mui'
 import { unstable_NavigationRail as NavigationRail } from '@stratakit/structures'
 import svgDeveloper from '@stratakit/icons/developer.svg'
+import svgCalendar from '@stratakit/icons/calendar.svg'
 import svgInbox from '@stratakit/icons/inbox.svg'
 import svgUser from '@stratakit/icons/user.svg'
 import svgGitMerge from '@stratakit/icons/git-merge.svg'
@@ -554,6 +555,15 @@ export function AppNavigationRail({
           </NavigationRail.ListItem>
           <NavigationRail.ListItem>
             <NavigationRail.Anchor
+              href="#sprint-planning"
+              label="Sprint planning"
+              icon={`${svgCalendar}#icon-large`}
+              active={activeView === 'sprint-planning'}
+              style={{inlineSize: 'unset'}}
+            />
+          </NavigationRail.ListItem>
+          <NavigationRail.ListItem>
+            <NavigationRail.Anchor
               href="#tests"
               label="Tests"
               icon={`${svgChartLine}#icon-large`}
@@ -617,6 +627,9 @@ export function AppNavigationRail({
               <strong>Backlog</strong> ranks the team&apos;s open bugs, across all sprints, by development value: severity and impact (the Priority field) weighed against effort. Select a bug in the list to preview why it ranks where it does, with its repro steps, comments, and links, beside the list; the Up and Down arrows move through it.
             </Typography>
             <Typography component="li" variant="body-sm">
+              <strong>Sprint planning</strong> recommends a kickoff commitment based on the last five finished sprints, days off, and how much of the original plan the team typically completes. Choose developers for this sprint locally without changing team membership. Workload bars show room without individual throughput. Edit assignments, effort and sprints from Scheduled or Unassigned and others. Fill from backlog moves suggested bugs only after confirmation. History shows completed work, daily scope changes, and carry-over.
+            </Typography>
+            <Typography component="li" variant="body-sm">
               <strong>Tests</strong> charts e2e test pass rates across configured build and release pipeline stages.
             </Typography>
             <Typography component="li" variant="body-sm">
@@ -653,7 +666,7 @@ export function AppNavigationRail({
                 Use the quick filter in the toolbar to match work item IDs, titles, sprint details, tags, PR titles, and team member names. On Backlog it matches any text shown in the table.
               </Typography>
               <Typography component="li" variant="body-sm">
-                / or Ctrl+F (Cmd+F on macOS) focuses the quick filter on Development, Quality Assurance, Triage, Queries, Pull requests, Backlog, and Pipelines. The Development member filter can be cycled with Ctrl+Up and Ctrl+Down; during a standup the same keys move to the previous or next speaker.
+                / or Ctrl+F (Cmd+F on macOS) focuses the quick filter on Development, Quality Assurance, Triage, Queries, Pull requests, Backlog, Sprint planning (History), and Pipelines. The Development member filter can be cycled with Ctrl+Up and Ctrl+Down; during a standup the same keys move to the previous or next speaker.
               </Typography>
               <Typography component="li" variant="body-sm">
                 Team profiles and saved per-team options persist in local storage so the app can restore the currently selected setup on reload.

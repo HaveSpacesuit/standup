@@ -96,6 +96,8 @@ export class WorkItemConflictError extends Error {
 export type WorkItemPreconditions = {
   /** The states the item may be in, without regard to case. */
   stateIn?: readonly string[]
+  /** Require every expected field to match the preview, even fields not being written. */
+  requireUnchanged?: boolean
 }
 
 /** The item is no longer in a state the change was meant for, such as one finished since a review listed it. */
@@ -137,15 +139,19 @@ export function readWorkItemFields(item: WorkItemApiItem): WorkItemFields {
 }
 
 const identityKey = (identity: IdentityRef | null | undefined) =>
-  (identity?.uniqueName ?? identity?.displayName ?? '').trim().toLowerCase()
+  (identity?.uniqueName?.trim() || identity?.displayName?.trim() || identity?.id?.trim() || '').toLowerCase()
 
 const tagKeys = (tags: readonly string[]) => new Set(tags.map((tag) => tag.trim().toLowerCase()).filter(Boolean))
 
 /** Whether two values of a field mean the same thing to Azure DevOps. */
 export function sameFieldValue<K extends EditableWorkItemField>(field: K, left: WorkItemFields[K] | null | undefined, right: WorkItemFields[K] | null | undefined): boolean {
   switch (field) {
-    case 'assignedTo':
-      return identityKey(left as IdentityRef | undefined) === identityKey(right as IdentityRef | undefined)
+    case 'assignedTo': {
+      const a = left as IdentityRef | undefined
+      const b = right as IdentityRef | undefined
+      if (a?.id && b?.id) return a.id.toLowerCase() === b.id.toLowerCase()
+      return identityKey(a) === identityKey(b)
+    }
     case 'tags': {
       const a = tagKeys((left as string[] | undefined) ?? [])
       const b = tagKeys((right as string[] | undefined) ?? [])
@@ -297,8 +303,8 @@ export async function readWorkItem(
  * patches only the fields that change, guarded by the revision just read. A failed write is never retried; when its
  * response is lost, the item is re-read to learn whether it was saved.
  *
- * @param expected The values the view showed for the changed fields, to detect someone else's change to them.
- * @param preconditions What else must still hold, such as the item's state; otherwise a WorkItemPreconditionError.
+ * @param expected The values the view showed for the changed fields and any other fields required by a preview.
+ * @param preconditions What else must still hold, such as the item's state or an unchanged preview.
  */
 export async function updateWorkItemFields(
   client: AdoRequestClient,
@@ -316,6 +322,10 @@ export async function updateWorkItemFields(
   const state = before.fields.state?.toLowerCase()
   if (preconditions.stateIn && !preconditions.stateIn.some((allowed) => allowed.trim().toLowerCase() === state)) {
     throw new WorkItemPreconditionError(id, before.fields, before.item)
+  }
+  if (preconditions.requireUnchanged) {
+    const conflicts = changedFields(before.fields, expected)
+    if (conflicts.length) throw new WorkItemConflictError(id, conflicts, before.fields, before.item)
   }
   const resolved = reconcileFieldChanges(id, before.fields, changes, expected, before.item)
   const body = buildWorkItemPatch(rev!, resolved, before.item)

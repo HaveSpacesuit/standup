@@ -1,0 +1,441 @@
+import assert from 'node:assert/strict'
+import { after, test, type TestContext } from 'node:test'
+import { act, createElement } from 'react'
+import { JSDOM } from 'jsdom'
+import { createServer } from 'vite'
+import type { WorkItemPatch } from '../src/ado/workItemPatch.ts'
+
+// sprintPlanning.ts imports its siblings without file extensions, so Vite loads it rather than Node directly.
+const server = await createServer({ configFile: false, server: { middlewareMode: true, ws: false } })
+after(() => server.close())
+const {
+  createMemberLookup,
+  getCommitmentRate,
+  getDefaultPlanningSprint,
+  getFillCandidates,
+  getPlanningSprints,
+  getSprintPattern,
+  getSprintSignal,
+  getWorkloadStatus,
+  measureCommitment,
+  measureDeveloperHistory,
+  planSprint,
+  resolveItemDeveloper,
+  suggestCommitmentFill,
+  summarizeBaseline,
+} = await server.ssrLoadModule('/src/features/standup/utils/sprintPlanning.ts')
+const { commitBugsToSprint } = await server.ssrLoadModule('/src/features/standup/utils/sprintCommitmentWrites.ts')
+
+const ADA = { id: 'a', displayName: 'Ada', uniqueName: 'ada@example.com' }
+const BO = { id: 'b', displayName: 'Bo', uniqueName: 'bo@example.com' }
+const QA = { id: 'q', displayName: 'Quinn', uniqueName: 'quinn@example.com' }
+const MEMBERS = [ADA, BO, QA]
+const memberFor = createMemberLookup(MEMBERS)
+const isTester = (member: unknown) => member === QA
+
+/** A retrospective item with only what the planning model reads. */
+function item(fields: Record<string, unknown>) {
+  return { id: 1, title: 't', workItemType: 'Bug', state: 'Done', planned: true, outcome: 'completed', assignmentTrail: [], ...fields }
+}
+
+function sprint(name: string, startDate: string, finishDate: string, items: unknown[]) {
+  return { sprint: { name, path: `Proj\\${name}`, startDate, finishDate }, kickoffAt: 0, closeAt: 0, items, unreadItemIds: [] }
+}
+
+test('measures the kickoff plan completed, counting weekend QA and leaving out work done before kickoff', () => {
+  const commitment = measureCommitment([
+    item({ plannedEffort: 8, outcome: 'completed' }),
+    item({ plannedEffort: 5, outcome: 'carried-over', weekendDoneAt: 1 }),
+    item({ plannedEffort: 7, outcome: 'carried-over' }),
+    item({ plannedEffort: 3, outcome: 'already-done' }),
+    item({ plannedEffort: 2, outcome: 'between-sprints' }),
+    item({ outcome: 'completed' }),
+    item({ planned: false, effort: 13, outcome: 'completed' }),
+  ])
+  assert.deepEqual(commitment, { committed: 20, completed: 13, formal: 8, weekend: 5, unestimated: 1 })
+
+  const share = (completed: number, committed: number) => ({ committed, completed, formal: completed, weekend: 0, unestimated: 0 })
+  assert.equal(getCommitmentRate([share(6, 10), share(0, 0), share(8, 10), share(9, 10)]), 0.8)
+  assert.equal(getCommitmentRate([share(0, 0)]), null)
+})
+
+test('credits the newest team developer on the trail, never a tester', () => {
+  assert.equal(resolveItemDeveloper({ assignmentTrail: [ADA, BO, QA] }, memberFor, isTester).member, BO)
+  assert.equal(resolveItemDeveloper({ assignmentTrail: [{ displayName: 'Ada' }] }, memberFor, isTester).member, ADA)
+  assert.deepEqual(resolveItemDeveloper({ assignmentTrail: [ADA, { displayName: 'Contractor' }] }, memberFor, isTester), { member: ADA, name: 'Ada' })
+  assert.deepEqual(resolveItemDeveloper({ assignmentTrail: [{ displayName: 'Contractor' }, QA] }, memberFor, isTester), { name: 'Contractor' })
+  assert.deepEqual(resolveItemDeveloper({ assignmentTrail: [QA] }, memberFor, isTester), {})
+})
+
+test("counts each developer's days worked and effort delivered from their first credited sprint", () => {
+  const developerOf = (entry: { assignmentTrail: unknown[] }) => resolveItemDeveloper(entry, memberFor, isTester).member
+  const histories = measureDeveloperHistory([
+    {
+      // Second sprint: Ada out one day on top of the team's day off.
+      retrospective: sprint('Sprint 2', '2025-03-17', '2025-03-28', [
+        item({ effort: 5, assignmentTrail: [ADA] }),
+        item({ effort: 3, assignmentTrail: [BO, QA] }),
+        item({ effort: 8, outcome: 'carried-over', weekendDoneAt: 1, assignmentTrail: [BO] }),
+        item({ effort: 13, outcome: 'carried-over', assignmentTrail: [BO] }),
+      ]),
+      daysOff: { teamDays: ['2025-03-21'], members: [{ identity: ADA, days: ['2025-03-24'] }] },
+    },
+    {
+      // First sprint: Bo has nothing credited, so his history starts in Sprint 2.
+      retrospective: sprint('Sprint 1', '2025-03-03', '2025-03-14', [item({ effort: 20, assignmentTrail: [ADA] })]),
+      daysOff: null,
+    },
+  ], [ADA, BO], developerOf)
+
+  assert.deepEqual(histories.get(ADA), { daysWorked: 18, delivered: 25, sprints: 2 })
+  assert.deepEqual(histories.get(BO), { daysWorked: 9, delivered: 11, sprints: 1 })
+})
+
+test('forecasts each developer from effort per day worked times their days in the planned sprint', () => {
+  const plan = planSprint({
+    developers: [ADA, BO],
+    histories: new Map([[ADA, { daysWorked: 72, delivered: 408, sprints: 5 }]]),
+    // Three weeks: 15 weekdays, less a team day and one of Ada's.
+    sprint: { startDate: '2025-03-03', finishDate: '2025-03-21' },
+    daysOff: { teamDays: ['2025-03-10'], members: [{ identity: ADA, days: ['2025-03-12'] }] },
+    commitmentRate: 0.8,
+    scheduled: [
+      { id: 1, title: 'a', status: 'New', effort: 20, assignedTo: ADA },
+      { id: 2, title: 'b', status: 'New', effort: 5, assignedTo: BO },
+      { id: 3, title: 'c', status: 'New', effort: 3, assignedTo: QA },
+      { id: 4, title: 'd', status: 'New' },
+    ],
+    memberFor,
+  })
+
+  const [ada, bo] = plan.rows
+  assert.equal(ada.available, 13)
+  assert.equal(ada.forecast.toFixed(2), '73.67')
+  assert.equal(ada.allowance.toFixed(2), '58.93')
+  assert.equal(bo.available, 14)
+  assert.equal(bo.forecast, null, 'Bo has scheduled work but no history to forecast from')
+  assert.equal(plan.goal, 58)
+  assert.equal(plan.load, 28)
+  assert.deepEqual(plan.otherItems.map((entry: { id: number }) => entry.id), [3, 4], "QA's and unassigned work count in the total but no developer's bar")
+  assert.equal(plan.otherLoad, 3)
+  assert.equal(plan.gap, 30)
+  assert.equal(plan.unestimated, 1)
+  assert.equal(plan.developerDays, 13)
+  assert.equal(getWorkloadStatus(ada), 'room')
+  assert.equal(getWorkloadStatus(bo), 'unknown')
+  assert.equal(getWorkloadStatus({ available: 0, allowance: 0, load: 0 }), 'out')
+  assert.equal(getWorkloadStatus({ available: 5, allowance: 10, load: 9.6 }), 'at')
+  assert.equal(getWorkloadStatus({ available: 5, allowance: 10, load: 11 }), 'above')
+})
+
+const bug = (id: number, effort: number | undefined, extra: Record<string, unknown> = {}) =>
+  ({ id, title: `Bug ${id}`, effort, sprint: { kind: 'backlog', label: 'Backlog' }, workItemUrl: '', ...extra })
+
+test('offers estimated bugs from the backlog or ended sprints', () => {
+  const candidates = getFillCandidates([
+    bug(1, 3),
+    bug(2, undefined),
+    bug(3, 2, { sprint: { kind: 'past', label: 'Sprint 4 · ended' } }),
+    bug(4, 2, { sprint: { kind: 'current', label: 'This sprint' } }),
+    bug(5, 2, { sprint: { kind: 'future', label: 'Sprint 9' } }),
+    bug(6, 2, { sprint: { kind: 'unknown', label: 'Other team' } }),
+    bug(7, 2, { iterationPath: 'Proj\\Sprint 6' }),
+  ], 'proj\\sprint 6')
+  assert.deepEqual(candidates.map((candidate: { id: number }) => candidate.id), [1, 3])
+})
+
+test('fills the gap in value order, giving each bug to whoever has room', () => {
+  const plan = {
+    gap: 12,
+    excluded: new Set(),
+    rows: [
+      { member: ADA, allowance: 10, load: 4 },
+      { member: BO, allowance: 6, load: 0 },
+    ],
+  }
+  const candidates = [bug(1, 5, { assignedTo: ADA }), bug(2, 8), bug(3, 4), bug(4, 2), bug(5, 2)]
+
+  const balanced = suggestCommitmentFill(candidates, plan, { kind: 'balance' }, new Set(), memberFor)
+  const summary = (rows: Array<{ bug: { id: number }; status: string; owner?: { displayName: string } }>) =>
+    rows.map((row) => `${row.bug.id}:${row.status}${row.owner ? `:${row.owner.displayName}` : ''}`)
+  // Bug 1 stays with its assignee; bug 2 is bigger than what's left; Bo has more room relative to his share for bug 3,
+  // and is the only one with room for bug 4; bug 5 no longer fits the gap, so the list ends at bug 4.
+  assert.deepEqual(summary(balanced.rows), ['1:picked:Ada', '2:too-big', '3:picked:Bo', '4:picked:Bo'])
+  assert.equal(balanced.used, 11)
+  assert.equal(balanced.left, 1)
+
+  const skipping = suggestCommitmentFill(candidates, plan, { kind: 'balance' }, new Set([1]), memberFor)
+  assert.deepEqual(summary(skipping.rows), ['1:skipped', '2:no-fit', '3:picked:Bo', '4:picked:Ada', '5:picked:Ada'])
+
+  const forBo = suggestCommitmentFill(candidates, plan, { kind: 'member', member: BO }, new Set(), memberFor)
+  assert.deepEqual(summary(forBo.picks), ['1:picked:Bo'])
+
+  const unchanged = suggestCommitmentFill(candidates, plan, { kind: 'keep' }, new Set(), memberFor)
+  assert.deepEqual(summary(unchanged.picks), ['1:picked', '3:picked', '4:picked'])
+  assert.equal(unchanged.picks[0].bug.assignedTo, ADA)
+})
+
+test('excluding a developer removes their capacity, not their scheduled effort, and never adds to their work', () => {
+  const args = {
+    developers: [ADA, BO],
+    histories: new Map([
+      [ADA, { daysWorked: 10, delivered: 25, sprints: 1 }],
+      [BO, { daysWorked: 10, delivered: 40, sprints: 1 }],
+    ]),
+    sprint: { startDate: '2025-03-03', finishDate: '2025-03-14' },
+    daysOff: null, commitmentRate: 0.8, memberFor,
+    scheduled: [{ id: 1, effort: 5, assignedTo: { id: BO.id } }, { id: 2, effort: 2, assignedTo: QA }, { id: 3 }],
+  }
+  const plan = planSprint({ ...args, excluded: new Set([BO]) })
+  assert.equal(plan.capacity, 25)
+  assert.equal(plan.developerDays, 10)
+  assert.equal(plan.load, 7)
+  assert.equal(plan.gap, 13)
+  assert.deepEqual([...plan.reassignIds], [1])
+  assert.deepEqual(plan.otherItems, args.scheduled)
+  assert.deepEqual(plan.rows.map((row: { member: typeof ADA }) => row.member), [ADA])
+  const bugs = [bug(4, 8, { assignedTo: BO }), bug(5, 3)]
+  const fill = (kind: string, member?: typeof BO) => suggestCommitmentFill(bugs, plan, { kind, member }, new Set(), memberFor)
+  assert.equal(fill('balance').picks[0].owner, ADA)
+  assert.equal(fill('member', BO).picks.length, 0)
+  assert.deepEqual(fill('keep').picks.map(({ bug }: { bug: { id: number } }) => bug.id), [5])
+  const restored = planSprint(args)
+  assert.equal(restored.capacity, 65)
+  assert.equal(restored.load, plan.load)
+  assert.equal(restored.reassignIds.size, 0)
+})
+
+test('flags sprints where additions and carry-over both ran high, or the plan looked light', () => {
+  const retro = (name: string, start: string, added: number, carried: number, addedEffort: number) => sprint(name, start, start, [
+    ...Array.from({ length: added }, (_, index) => item({ id: 100 + index, planned: false, effort: index === 0 ? addedEffort : 0 })),
+    ...Array.from({ length: carried }, (_, index) => item({ id: 200 + index, outcome: 'carried-over', plannedEffort: 1 })),
+    item({ id: 1, effort: 10, plannedEffort: 10 }),
+  ])
+  const signals = [
+    retro('S1', '2025-01-06', 2, 2, 2),
+    retro('S2', '2025-01-20', 3, 3, 3),
+    retro('S3', '2025-02-03', 2, 2, 2),
+  ].map(getSprintSignal)
+  const summary = summarizeBaseline(signals)
+  assert.equal(summary.medianAdded, 2)
+  assert.equal(summary.medianCarried, 2)
+
+  assert.equal(getSprintPattern(getSprintSignal(retro('S4', '2025-02-17', 5, 4, 2)), summary), 'stretched')
+  assert.equal(getSprintPattern(getSprintSignal(retro('S4', '2025-02-17', 2, 1, 12)), summary), 'underfilled')
+  assert.equal(getSprintPattern(signals[0], summary), 'typical')
+})
+
+test('plans the next sprint unless the current one has only just started', () => {
+  const iterations = [
+    { name: 'S1', path: 'P\\S1', timeFrame: 'past', startDate: '2025-03-03', finishDate: '2025-03-21' },
+    { name: 'S2', path: 'P\\S2', timeFrame: 'current', startDate: '2025-03-24', finishDate: '2025-04-11' },
+    { name: 'S4', path: 'P\\S4', timeFrame: 'future', startDate: '2025-04-28', finishDate: '2025-05-16' },
+    { name: 'S3', path: 'P\\S3', timeFrame: 'future', startDate: '2025-04-14', finishDate: '2025-05-02' },
+    { name: 'Later', path: 'P\\Later', timeFrame: 'future' },
+  ]
+  const sprints = getPlanningSprints(iterations)
+  assert.deepEqual(sprints.map((option: { name: string }) => option.name), ['S2', 'S3', 'S4'])
+  // Monday and Tuesday of the current sprint still count as planning it; Wednesday moves on to the next.
+  assert.equal(getDefaultPlanningSprint(sprints, new Date(2025, 2, 25)).name, 'S2')
+  assert.equal(getDefaultPlanningSprint(sprints, new Date(2025, 2, 26)).name, 'S3')
+})
+
+async function renderHook<T>(t: TestContext, read: () => T) {
+  const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' })
+  Object.assign(globalThis, { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true })
+  const { createRoot } = await import('react-dom/client')
+  let current: T
+  function Harness() {
+    current = read()
+    return null
+  }
+  const root = createRoot(dom.window.document.createElement('div'))
+  t.after(async () => {
+    await act(() => root.unmount())
+    dom.window.close()
+    for (const key of ['window', 'document', 'IS_REACT_ACT_ENVIRONMENT']) Reflect.deleteProperty(globalThis, key)
+  })
+  const render = async () => act(async () => root.render(createElement(Harness)))
+  await render()
+  return { get current() { return current }, render }
+}
+
+test('developer choices are local to a team and sprint, survive renaming, and can be restored', async (t) => {
+  const { useSprintPlanningExclusions } = await server.ssrLoadModule('/src/features/standup/hooks/useSprintPlanningExclusions.ts')
+  let team = 'blue'
+  let target = { id: 'one', path: 'Proj\\One' }
+  const hook = await renderHook(t, () => useSprintPlanningExclusions(team, target))
+  await act(async () => { assert.equal(hook.current.save(new Set([BO.id])), null) })
+  team = 'green'
+  await hook.render()
+  assert.equal(hook.current.ids.size, 0)
+  team = 'blue'
+  target = { id: 'two', path: 'Proj\\Two' }
+  await hook.render()
+  assert.equal(hook.current.ids.size, 0)
+  target = { id: 'one', path: 'Proj\\Renamed' }
+  await hook.render()
+  assert.deepEqual([...hook.current.ids], [BO.id])
+  await act(async () => { assert.equal(hook.current.save(new Set()), null) })
+  assert.equal(window.localStorage.length, 0)
+})
+
+test('reads only the latest five finished sprints and reconciles scheduled edits, rollback and Undo', async (t) => {
+  const { useSprintPlanningData } = await server.ssrLoadModule('/src/features/standup/hooks/useSprintPlanningData.ts')
+  const past = ['01', '02', '03', '04', '05', '06'].map((month) => ({
+    ...sprint(month, `2025-${month}-01`, `2025-${month}-21`, []).sprint, timeFrame: 'past',
+  }))
+  const target = { ...sprint('Next', '2025-07-01', '2025-07-21', []).sprint, timeFrame: 'future' }
+  const workItemUrl = 'https://dev.azure.com/org/Proj/_workitems/edit/42'
+  const fields = { title: 'Fix', iterationPath: target.path, state: 'New', tags: [], effort: 3 }
+  const scheduled = [{ id: 42, workItemUrl, workItemType: 'Bug', ...fields }]
+  let inSprint = true
+  let publish: (patch: WorkItemPatch) => void
+  const history = t.mock.fn(async (_team: unknown, sprint: typeof target) => ({ sprint, items: [], unreadItemIds: [] }))
+  const args = {
+    team: { id: 'team', orgName: 'org', projectName: 'Proj' }, patConfigured: true, targetPath: target.path,
+    workItemTypes: [], qaOptions: { testers: ['Quinn'], stateGroups: null },
+    queryEngine: {
+      getTeamIterations: async () => [past[4], target, ...past.slice(0, 4), past[5]],
+      getTeamMembers: async () => MEMBERS,
+      getProjectWorkItemStatesByType: async () => ({ bug: [{ name: 'Done', category: 'Completed' }] }),
+      getSprintRetrospective: history,
+      getWorkItemsForCurrentAndNextIteration: async () => inSprint ? scheduled : [],
+      getSprintDaysOffForCalendar: async () => ({ teamDays: [], members: [] }),
+      subscribeWorkItemPatches: (listener: typeof publish) => { publish = listener; return () => undefined },
+    },
+  }
+  const hook = await renderHook(t, () => useSprintPlanningData(args))
+  assert.deepEqual(history.mock.calls.map((call) => call.arguments[1].name), ['06', '05', '04', '03', '02'])
+  const items = () => hook.current.scheduled.value.items
+  const patch = async (changes: Partial<WorkItemPatch['fields']>, preview = false) =>
+    act(async () => publish({ id: 42, workItemUrl, fields: { ...fields, ...changes }, preview }))
+  await patch({ effort: 8, assignedTo: BO })
+  assert.equal(items()[0].effort, 8)
+  assert.equal(items()[0].assignedTo, BO)
+  await patch({ iterationPath: 'Proj' }, true)
+  assert.equal(items().length, 0)
+  await patch({ effort: 8, assignedTo: BO }, true)
+  assert.equal(items()[0].effort, 8, 'a failed move restores the row')
+  await patch({ iterationPath: 'Proj' })
+  assert.equal(items().length, 0)
+  await patch({})
+  assert.equal(items()[0].id, 42, 'Undo restores a confirmed move')
+  await patch({ state: 'Done' })
+  assert.equal(items().length, 0, 'a conflict returning a completed item removes it')
+  inSprint = false
+  await act(async () => hook.current.refreshScheduled())
+  inSprint = true
+  await patch({})
+  assert.equal(items()[0].id, 42, 'a confirmed move into this sprint rechecks membership even after refreshing the list')
+})
+
+test('refreshing availability rereads both sprints, reports incomplete days off, and recovers without reloading history', async (t) => {
+  const { useSprintPlanningData } = await server.ssrLoadModule('/src/features/standup/hooks/useSprintPlanningData.ts')
+  const past = { ...sprint('S1', '2025-03-03', '2025-03-21', []).sprint, timeFrame: 'past' }
+  const future = { ...sprint('S2', '2025-03-24', '2025-04-11', []).sprint, timeFrame: 'future' }
+  let unavailable = false
+  const history = t.mock.fn(async () => ({ sprint: past, items: [], unreadItemIds: [] }))
+  const args = {
+    team: { id: 'team', projectName: 'Proj' }, patConfigured: true, targetPath: future.path,
+    workItemTypes: [], qaOptions: { testers: ['Quinn'], stateGroups: null },
+    queryEngine: {
+      getTeamIterations: async () => [past, future],
+      getTeamMembers: async () => MEMBERS,
+      getProjectWorkItemStatesByType: async () => ({}),
+      getSprintRetrospective: history,
+      getWorkItemsForCurrentAndNextIteration: async () => [],
+      getSprintDaysOffForCalendar: async (_team: unknown, iteration: typeof past, options: { forceRefresh: boolean }) => {
+        if (unavailable && iteration === future) throw new Error('Capacity unavailable')
+        return { teamDays: options.forceRefresh ? [iteration.startDate] : [], members: [] }
+      },
+    },
+  }
+  const hook = await renderHook(t, () => useSprintPlanningData(args))
+  assert.deepEqual(hook.current.targetDaysOff.teamDays, [])
+  unavailable = true
+  await act(async () => hook.current.reloadDaysOff())
+  assert.equal(hook.current.targetDaysOff, null)
+  assert.deepEqual(hook.current.daysOff.missing, ['S2'])
+  assert.deepEqual(hook.current.daysOff.byPath.get(past.path).teamDays, [past.startDate])
+  unavailable = false
+  await act(async () => hook.current.reloadDaysOff())
+  assert.deepEqual(hook.current.targetDaysOff.teamDays, [future.startDate])
+  assert.deepEqual(hook.current.daysOff.missing, [])
+  assert.equal(history.mock.callCount(), 1)
+})
+
+test('confirmation rechecks the previewed effort and assignee even when only the sprint would be written', async (t) => {
+  const { AdoQueryEngine } = await server.ssrLoadModule('/src/ado/queryEngine.ts')
+  const writes: Array<{ id: number; body: unknown }> = []
+  t.mock.method(globalThis, 'fetch', async (url: URL, init: RequestInit) => {
+    const id = Number(url.pathname.split('/').at(-1))
+    const saving = init.method === 'PATCH'
+    if (saving) writes.push({ id, body: JSON.parse(String(init.body)) })
+    return Response.json({
+      id, rev: saving ? 5 : 4,
+      fields: {
+        'System.State': 'New',
+        'System.IterationPath': saving ? 'P\\S3' : 'P',
+        'System.AssignedTo': id === 6 ? { id: 'other', displayName: 'Ada' } : id >= 4 ? ADA : BO,
+        'Microsoft.VSTS.Scheduling.Effort': id === 5 ? 8 : 3,
+      },
+    })
+  })
+  const preview = (id: number, assignedTo?: typeof ADA) => bug(id, 3, { iterationPath: 'P', state: 'New', assignedTo })
+  const result = await commitBugsToSprint(new AdoQueryEngine('nonfunctional-test-token'), { orgName: 'o', projectName: 'p' }, [
+    { bug: preview(1, ADA), owner: ADA },
+    { bug: preview(2) },
+    { bug: preview(3, ADA), owner: BO },
+    { bug: preview(4, ADA), owner: ADA },
+    { bug: preview(5, ADA) },
+    { bug: bug(6, 3, { iterationPath: 'P', state: 'New', assignedTo: { id: 'a', displayName: 'Ada' } }) },
+  ], 'P\\S3')
+
+  assert.deepEqual(writes, [{ id: 4, body: [
+    { op: 'test', path: '/rev', value: 4 },
+    { op: 'add', path: '/fields/System.IterationPath', value: 'P\\S3' },
+  ] }])
+  assert.deepEqual(result.committed, [4])
+  assert.deepEqual(result.failed.map(({ id }: { id: number }) => id), [1, 2, 3, 5, 6])
+  for (const failure of result.failed) assert.match(failure.message, failure.id === 5 ? /Effort changed/ : /Assigned to changed/)
+})
+
+test('commits bugs to the sprint, assigning only a new owner, and stops once write access is refused', async () => {
+  const { WorkItemNotSavedError } = await server.ssrLoadModule('/src/ado/workItemUpdateApi.ts')
+  const calls: unknown[] = []
+  const engine = {
+    updateWorkItem: async (_team: unknown, id: number, changes: unknown, expected: unknown, options: unknown) => {
+      calls.push({ id, changes, expected, options })
+      if (id === 3) throw new WorkItemNotSavedError()
+    },
+  }
+  const bug = (id: number, fields: Record<string, unknown> = {}) => ({ id, title: 't', state: 'New', iterationPath: 'P', workItemUrl: '', ...fields })
+  const outcome = await commitBugsToSprint(engine, { orgName: 'o', projectName: 'p' }, [
+    { bug: bug(1, { assignedTo: ADA }), owner: ADA },
+    { bug: bug(2), owner: BO },
+    { bug: bug(5, { iterationPath: undefined }) },
+    { bug: bug(3) },
+    { bug: bug(4) },
+  ], 'P\\S3')
+
+  assert.deepEqual(outcome, {
+    committed: [1, 2],
+    failed: [{ id: 5, message: '#5 has no iteration to move it from, so it was left as it is.' }, { id: 3, message: new WorkItemNotSavedError().message }],
+    skipped: [4],
+  })
+  assert.deepEqual(calls.slice(0, 2), [
+    {
+      id: 1,
+      changes: { iterationPath: 'P\\S3' },
+      expected: { iterationPath: 'P', assignedTo: ADA, state: 'New', effort: undefined },
+      options: { preconditions: { requireUnchanged: true }, bulk: true },
+    },
+    {
+      id: 2,
+      changes: { iterationPath: 'P\\S3', assignedTo: { id: 'b', displayName: 'Bo', uniqueName: 'bo@example.com', imageUrl: undefined } },
+      expected: { iterationPath: 'P', assignedTo: undefined, state: 'New', effort: undefined },
+      options: { preconditions: { requireUnchanged: true }, bulk: true },
+    },
+  ])
+})

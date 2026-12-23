@@ -6,11 +6,14 @@ import { getItemKey, isEditableWorkItem, type EditableWorkItem } from '../utils/
 /** Where a menu or editor opens: under an element, or at a point such as a right-click. */
 export type EditAnchor = Element | { top: number; left: number }
 
+/** Views that load their own roster and sprints can offer those instead of the board's. */
+export type FieldChoices = Pick<WorkItemEditOptions, 'members' | 'iterations'>
+
 export type WorkItemEditingApi = {
   /** Without the options and toast, so every card isn't drawn again when a tag rule changes or a toast shows. */
   editor: WorkItemEditorActions
   openMenu: (item: EditableWorkItem, anchor: EditAnchor) => void
-  openField: (item: EditableWorkItem, field: EditableWorkItemField, anchor: EditAnchor) => void
+  openField: (item: EditableWorkItem, field: EditableWorkItemField, anchor: EditAnchor, choices?: FieldChoices) => void
   /** Opens the link editor, starting on a link type such as Parent when given one. */
   openLink: (item: EditableWorkItem, anchor: EditAnchor, rel?: string) => void
   /** Whether the item's links can be edited now: a work item, with a PAT that can edit. */

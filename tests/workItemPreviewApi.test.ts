@@ -167,9 +167,9 @@ test('the preview fails when the work item itself cannot be read', async () => {
 
 test('development refresh invalidates preview reads for that team only, or all teams when unspecified', async (t) => {
   let requests = 0
-  t.mock.method(globalThis, 'fetch', async (url: string) => {
+  t.mock.method(globalThis, 'fetch', async (url: URL) => {
     requests++
-    return new Response(JSON.stringify(url.includes('/comments')
+    return new Response(JSON.stringify(url.pathname.endsWith('/comments')
       ? { comments: [] }
       : { id: 42, fields: { 'System.Description': `<p>Read ${requests}</p>` } }),
     { headers: { 'Content-Type': 'application/json' } })

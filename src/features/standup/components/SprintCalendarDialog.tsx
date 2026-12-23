@@ -72,6 +72,8 @@ type Props = {
   team: TeamProfile
   teamOptions: readonly TeamProfile[]
   iterations: TeamIterationOption[]
+  /** "YYYY-MM-DD" day to open on, such as a sprint's first day; defaults to today. */
+  initialDate?: string
 }
 
 type SprintLoadState =
@@ -267,13 +269,14 @@ function DateRangeFields({ range, disabled, onChange }: {
   )
 }
 
-export function SprintCalendarDialog({ onClose, onSaved, queryEngine, team, teamOptions, iterations }: Props) {
+export function SprintCalendarDialog({ onClose, onSaved, queryEngine, team, teamOptions, iterations, initialDate }: Props) {
   const theme = useTheme()
   const fullScreen = useMediaQuery(theme.breakpoints.down('sm'))
   const teamChoiceId = useId()
   const today = useMemo(() => new Date(), [])
-  const [windowStart, setWindowStart] = useState(() => startOfCalendarWeek(today))
-  const [selectedDate, setSelectedDate] = useState(() => formatDateKey(today))
+  const [openDate] = useState(() => (initialDate ? parseDateOnly(initialDate) : null) ?? today)
+  const [windowStart, setWindowStart] = useState(() => startOfCalendarWeek(openDate))
+  const [selectedDate, setSelectedDate] = useState(() => formatDateKey(openDate))
   const [tooltipDate, setTooltipDate] = useState<string | null>(null)
   const [range, setRange] = useState<CalendarRange | null>(null)
   const [action, setAction] = useState<SprintDaysOffChange['action']>('add')

@@ -11,6 +11,7 @@ import { PipelinesPage } from '../pages/PipelinesPage'
 import { TriagePage } from '../pages/TriagePage'
 import { QueriesPage } from '../pages/QueriesPage'
 import { PullRequestsPage } from '../pages/PullRequestsPage'
+import { SprintPlanningPage } from '../pages/SprintPlanningPage'
 import { ContentErrorBoundary } from './ContentErrorBoundary'
 
 type TeamAssignmentsPageProps = ComponentProps<typeof TeamAssignmentsPage>
@@ -30,6 +31,7 @@ type StandupContentProps = {
   pipelinesPageProps: ComponentProps<typeof PipelinesPage>
   queriesPageProps: QueriesPageProps
   pullRequestsPageProps: ComponentProps<typeof PullRequestsPage>
+  sprintPlanningPageProps: ComponentProps<typeof SprintPlanningPage>
 }
 
 function RetainedPage({ active, resetKey, children }: { active: boolean; resetKey: AppView; children: ReactNode }) {
@@ -56,6 +58,7 @@ export function StandupContent({
   pipelinesPageProps,
   queriesPageProps,
   pullRequestsPageProps,
+  sprintPlanningPageProps,
 }: StandupContentProps) {
   return (
     <Box sx={{ flex: 1, minWidth: 0, minHeight: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
@@ -73,6 +76,8 @@ export function StandupContent({
           <MyAssignmentsPage key={myAssignmentsPageProps.selectedTeamId} {...myAssignmentsPageProps} />
         ) : activeView === 'development' ? (
           <TeamAssignmentsPage {...teamAssignmentsPageProps} />
+        ) : activeView === 'sprint-planning' ? (
+          <SprintPlanningPage key={sprintPlanningPageProps.selectedTeamId} {...sprintPlanningPageProps} />
         ) : activeView === 'qa-activity' ? (
           <QualityAssurancePage {...qualityAssurancePageProps} />
         ) : activeView === 'backlog' ? (

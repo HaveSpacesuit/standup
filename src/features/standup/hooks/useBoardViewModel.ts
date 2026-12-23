@@ -236,8 +236,8 @@ export function useBoardViewModel({
     reloadNonce: iterationsReloadNonce,
   })
   // The PR inbox loads its own repository data; do not also load the Development board and its histories. The Inbox
-  // page does the same, reading the data of every team it lists itself.
-  const boardUnused = activeView === 'pull-requests' || activeView === 'inbox'
+  // page does the same, reading the data of every team it lists itself, and so does the Sprint planning page.
+  const boardUnused = activeView === 'pull-requests' || activeView === 'inbox' || activeView === 'sprint-planning'
   const scopedQueryEngine = boardUnused || teamIterationsLoading || teamMetadataIterationsError ? null : dataQueryEngine
 
   const {
@@ -576,7 +576,7 @@ export function useBoardViewModel({
       return
     }
 
-    if (activeView === 'tests' || activeView === 'pipelines' || activeView === 'pull-requests' || activeView === 'inbox') return
+    if (activeView === 'tests' || activeView === 'pipelines' || activeView === 'pull-requests' || activeView === 'inbox' || activeView === 'sprint-planning') return
 
     if (assignmentOptionsByTeam?.[selectedTeam.id]?.includeQaTestersInStandup) {
       adoQueryEngine.clearQualityAssuranceDataCache(selectedTeam.id)
@@ -695,7 +695,7 @@ export function useBoardViewModel({
   useAutoRefresh({
     options: autoRefresh,
     // A close-out reloads once it finishes; a refresh partway through would show half-moved lanes.
-    active: activeView !== 'tests' && activeView !== 'pipelines' && activeView !== 'queries' && activeView !== 'pull-requests' && activeView !== 'inbox' && Boolean(pat && selectedTeam) && (activeView !== 'triage' || (hasTriageRules(triageOptions) && !triageSettings?.error)) && !sprintCloseout.running,
+    active: activeView !== 'tests' && activeView !== 'pipelines' && activeView !== 'queries' && activeView !== 'pull-requests' && activeView !== 'inbox' && activeView !== 'sprint-planning' && Boolean(pat && selectedTeam) && (activeView !== 'triage' || (hasTriageRules(triageOptions) && !triageSettings?.error)) && !sprintCloseout.running,
     scope: `${activeView}:${activeView === 'triage' ? triageScope : selectedTeamId}`,
     syncedAt: activeView === 'triage' ? triageSyncedAt : activeView === 'backlog' ? backlogSyncedAt : activeView === 'qa-activity' ? qaSyncedAt : teamDataSyncedAt,
     isLoading: activeView === 'triage' ? triageLoading : activeView === 'backlog' ? backlogBugsLoading : activeView === 'qa-activity' ? teamIterationsLoading || qaBucketsLoading || qaAttention.loading : isTeamDataLoading,

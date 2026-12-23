@@ -112,6 +112,7 @@ test('the navigation rail leads with the Inbox, then My assignments, and places 
       ['Queries', '#queries'],
       ['Pull requests', '#pull-requests'],
       ['Backlog', '#backlog'],
+      ['Sprint planning', '#sprint-planning'],
       ['Tests', '#tests'],
       ['Pipelines', '#pipelines'],
     ],

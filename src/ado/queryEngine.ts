@@ -72,6 +72,8 @@ import { getTriageQueryOptions, hasTriageRules, parseTriageOptions, type TriageQ
 import { fetchAttentionItems, fetchAttentionItemsByIds } from './workItemsApi'
 import { parseAttentionTags } from '../features/standup/utils/attentionTags'
 import { fetchSavedQuery, fetchSavedQueryLinks, fetchSavedQueryNames, fetchSavedQueryResults, searchSavedQueries } from './savedQueriesApi'
+import { fetchSprintMembershipIds, loadSprintRetrospective } from './sprintRetrospectiveApi'
+import type { RetrospectiveScope, RetrospectiveSprint, SprintRetrospective } from '../features/standup/utils/sprintRetrospective'
 import type { SavedQueryNames, SavedQueryResults, SavedQuerySearchResult, SavedQuerySummary, SavedQueryWorkItemLink } from './savedQueriesApi'
 
 export type { BacklogBug, ClosedBug, CurrentIterationInfo, IterationWindowInfo, SprintDaysOff, SprintDaysOffChange, SprintDaysOffTarget, TeamIterationOption, TeamMember, WorkItemSummary, WorkItemPullRequestSummary, ResolvedWorkItemAssignee, WorkItemUpdate } from './types'
@@ -182,6 +184,7 @@ export class AdoQueryEngine {
   private readonly teamWorkItemsCache = new Map<string, Promise<WorkItemSummary[]>>()
   private readonly doneItemsCache = new Map<string, Promise<WorkItemSummary[]>>()
   private readonly sprintScopeChangesCache = new Map<string, Promise<SprintScopeChanges>>()
+  private readonly sprintRetrospectiveCache = new Map<string, Promise<SprintRetrospective>>()
   private readonly qaRawDataCache = new Map<string, Promise<QualityAssuranceRawData>>()
   private readonly attentionItemsCache = new Map<string, Promise<AttentionItemsResult>>()
   private attentionRevision = 0
@@ -399,6 +402,42 @@ export class AdoQueryEngine {
       // WIQL cannot filter on a state category, so exclude the Bug type's closed states by name.
       const { statesByType } = await this.getProjectWorkItemTypeInfo(team)
       return fetchBacklogBugs(this.client, team, resolveClosedBugStates(statesByType['bug']))
+    }, options?.forceRefresh)
+  }
+
+  /**
+   * Which items were planned, added, completed, carried over, or moved out of a past sprint, from their history.
+   * Closed sprints don't change, so results stay cached until a forced refresh, which also rereads item histories.
+   */
+  async getSprintRetrospective(
+    team: Pick<TeamProfile, 'id' | 'orgName' | 'projectName' | 'areaPath'>,
+    sprint: RetrospectiveSprint,
+    neighbors: { next: RetrospectiveScope['nextSprint']; previous: RetrospectiveScope['previousSprint'] },
+    options?: { includeWorkItemTypes?: string[]; testingStates?: readonly string[]; forceRefresh?: boolean },
+  ): Promise<SprintRetrospective> {
+    const types = [...(options?.includeWorkItemTypes ?? [])].map((type) => type.toLowerCase()).sort()
+    const testingStates = [...(options?.testingStates ?? [])].map((state) => state.trim().toLowerCase()).sort()
+    const { next, previous } = neighbors
+    const cacheKey = `${team.id}:${JSON.stringify([
+      team.areaPath.toLowerCase(), sprint.path.toLowerCase(), sprint.startDate, sprint.finishDate,
+      next?.path.toLowerCase() ?? null, next?.startDate ?? null,
+      previous?.path.toLowerCase() ?? null, previous?.finishDate ?? null,
+      types, testingStates,
+    ])}`
+    return this.getOrLoadCached(this.sprintRetrospectiveCache, cacheKey, async () => {
+      const [ids, statesByType] = await Promise.all([
+        fetchSprintMembershipIds(this.client, team, sprint),
+        this.getProjectWorkItemStatesByType(team),
+      ])
+      if (options?.forceRefresh) this.clearWorkItemUpdatesCache(team, ids)
+      return loadSprintRetrospective(ids, (id) => this.getWorkItemUpdates(team, id), sprint, {
+        areaPath: team.areaPath,
+        workItemTypes: types,
+        statesByType,
+        nextSprint: next,
+        previousSprint: previous,
+        testingStates,
+      })
     }, options?.forceRefresh)
   }
 
@@ -732,7 +771,7 @@ export class AdoQueryEngine {
    * without a reload. When someone else changed one of the fields meanwhile, nothing is saved and the views show their
    * value instead.
    *
-   * @param expected The values the view showed for the changed fields.
+   * @param expected The values the view showed for the changed fields and any other fields required by a preview.
    * @param options.preconditions What else must still hold, such as the item's state; otherwise nothing is saved and
    *   the views show the item as it is now.
    * @param options.bulk The save is one of many in a bulk change; see WorkItemPatch.bulk.

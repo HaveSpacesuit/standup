@@ -23,7 +23,7 @@ export function parseAssignedTo(value: unknown): IdentityRef | undefined {
     const imageUrl = typeof candidate.imageUrl === 'string' ? candidate.imageUrl : undefined
 
     if (id || displayName || uniqueName) {
-      return { id, displayName, uniqueName, imageUrl }
+      return { ...(id ? { id } : {}), displayName, uniqueName, imageUrl }
     }
 
     return undefined
