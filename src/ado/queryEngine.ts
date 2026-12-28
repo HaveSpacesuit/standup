@@ -304,19 +304,19 @@ export class AdoQueryEngine {
     )
   }
 
-  /** Saves one sprint's team or member schedule, then invalidates both calendar and forecast reads. */
+  /** Saves one sprint's team or member schedule. Both save and undo invalidate calendar and forecast reads. */
   async updateSprintDaysOff(
     team: Pick<TeamProfile, 'id' | 'orgName' | 'projectName' | 'teamName' | 'iterationPath'>,
     iteration: Pick<IterationInfo, 'id' | 'startDate' | 'finishDate'>,
     change: SprintDaysOffChange,
-  ): Promise<void> {
-    try {
-      await updateSprintDaysOffRange(this.client, team, iteration, change)
-    } finally {
-      const cacheKey = `${team.id}:${iteration.id ?? ''}`
+  ): Promise<(() => Promise<void>) | null> {
+    const cacheKey = `${team.id}:${iteration.id ?? ''}`
+    const invalidate = () => {
       this.sprintDaysOffCache.delete(cacheKey)
       this.sprintCalendarDaysOffCache.delete(cacheKey)
     }
+    const undo = await updateSprintDaysOffRange(this.client, team, iteration, change).finally(invalidate)
+    return undo && (() => undo().finally(invalidate))
   }
 
   async getTeamMembers(

@@ -30,6 +30,8 @@ after(async () => { await server.close(); dom.window.close() })
 const { Root } = await server.ssrLoadModule('@stratakit/mui')
 const { TeamAssignmentsPage } = await server.ssrLoadModule('/src/features/standup/pages/TeamAssignmentsPage.tsx')
 const { useSprintRecoveryActions } = await server.ssrLoadModule('/src/features/standup/hooks/useSprintRecoveryActions.ts')
+const { WorkItemEditingProvider } = await server.ssrLoadModule('/src/features/standup/components/WorkItemEditing.tsx')
+const { useWorkItemEditor } = await server.ssrLoadModule('/src/features/standup/hooks/useWorkItemEditor.ts')
 const { getSprintRecovery } = await server.ssrLoadModule('/src/features/standup/utils/sprintRecoveryInput.ts')
 type PageProps = ComponentProps<typeof import('../src/features/standup/pages/TeamAssignmentsPage.tsx').TeamAssignmentsPage>
 
@@ -79,7 +81,11 @@ const baseProps: PageProps = {
 
 function Page({ withActions = true, ...overrides }: Partial<PageProps> & { withActions?: boolean }) {
   const actions = useSprintRecoveryActions({ engine: createEngine().engine, team, recovery, sprint: hookSprint, nextSprint, onRefresh: noop })
-  return createElement(TeamAssignmentsPage, { ...baseProps, ...overrides, sprintRecoveryActions: withActions ? actions : undefined })
+  const editor = useWorkItemEditor({
+    engine: null, team, iterations: [], statesByType: {}, projectStates: [], members: [], knownTags: [], effortSuggestions: [], tagRules: [],
+  })
+  return createElement(WorkItemEditingProvider, { editor },
+    createElement(TeamAssignmentsPage, { ...baseProps, ...overrides, sprintRecoveryActions: withActions ? actions : undefined }))
 }
 
 async function setup(t: TestContext, initial: Partial<PageProps> & { withActions?: boolean } = {}) {
@@ -189,7 +195,7 @@ const mobile = { ...baseProps.teamOptions[0], id: 'mobile', teamName: 'Mobile', 
 
 async function openCalendar(
   t: TestContext,
-  save: (change: SprintDaysOffChange, teamId: string, sprintId?: string) => Promise<void>,
+  save: (change: SprintDaysOffChange, teamId: string, sprintId?: string) => Promise<void | (() => Promise<void>)>,
   otherTeams: PageProps['teamOptions'] = [],
   reads: Partial<NonNullable<PageProps['queryEngine']>> = {},
 ) {
@@ -208,7 +214,7 @@ async function openCalendar(
         })),
       }),
       ...reads,
-      updateSprintDaysOff: (profile, sprint, change) => save(change, profile.id, sprint.id),
+      updateSprintDaysOff: async (profile, sprint, change) => await save(change, profile.id, sprint.id) ?? null,
     },
   }
   const { host, render } = await setup(t, props)
@@ -331,6 +337,39 @@ test('a shared sprint ID has independent team writes and retry only replays the 
   await click(submit())
   assert.deepEqual(writes, ['team-1:s1:2026-10-19', 'mobile:s1:2026-10-19', 'mobile:s1:2026-10-19'])
   assert.match(form().textContent!, /Time off added for you on all selected teams/)
+})
+
+test('calendar offers Undo in the dialog and carries only confirmed writes to the toast on close', async (t) => {
+  const undone: string[] = []
+  const { checkbox, submit, button } = await openCalendar(t, async (_, id) => {
+    if (id === mobile.id) throw new Error('Save failed')
+    return async () => { undone.push(id) }
+  }, [mobile])
+  await click(checkbox())
+  await click(submit())
+  assert.ok(button('Undo'), 'Undo is reachable inside the active dialog')
+  const getToast = () => document.querySelector('.MuiSnackbar-root [role="alert"]')!
+  assert.equal(getToast(), null, 'no toast runs behind the modal')
+
+  await click(document.querySelector('[aria-label="Close calendar"]')!)
+  const discard = [...document.querySelectorAll('[role="dialog"] button')].find((candidate) => candidate.textContent === 'Discard')!
+  await click(discard)
+  const toast = getToast()
+  assert.match(toast.textContent!, /Time off added/)
+  await click([...toast.querySelectorAll('button')].find((candidate) => candidate.textContent === 'Undo')!)
+  assert.deepEqual(undone, [team.id])
+  assert.match(getToast().textContent!, /Days-off change undone/)
+})
+
+test('calendar Undo works without closing and does not offer a second undo on close', async (t) => {
+  let undone = 0
+  const { form, submit, button } = await openCalendar(t, async () => async () => { undone++ })
+  await click(submit())
+  await click(button('Undo'))
+  assert.equal(undone, 1)
+  assert.match(form().textContent!, /Days-off change undone/)
+  await click(document.querySelector('[aria-label="Close calendar"]')!)
+  assert.equal(document.querySelector('.MuiSnackbar-root [role="alert"]'), null)
 })
 
 test('a teammate’s range uses each team’s sprint boundaries and own roster ID', async (t) => {

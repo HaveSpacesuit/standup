@@ -254,7 +254,7 @@ test('Backlog-style Attention rows open and save each cell editor without openin
     },
     lockedReason: null, canEdit: () => true, canReload: () => true, isBusy: () => false,
     save: async (item, changes) => { saves.push({ id: item.id, type: item.workItemType, changes }); return true },
-    reload: async () => {}, notify: () => {}, toast: null, dismissToast: () => {},
+    reload: async () => {}, notify: () => {}, notifyUndoable: () => {}, toast: null, dismissToast: () => {},
   }
   const source: WorkItemPreviewSource = {
     key: 'cell-edit-preview',
@@ -313,7 +313,7 @@ test('QA cards offer View, which opens the item’s details to edit in place ins
     },
     lockedReason: null, canEdit: () => true, canReload: () => true, isBusy: () => false,
     save: async (item, changes) => { saves.push({ id: item.id, changes }); return true },
-    reload: async () => {}, notify: () => {}, toast: null, dismissToast: () => {},
+    reload: async () => {}, notify: () => {}, notifyUndoable: () => {}, toast: null, dismissToast: () => {},
   }
   const source: WorkItemPreviewSource = {
     key: 'qa-details',

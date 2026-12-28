@@ -324,7 +324,7 @@ test('work item cards offer View when the page has a preview source, and pull re
   const editor: WorkItemEditor = {
     options: { statesFor: () => [], iterations: [], backlogPath: '', members: [], knownTags: [], effortSuggestions: [], tagRules: [] },
     lockedReason: null, canEdit: () => true, canReload: () => true, isBusy: () => false,
-    save: async () => true, reload: async () => {}, notify: noop, toast: null, dismissToast: noop,
+    save: async () => true, reload: async () => {}, notify: noop, notifyUndoable: noop, toast: null, dismissToast: noop,
   }
   const previewSource: WorkItemPreviewSource = {
     key: 'development', load: async () => { throw new Error('Rendering never loads a preview.') },
@@ -348,7 +348,7 @@ test('work item cards offer View when the page has a preview source, and pull re
   function Page({ source }: { source?: WorkItemPreviewSource }) {
     const quickAssign = useQuickAssign({
       previewSource: source, attentionTags: [], engine, team: props.teamOptions[0], items: [], iterations: [], tagRules: [],
-      scopeKey: 'team', onAssigned: noop, onRefresh: noop,
+      scopeKey: 'team', onAssigned: noop, onRefresh: noop, notifyUndoable: editor.notifyUndoable,
     })
     return createElement(WorkItemEditingProvider, { editor }, createElement(TeamAssignmentsPage, { ...props, ...board, quickAssign }))
   }

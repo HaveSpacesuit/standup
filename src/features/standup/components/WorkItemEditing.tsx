@@ -323,11 +323,11 @@ export function WorkItemEditingProvider({ editor, children }: { editor: WorkItem
   const [open, setOpen] = useState<OpenEditor | null>(null)
 
   // Every card reads this, so it leaves out the options and toast, which only the menu, editors and board drops use.
-  const { lockedReason, canEdit, canReload, isBusy, save, saveLinks, reload, notify } = editor
+  const { lockedReason, canEdit, canReload, isBusy, save, saveLinks, reload, notify, notifyUndoable } = editor
   const canLink = Boolean(editor.links)
   const actions = useMemo<WorkItemEditorActions>(
-    () => ({ lockedReason, canEdit, canReload, isBusy, save, saveLinks, reload, notify }),
-    [lockedReason, canEdit, canReload, isBusy, save, saveLinks, reload, notify],
+    () => ({ lockedReason, canEdit, canReload, isBusy, save, saveLinks, reload, notify, notifyUndoable }),
+    [lockedReason, canEdit, canReload, isBusy, save, saveLinks, reload, notify, notifyUndoable],
   )
   const api = useMemo<WorkItemEditingApi>(() => {
     const openMenu = (item: EditableWorkItem, anchor: EditAnchor) => {

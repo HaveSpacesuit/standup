@@ -277,18 +277,14 @@ export async function fetchSprintDaysOffForCalendar(
   }
 }
 
-/** Preflights and updates one sprint's team or member days off without replacing unrelated capacity data. */
-export async function updateSprintDaysOffRange(
+async function saveDaysOff(
   client: AdoRequestClient,
-  team: Pick<TeamProfile, 'id' | 'orgName' | 'projectName' | 'teamName' | 'iterationPath'>,
+  team: Pick<TeamProfile, 'orgName' | 'projectName' | 'teamName' | 'iterationPath'>,
   iteration: Pick<IterationInfo, 'id' | 'startDate' | 'finishDate'>,
   change: SprintDaysOffChange,
+  target: ReturnType<typeof getTargetDays>,
+  expected: ReadonlySet<string>,
 ): Promise<void> {
-  const before = await fetchRawSprintDaysOff(client, team, iteration)
-  const target = getTargetDays(before, change)
-  const expected = applyDateRangeChange(target.days, change, iteration)
-  if (sameDays(target.days, expected)) return
-
   const request = {
     method: 'PATCH' as const,
     orgName: team.orgName,
@@ -326,4 +322,33 @@ export async function updateSprintDaysOffRange(
   if (writeError) throw new SprintDaysOffNotSavedError()
 
   throw new Error('Azure DevOps returned a different days-off schedule than requested. Refresh the calendar and verify the sprint in Azure DevOps.')
+}
+
+/** Saves one schedule, returning an undo for only the dates this write changed, or null if it changed nothing. */
+export async function updateSprintDaysOffRange(
+  client: AdoRequestClient,
+  team: Pick<TeamProfile, 'id' | 'orgName' | 'projectName' | 'teamName' | 'iterationPath'>,
+  iteration: Pick<IterationInfo, 'id' | 'startDate' | 'finishDate'>,
+  change: SprintDaysOffChange,
+): Promise<(() => Promise<void>) | null> {
+  const before = getTargetDays(await fetchRawSprintDaysOff(client, team, iteration), change)
+  const expected = applyDateRangeChange(before.days, change, iteration)
+  if (sameDays(before.days, expected)) return null
+  await saveDaysOff(client, team, iteration, change, before, expected)
+
+  const adding = change.action === 'add'
+  const affected = adding ? [...expected].filter((day) => !before.days.has(day)) : [...before.days].filter((day) => !expected.has(day))
+  return async () => {
+    const current = getTargetDays(await fetchRawSprintDaysOff(client, team, iteration), change)
+    if (current.path !== before.path || affected.some((day) => current.days.has(day) !== adding)) {
+      throw new Error('The saved days off changed in Azure DevOps. This schedule was not undone.')
+    }
+
+    const restored = new Set(current.days)
+    for (const day of affected) {
+      if (adding) restored.delete(day)
+      else restored.add(day)
+    }
+    await saveDaysOff(client, team, iteration, change, current, restored)
+  }
 }

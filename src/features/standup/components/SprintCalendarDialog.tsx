@@ -38,7 +38,9 @@ import type { AdoQueryEngine, SprintDaysOff, SprintDaysOffChange, SprintDaysOffT
 import type { CurrentUser } from '../../../ado/currentUserApi'
 import { resolveIterationOwnerTeamName, sprintCapacityUrl } from '../../../ado/teamIterationsApi'
 import { getTeamProfileLabel, type TeamProfile } from '../../../appSettings'
+import { toErrorMessage } from '../hooks/queryErrors'
 import { useAdditionalCalendarTeams } from '../hooks/useAdditionalCalendarTeams'
+import type { UndoableWrite } from '../hooks/useWorkItemEditor'
 import { formatDateKey, formatDateLabel, parseDateOnly } from '../utils/dateOnly'
 import { formatSprintDateRange } from '../utils/sprintDates'
 import {
@@ -57,10 +59,12 @@ import {
   type CalendarRange,
   type CalendarSprintSegment,
 } from '../utils/sprintCalendar'
+import { undoSavedChanges } from '../utils/undoSavedChanges'
 import { AdoAvatar } from './AdoAvatar'
 import { visuallyHiddenSx } from './developmentCardDisplay'
 import { getFirstName } from './standupOrder'
 import { TipLines } from './TipLines'
+import { useWorkItemEditing } from './workItemEditingContext'
 
 export type SprintCalendarEngine = Pick<AdoQueryEngine,
   'getTeamMembers' | 'getCurrentUser' | 'getTeamIterations' | 'getSprintDaysOffForCalendar' | 'updateSprintDaysOff'>
@@ -270,6 +274,7 @@ function DateRangeFields({ range, disabled, onChange }: {
 }
 
 export function SprintCalendarDialog({ onClose, onSaved, queryEngine, team, teamOptions, iterations, initialDate }: Props) {
+  const notifyUndoable = useWorkItemEditing()?.editor.notifyUndoable
   const theme = useTheme()
   const fullScreen = useMediaQuery(theme.breakpoints.down('sm'))
   const teamChoiceId = useId()
@@ -288,7 +293,10 @@ export function SprintCalendarDialog({ onClose, onSaved, queryEngine, team, team
   const [saveStates, setSaveStates] = useState<Record<string, SaveState>>({})
   const [dirty, setDirty] = useState(false)
   const [discardPrompt, setDiscardPrompt] = useState(false)
-  const [busy, setBusy] = useState(false)
+  const [operation, setOperation] = useState<'save' | 'undo' | null>(null)
+  const [lastSave, setLastSave] = useState<UndoableWrite | null>(null)
+  const [undoFeedback, setUndoFeedback] = useState<{ severity: 'success' | 'error'; message: string } | null>(null)
+  const busy = operation !== null
   const dayButtons = useRef(new Map<string, HTMLButtonElement>())
   const lastRefresh = useRef(new Map<string, number>())
   const days = useMemo(() => getCalendarDays(windowStart, 28), [windowStart])
@@ -354,8 +362,10 @@ export function SprintCalendarDialog({ onClose, onSaved, queryEngine, team, team
   const canSave = Boolean(target && !rangeError && ready && !missingCapacity
     && pending.length && !busy && !saved)
   const isTeam = target?.kind === 'team'
+  const savedMessage = `Time off ${action === 'add' ? 'added' : 'removed'} for ${isTeam ? 'the whole team' : recipientKey === 'me' ? 'you' : recipient?.label}${multiTeam ? ' on all selected teams' : ''}.`
 
   function submitLabel() {
+    if (operation === 'undo') return 'Undoing…'
     if (busy) return 'Saving…'
     if (failed.length) return failed.length === 1 ? `Retry ${failed[0].label}` : 'Retry failed sprints'
     if (multiTeam) {
@@ -480,15 +490,38 @@ export function SprintCalendarDialog({ onClose, onSaved, queryEngine, team, team
       setDiscardPrompt(true)
       return
     }
+    closeCalendar()
+  }
+
+  function closeCalendar() {
     onClose()
+    if (lastSave) notifyUndoable?.(lastSave)
+  }
+
+  async function undoLatestSave() {
+    if (busy || !lastSave) return
+    setOperation('undo')
+    setLastSave(null)
+    try {
+      await lastSave.undo()
+      setUndoFeedback({ severity: 'success', message: lastSave.undoneMessage })
+    } catch (error) {
+      setUndoFeedback({ severity: 'error', message: toErrorMessage(error, 'The days-off change could not be undone.') })
+    } finally {
+      setSaveStates({})
+      setRefreshNonce((value) => value + 1)
+      setOperation(null)
+    }
   }
 
   async function saveDaysOff() {
     if (!canSave || !target) return
-    setBusy(true)
+    setOperation('save')
+    setUndoFeedback(null)
     let savedCount = 0
+    const changes: Array<{ label: string; undo: () => Promise<void> }> = []
 
-    for (const { team, target, key, segment } of pending) {
+    for (const { team, target, key, segment, label } of pending) {
       setSaveStates((previous) => ({ ...previous, [key]: { status: 'saving' } }))
       const change: SprintDaysOffChange = {
         target,
@@ -497,7 +530,8 @@ export function SprintCalendarDialog({ onClose, onSaved, queryEngine, team, team
         finishDate: segment.finishDate,
       }
       try {
-        await queryEngine.updateSprintDaysOff(team, segment.iteration, change)
+        const undo = await queryEngine.updateSprintDaysOff(team, segment.iteration, change)
+        if (undo) changes.push({ label, undo })
         setSaveStates((previous) => ({ ...previous, [key]: { status: 'saved' } }))
         savedCount++
       } catch (error) {
@@ -511,8 +545,17 @@ export function SprintCalendarDialog({ onClose, onSaved, queryEngine, team, team
       }
     }
 
-    setBusy(false)
+    setOperation(null)
     setDirty(savedCount !== pending.length)
+    if (changes.length) {
+      setLastSave({
+        message: savedCount === pending.length && !failed.length
+          ? savedMessage
+          : `Time off ${action === 'add' ? 'added' : 'removed'} for ${changes.map(({ label }) => label).join(', ')}.`,
+        undo: () => undoSavedChanges(changes).finally(onSaved),
+        undoneMessage: 'Days-off change undone.',
+      })
+    }
     if (savedCount > 0) {
       setRefreshNonce((value) => value + 1)
       onSaved()
@@ -1031,10 +1074,16 @@ export function SprintCalendarDialog({ onClose, onSaved, queryEngine, team, team
                     {failed.map(({ label, key, progress }) => progress?.status === 'error' ? (
                       <Alert key={key} severity="error" role="alert">{label}: {progress.message}</Alert>
                     ) : null)}
-                    {saved ? (
-                      <Alert severity="success" role="status">
-                        Time off {action === 'add' ? 'added' : 'removed'} for {isTeam ? 'the whole team' : recipientKey === 'me' ? 'you' : recipient?.label}{multiTeam ? ' on all selected teams' : ''}.
+                    {undoFeedback ? (
+                      <Alert severity={undoFeedback.severity} role={undoFeedback.severity === 'error' ? 'alert' : 'status'}>{undoFeedback.message}</Alert>
+                    ) : null}
+                    {lastSave ? (
+                      <Alert severity="success" role="status" action={<Button type="button" size="small" disabled={busy} onClick={undoLatestSave}>Undo</Button>}>
+                        {lastSave.message}
                       </Alert>
+                    ) : null}
+                    {saved ? (
+                      lastSave ? null : <Alert severity="success" role="status">{savedMessage}</Alert>
                     ) : (
                       <>
                         {renderEditStatus()}
@@ -1068,7 +1117,7 @@ export function SprintCalendarDialog({ onClose, onSaved, queryEngine, team, team
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setDiscardPrompt(false)}>Keep editing</Button>
-          <Button color="error" onClick={() => { setDiscardPrompt(false); setDirty(false); onClose() }}>Discard</Button>
+          <Button color="error" onClick={closeCalendar}>Discard</Button>
         </DialogActions>
       </Dialog>
     </>

@@ -45,6 +45,12 @@ export type WorkItemEditToast = {
   action?: { label: string; run: () => void }
 }
 
+export type UndoableWrite = {
+  message: string
+  undo: () => Promise<void>
+  undoneMessage: string
+}
+
 /** Items the link editor suggests together, such as the open Features under the team's area path. */
 export type WorkItemLinkSuggestions = { label: string; items: WorkItemLinkTarget[] }
 
@@ -109,10 +115,11 @@ export type WorkItemEditor = {
   dismissToast: () => void
   /** Shows a passing note, such as a warning about why a card can't be dropped where it was released. */
   notify: (message: string, tone?: WorkItemEditToast['tone']) => void
+  notifyUndoable: (write: UndoableWrite) => void
 }
 
 /** What cards and rows use to edit their item. Their methods keep their identity while the options and toast change. */
-export type WorkItemEditorActions = Pick<WorkItemEditor, 'lockedReason' | 'canEdit' | 'canReload' | 'isBusy' | 'save' | 'saveLinks' | 'reload' | 'notify'>
+export type WorkItemEditorActions = Pick<WorkItemEditor, 'lockedReason' | 'canEdit' | 'canReload' | 'isBusy' | 'save' | 'saveLinks' | 'reload' | 'notify' | 'notifyUndoable'>
 
 type EditorScope = { engine: AdoQueryEngine | null; orgName: string; projectName: string }
 
@@ -343,6 +350,19 @@ export function useWorkItemEditor({
   }, [engine, orgName, projectName, teamId, areaPath, parentSuggestions])
   const dismissToast = useCallback(() => setState((previous) => ({ ...previous, toast: null })), [])
   const notify = useCallback((message: string, tone: WorkItemEditToast['tone'] = 'info') => showToast({ tone, message }), [showToast])
+  const notifyUndoable = useCallback(({ message, undo, undoneMessage }: UndoableWrite) => {
+    if (activeScope.current !== scope) return
+    const run = async () => {
+      if (activeScope.current !== scope) return
+      try {
+        await undo()
+        if (activeScope.current === scope) showToast({ tone: 'success', message: undoneMessage })
+      } catch (error) {
+        if (activeScope.current === scope) showToast({ tone: 'error', message: toErrorMessage(error, 'The change could not be undone.') })
+      }
+    }
+    showToast({ tone: 'success', message, undo: () => void run() })
+  }, [scope, showToast])
   return useMemo<WorkItemEditor>(() => ({
     options,
     lockedReason,
@@ -356,5 +376,6 @@ export function useWorkItemEditor({
     toast,
     dismissToast,
     notify,
-  }), [options, lockedReason, canEdit, canReload, isBusy, save, saveLinks, links, reload, toast, dismissToast, notify])
+    notifyUndoable,
+  }), [options, lockedReason, canEdit, canReload, isBusy, save, saveLinks, links, reload, toast, dismissToast, notify, notifyUndoable])
 }

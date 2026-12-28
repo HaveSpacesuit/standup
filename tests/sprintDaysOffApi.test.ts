@@ -57,7 +57,7 @@ function createWriteClient() {
     },
     requestPage: async () => { throw new Error('Unexpected paginated request') },
   }
-  return { client, requests, capacities }
+  return { client, requests, capacities, teamDaysOff }
 }
 
 const member = (name: string, daysOff: Array<{ start: string; end: string }>, extra: Record<string, unknown> = {}) => ({
@@ -196,18 +196,18 @@ test('calendar reads reject malformed days-off data instead of treating it as em
   await assert.rejects(() => fetchSprintDaysOffForCalendar(client, team, iteration), /invalid start date/)
 })
 
-test('member updates preserve existing days off and activities, then confirm the write', async () => {
+test('undoing added member days preserves overlapping dates, unrelated edits and the latest activities', async () => {
   const { client, requests, capacities } = createWriteClient()
   const activitiesBefore = capacities.teamMembers[0].activities
 
-  await updateSprintDaysOffRange(
+  const undo = await updateSprintDaysOffRange(
     client,
     { ...team, id: 'team-guid' },
     iteration,
     {
       target: { kind: 'member', memberId: 'Alex-id' },
       action: 'add',
-      startDate: '2026-10-22',
+      startDate: '2026-10-20',
       finishDate: '2026-10-22',
     },
   )
@@ -217,9 +217,19 @@ test('member updates preserve existing days off and activities, then confirm the
   assert.equal(patch.path.endsWith('/capacities/Alex-id'), true)
   assert.deepEqual((patch.body as { activities: unknown[] }).activities, activitiesBefore)
   assert.deepEqual(capacities.teamMembers[0].daysOff, [
-    { start: '2026-10-20T00:00:00Z', end: '2026-10-20T00:00:00Z' },
-    { start: '2026-10-22T00:00:00Z', end: '2026-10-22T00:00:00Z' },
+    { start: '2026-10-20T00:00:00Z', end: '2026-10-22T00:00:00Z' },
   ])
+  assert.ok(undo)
+  capacities.teamMembers[0].daysOff.push({ start: '2026-10-26', end: '2026-10-26' })
+  capacities.teamMembers[0].activities = [{ capacityPerDay: 4, name: 'Development' }]
+  await undo()
+  assert.deepEqual(capacities.teamMembers[0].daysOff, [
+    { start: '2026-10-20T00:00:00Z', end: '2026-10-20T00:00:00Z' },
+    { start: '2026-10-26T00:00:00Z', end: '2026-10-26T00:00:00Z' },
+  ])
+  assert.deepEqual(requests.findLast((request) => request.method === 'PATCH')?.body, {
+    activities: capacities.teamMembers[0].activities, daysOff: capacities.teamMembers[0].daysOff,
+  })
 })
 
 test('a Friday through Monday edit only changes the two weekdays in the preview', async () => {
@@ -239,7 +249,26 @@ test('a Friday through Monday edit only changes the two weekdays in the preview'
     { start: '2026-10-26T00:00:00Z', end: '2026-10-26T00:00:00Z' },
   ])
 
-  person.daysOff = [{ start: '2026-10-23', end: '2026-10-26' }]
-  await updateSprintDaysOffRange(client, profile, iteration, { ...change, action: 'remove' })
+  person.daysOff = [{ start: '2026-10-23', end: '2026-10-25' }]
+  const undo = await updateSprintDaysOffRange(client, profile, iteration, { ...change, action: 'remove' })
   assert.deepEqual(person.daysOff, [{ start: '2026-10-24T00:00:00Z', end: '2026-10-25T00:00:00Z' }])
+  assert.ok(undo)
+  await undo()
+  assert.deepEqual(person.daysOff, [{ start: '2026-10-23T00:00:00Z', end: '2026-10-25T00:00:00Z' }], 'undo must not add Monday, which was never removed')
+})
+
+test('no-op days off do not produce undo, and a conflicting undo does not patch the schedule', async () => {
+  const { client, requests, teamDaysOff } = createWriteClient()
+  const profile = { ...team, id: 'team-guid' }
+  const change = {
+    target: { kind: 'team' }, action: 'add',
+    startDate: '2026-10-28', finishDate: '2026-10-28',
+  } as const
+  assert.equal(await updateSprintDaysOffRange(client, profile, iteration, change), null)
+  assert.equal(requests.filter(({ method }) => method === 'PATCH').length, 0)
+  const undo = await updateSprintDaysOffRange(client, profile, iteration, { ...change, finishDate: '2026-10-30' })
+  assert.ok(undo)
+  teamDaysOff.daysOff = [{ start: '2026-10-28', end: '2026-10-29' }]
+  await assert.rejects(undo, /days off changed.*was not undone/)
+  assert.equal(requests.filter(({ method }) => method === 'PATCH').length, 1)
 })

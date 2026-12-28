@@ -8,6 +8,7 @@ import { workItemUrlFor } from '../../../ado/workItemPatch'
 import { getQuickAssignGroups, groupQuickAssignDependencies, isQuickAssignable } from '../utils/quickAssign'
 import type { QuickAssignAdvice } from '../utils/quickAssignAdvice'
 import { toErrorMessage } from './queryErrors'
+import type { WorkItemEditor } from './useWorkItemEditor'
 import type { WorkItemPreviewSource } from './useWorkItemPreview'
 
 export type QuickAssignController = {
@@ -22,15 +23,13 @@ export type QuickAssignController = {
   error: string | null
   dependenciesLoading: boolean
   dependencyWarning: string | null
-  /** The last assignment; the picker closes on success, so the developer's cell announces it. */
-  success: { developer: IdentityRef; message: string } | null
   open: (developer: IdentityRef) => void
   close: () => void
   assign: (id: number) => Promise<void>
 }
 
 export function useQuickAssign({
-  engine, team, items, iterations, tagRules, scopeKey, onAssigned, onRefresh, attentionTags, previewSource, advise,
+  engine, team, items, iterations, tagRules, scopeKey, onAssigned, onRefresh, notifyUndoable, attentionTags, previewSource, advise,
 }: {
   engine: AdoQueryEngine | null
   team: TeamProfile
@@ -40,6 +39,7 @@ export function useQuickAssign({
   scopeKey: string
   onAssigned: (item: WorkItemSummary) => void
   onRefresh: () => void
+  notifyUndoable: WorkItemEditor['notifyUndoable']
   attentionTags?: readonly string[]
   previewSource?: WorkItemPreviewSource | null
   advise?: QuickAssignController['advise']
@@ -50,10 +50,9 @@ export function useQuickAssign({
   const pending = useRef(false)
   const [state, setState] = useState({
     scope, developer: null as IdentityRef | null, busy: false, error: null as string | null,
-    success: null as QuickAssignController['success'],
   })
-  if (state.scope !== scope) setState({ scope, developer: null, busy: false, error: null, success: null })
-  const current = state.scope === scope ? state : { developer: null, busy: false, error: null, success: null }
+  if (state.scope !== scope) setState({ scope, developer: null, busy: false, error: null })
+  const current = state.scope === scope ? state : { developer: null, busy: false, error: null }
   const baseGroups = useMemo(() => getQuickAssignGroups(items, iterations, tagRules), [items, iterations, tagRules])
   const developer = current.developer
   const request = useMemo(() => ({ scope, developer, baseGroups }), [scope, developer, baseGroups])
@@ -91,27 +90,31 @@ export function useQuickAssign({
     dependenciesLoading,
     dependencyWarning: checked?.warning ?? null,
     open: (developer) => {
-      if (!pending.current) setState({ scope, developer, busy: false, error: null, success: null })
+      if (!pending.current) setState({ scope, developer, busy: false, error: null })
     },
     close: () => {
-      if (!pending.current) setState({ scope, developer: null, busy: false, error: null, success: null })
+      if (!pending.current) setState({ scope, developer: null, busy: false, error: null })
     },
     assign: async (id) => {
       if (pending.current || dependenciesLoading) return
       const item = items.find((candidate) => candidate.id === id)
       const developer = current.developer
       if (!engine || !developer || !item || !isQuickAssignable(item, tagRules)) {
-        setState((previous) => ({ ...previous, error: 'This item is no longer available. Refresh and choose again.', success: null }))
+        setState((previous) => ({ ...previous, error: 'This item is no longer available. Refresh and choose again.' }))
         return
       }
       pending.current = true
-      setState((previous) => ({ ...previous, busy: true, error: null, success: null }))
+      setState((previous) => ({ ...previous, busy: true, error: null }))
       try {
         const updated = await engine.assignWorkItem(team, item, developer, tagRules)
         if (activeScope.current !== scope) return
         onAssigned(updated)
-        const message = `#${id} assigned to ${developer.displayName ?? developer.uniqueName}.`
-        setState((previous) => ({ ...previous, developer: null, busy: false, success: { developer, message } }))
+        setState((previous) => ({ ...previous, developer: null, busy: false }))
+        notifyUndoable({
+          message: `#${id} assigned to ${developer.displayName ?? developer.uniqueName}.`,
+          undo: async () => { await engine.updateWorkItem(team, id, { assignedTo: null }, { assignedTo: developer }) },
+          undoneMessage: `#${id}: assignment undone.`,
+        })
       } catch (error) {
         if (activeScope.current !== scope) return
         setState((previous) => ({ ...previous, error: toErrorMessage(error, 'Assignment could not be confirmed. Refresh before trying again.') }))

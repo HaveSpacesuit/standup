@@ -377,6 +377,8 @@ each affected sprint's Azure DevOps capacity. If they're missing, follow the lin
 to that team's sprint, update capacity in Azure DevOps, then choose **Recheck** in the calendar.
 The calendar writes nothing until you confirm with the Add or Remove button below the preview.
 If a save fails, retry just the failed teams and sprints without resubmitting successful changes.
+**Undo** reverses only the dates changed by the latest save. It's available in the calendar and
+in the confirmation toast after closing it.
 
 The forecast tag shows the share of today's scope projected to be Done at sprint end: "On track"
 at 90% or more, "At risk" below 70%, and just the percentage in between. Hover or focus it for a
@@ -944,9 +946,12 @@ picks among the current and next two sprints.
   estimated kickoff plan that was done by the next sprint's first day, counting each item at its kickoff
   estimate; the rest is **Flexible room** for work that comes up. **Why this recommendation?** shows each
   sprint's share and the arithmetic.
-- **Scheduled** is the effort of the planned sprint's open work. **Refresh scheduled work** (or the
-  toolbar refresh, which also rereads days off) rereads scheduled work and any current-sprint projection
-  together and shows the change in scheduled effort since the last check.
+- **Scheduled** is the effort of the planned sprint's open work. If it exceeds the recommended
+  commitment, the legend splits the scheduled total into **Within commitment** and **Above commitment**.
+  The solid line marks the recommendation. If the plan extends past **Expected delivery**, a dashed
+  line marks that threshold unless it coincides with the recommendation.
+  **Refresh scheduled work** rereads scheduled work and the current-sprint projection together and
+  shows the change in scheduled effort since the last check. The toolbar refresh also rereads days off.
   Open **Scheduled** or **Unassigned and others** and select an assignee, effort estimate or sprint to
   edit it in Azure DevOps. Changes save immediately, update the plan and can be undone.
   If either the team or personal days off can't be verified, a warning lists the affected sprints.
@@ -988,7 +993,8 @@ picks among the current and next two sprints.
   or **Keep current assignments** to check only the team gap and skip bugs assigned to excluded
   developers. Untick any to skip. Confirming **Add N bugs** moves each selected bug into the sprint in
   Azure DevOps with the assignment shown. A bug is skipped if its sprint, assignee, state, or effort
-  changed since the list was read.
+  changed since the list was read. The confirmation toast offers **Undo** for the bugs that were
+  moved, restoring their previous sprint and any assignment changed by the move.
 - An insight card flags a latest sprint where additions and carry-over both ran above the baseline
   medians (work may need splitting or handing off sooner), or where an unusual share of delivered effort
   came from additions (the kickoff plan may have been light). Select a labelled pair of bars to open
@@ -1294,7 +1300,7 @@ Rows use the cards' type icons, bold IDs, and numeric effort badges, without
 dates or value scores. Matching team Attention tags appear as badges on already-eligible rows;
 they do not add candidates, change ordering, or relax assignment rules. Assignment changes only Assigned To:
 state and sprint stay unchanged. After a successful assignment the picker closes, focus returns to
-**Quick assign**, and screen readers announce the assignment; reopen it to assign another item.
+**Quick assign**, and a confirmation toast offers **Undo**; reopen the picker to assign another item.
 For more context, use a row's **Preview** button. It opens the details dialog described under
 [Editing work items](#editing-work-items), which shows the item's fields over the description or
 repro steps and other populated text fields, followed by attachments, recent comments, and links.

@@ -29,6 +29,7 @@ import type { TeamIterationOption, TeamMember, WorkItemSummary } from '../../../
 import { workItemUrlFor } from '../../../ado/workItemPatch'
 import type { TeamProfile } from '../../../appSettings'
 import { toErrorMessage } from '../hooks/queryErrors'
+import type { UndoableWrite } from '../hooks/useWorkItemEditor'
 import { rankBacklogBugs, type RankedBacklogBug } from '../utils/backlogValue'
 import { commitBugsToSprint } from '../utils/sprintCommitmentWrites'
 import {
@@ -416,12 +417,13 @@ export function FillCommitmentDialog({ queryEngine, team, iterations, target, pl
   /** Called after at least one bug was moved, so the plan rereads the sprint. */
   onCommitted: () => void
 }) {
+  const notifyUndoable = useWorkItemEditing()?.editor.notifyUndoable
   const ownerLabelId = useId()
   const [bugs, setBugs] = useState<{ status: 'loading' } | { status: 'ready'; value: RankedBacklogBug[] } | { status: 'error'; message: string }>({ status: 'loading' })
   const [ownerKey, setOwnerKey] = useState('balance')
   const [skipped, setSkipped] = useState<ReadonlySet<number>>(new Set())
   const [saving, setSaving] = useState(false)
-  const [problems, setProblems] = useState<string[]>([])
+  const [partial, setPartial] = useState<{ problems: string[]; confirmation: UndoableWrite | null } | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -442,7 +444,6 @@ export function FillCommitmentDialog({ queryEngine, team, iterations, target, pl
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [bugs, plan, ownerKey, owners, skipped, memberFor],
   )
-  const done = problems.length > 0
 
   const toggle = (id: number, checked: boolean) => setSkipped((current) => {
     const next = new Set(current)
@@ -457,17 +458,28 @@ export function FillCommitmentDialog({ queryEngine, team, iterations, target, pl
     setError(null)
     try {
       const outcome = await commitBugsToSprint(queryEngine, team, fill.picks.map(({ bug, owner: pickOwner }) => ({ bug, owner: pickOwner })), target.path)
-      if (outcome.committed.length) {
+      const refresh = () => {
         queryEngine.clearBacklogDataCache(team.id)
         onCommitted()
+      }
+      let confirmation: UndoableWrite | null = null
+      if (outcome.committed.length) {
+        refresh()
+        const count = plural(outcome.committed.length, 'bug')
+        confirmation = {
+          message: `Added ${count} to ${target.name}.`,
+          undo: () => outcome.undo().finally(refresh),
+          undoneMessage: `Undid adding ${count} to ${target.name}.`,
+        }
       }
       const unsaved = outcome.failed.map(({ id, message }) => message.includes(`#${id}`) ? message : `#${id}: ${message}`)
       if (outcome.skipped.length) unsaved.push(`Not tried because Azure DevOps refused a change: ${outcome.skipped.map((id) => `#${id}`).join(', ')}.`)
       if (!unsaved.length) {
         onClose()
+        if (confirmation) notifyUndoable?.(confirmation)
         return
       }
-      setProblems([`${outcome.committed.length} of ${plural(fill.picks.length, 'bug')} added to ${target.name}.`, ...unsaved])
+      setPartial({ problems: [`${outcome.committed.length} of ${plural(fill.picks.length, 'bug')} added to ${target.name}.`, ...unsaved], confirmation })
     } catch (reason) {
       setError(toErrorMessage(reason, 'The bugs could not be added.'))
     } finally {
@@ -475,14 +487,18 @@ export function FillCommitmentDialog({ queryEngine, team, iterations, target, pl
     }
   }
 
-  if (done) {
+  if (partial) {
+    const closeResult = () => {
+      onClose()
+      if (partial.confirmation) notifyUndoable?.(partial.confirmation)
+    }
     return (
-      <Dialog open onClose={onClose} fullWidth maxWidth="sm">
+      <Dialog open onClose={closeResult} fullWidth maxWidth="sm">
         <DialogTitle>Some bugs couldn&apos;t be added</DialogTitle>
         <DialogContent>
-          <Alert severity="warning" role="alert">{problems.map((problem) => <div key={problem}>{problem}</div>)}</Alert>
+          <Alert severity="warning" role="alert">{partial.problems.map((problem) => <div key={problem}>{problem}</div>)}</Alert>
         </DialogContent>
-        <DialogActions><Button onClick={onClose}>Close</Button></DialogActions>
+        <DialogActions><Button onClick={closeResult}>Close</Button></DialogActions>
       </Dialog>
     )
   }

@@ -60,6 +60,7 @@ type Props = {
 const cardSx: SxProps<Theme> = { border: 1, borderColor: 'divider', borderRadius: 1, p: 2, display: 'grid', gap: 1.5, alignContent: 'start' }
 const swatchSx = (background: string): SxProps<Theme> => ({ display: 'inline-block', width: 10, height: 10, borderRadius: 0.25, background, flex: '0 0 auto' })
 const legendItemSx: SxProps<Theme> = { display: 'inline-flex', alignItems: 'center', gap: 0.75, whiteSpace: 'nowrap' }
+const deliveryMarkerSx = { borderLeft: '2px dashed var(--stratakit-color-text-neutral-primary)', bgcolor: 'var(--stratakit-color-bg-page-base)' }
 
 const STATUS_TEXT_COLOR: Partial<Record<WorkloadStatus, string>> = {
   above: 'var(--stratakit-color-text-attention-base)',
@@ -76,12 +77,13 @@ function describeRefresh(scheduled: ScheduledWork, load: number): string {
   return `Checked again ${time} · ${delta > 0 ? '+' : '−'}${formatPoints(Math.abs(delta))} points since last check`
 }
 
-function CommitmentMeter({ plan }: { plan: SprintPlan }) {
+function CommitmentMeter({ plan, showDeliveryMarker }: { plan: SprintPlan; showDeliveryMarker: boolean }) {
   const { load, reserve, goal, capacity, flexible, gap } = plan
   const scale = Math.max(load + reserve, capacity, goal, 1)
   const at = (value: number) => `${Math.min(100, value / scale * 100)}%`
   const projection = reserve ? ` ${formatPoints(reserve)} points of projected carry-over;` : ''
-  const label = `${formatPoints(load)} points scheduled;${projection} recommended commitment ${goal} points; ${gap >= 0
+  const excess = load > goal ? `, including ${formatPoints(load - goal)} above the recommended commitment` : ''
+  const label = `${formatPoints(load)} points scheduled${excess};${projection} recommended commitment ${goal} points; ${gap >= 0
     ? `${formatPoints(gap)} points left to plan`
     : `${formatPoints(-gap)} points over`}; ${formatPoints(flexible)} points of flexible room; expected delivery ${formatPoints(capacity)} points.`
   return (
@@ -91,6 +93,7 @@ function CommitmentMeter({ plan }: { plan: SprintPlan }) {
       {load > goal ? <Box sx={{ position: 'absolute', insetBlock: 0, left: at(goal), width: at(load - goal), bgcolor: PLANNING_COLORS.over }} /> : null}
       {reserve > 0 ? <Box sx={{ position: 'absolute', insetBlock: 0, left: at(load), width: at(reserve), background: PLANNING_COLORS.projected }} /> : null}
       <Box sx={{ position: 'absolute', insetBlock: 0, left: at(goal), width: 2, ml: '-1px', bgcolor: 'var(--stratakit-color-text-neutral-primary)' }} />
+      {showDeliveryMarker ? <Box sx={{ ...deliveryMarkerSx, position: 'absolute', insetBlock: 0, left: at(capacity), ml: '-1px' }} /> : null}
     </Box>
   )
 }
@@ -103,6 +106,7 @@ function Summary({ plan, summary, scheduledPending, onFill, onShowWork, onExplai
   const { gap, load, goal, capacity, flexible, commitmentRate, unestimated, reserve, carryOver } = plan
   const projection = carryOver?.status === 'ready' ? carryOver : null
   const over = gap < 0
+  const showDeliveryMarker = capacity > goal && load + reserve > capacity
   if (!plan.rows.some((row) => row.forecast !== null)) {
     const noParticipants = !plan.rows.length && plan.excluded.size > 0
     return (
@@ -137,12 +141,25 @@ function Summary({ plan, summary, scheduledPending, onFill, onShowWork, onExplai
           ? <Button variant="outlined" onClick={() => onShowWork({ kind: 'all' })}>Review scheduled work</Button>
           : gap > 0 && onFill ? <Button variant="contained" onClick={onFill} disabled={scheduledPending}>Fill from backlog</Button> : null}
       </Box>
-      <CommitmentMeter plan={plan} />
+      <CommitmentMeter plan={plan} showDeliveryMarker={showDeliveryMarker} />
       <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', columnGap: 2, rowGap: 0.75 }}>
         <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', columnGap: 2, rowGap: 0.5, typography: 'body-sm' }}>
           <LegendButton onClick={() => onShowWork({ kind: 'all' })}>
-            <Box component="span" sx={swatchSx(PLANNING_COLORS.scheduled)} />Scheduled <b>{formatPoints(load)}</b>
+            {load <= goal ? <Box component="span" sx={swatchSx(PLANNING_COLORS.scheduled)} /> : null}
+            Scheduled <b>{formatPoints(load)}</b>
           </LegendButton>
+          {load > goal ? (
+            <>
+              {goal > 0 ? (
+                <Box component="span" sx={legendItemSx}>
+                  <Box component="span" sx={swatchSx(PLANNING_COLORS.scheduled)} />Within commitment <b>{formatPoints(goal)}</b>
+                </Box>
+              ) : null}
+              <Box component="span" sx={legendItemSx}>
+                <Box component="span" sx={swatchSx(PLANNING_COLORS.over)} />Above commitment <b>{formatPoints(load - goal)}</b>
+              </Box>
+            </>
+          ) : null}
           {projection ? (
             <LegendButton onClick={onExplain}>
               <Box component="span" sx={swatchSx(PLANNING_COLORS.projected)} />Projected carry-over <b>{formatPoints(reserve)}</b>
@@ -154,7 +171,10 @@ function Summary({ plan, summary, scheduledPending, onFill, onShowWork, onExplai
           <Box component="span" sx={legendItemSx}>
             <Box component="span" sx={swatchSx(PLANNING_COLORS.flexible)} />Flexible room <b>{formatPoints(flexible)}</b>
           </Box>
-          <LegendButton onClick={onExplain}>Expected delivery <b>{formatPoints(capacity)}</b></LegendButton>
+          <LegendButton onClick={onExplain}>
+            {showDeliveryMarker ? <Box component="span" sx={{ ...deliveryMarkerSx, height: 12 }} /> : null}
+            Expected delivery <b>{formatPoints(capacity)}</b>
+          </LegendButton>
         </Box>
         <Link component="button" type="button" onClick={onExplain} sx={{ typography: 'body-sm' }}>Why this recommendation?</Link>
       </Box>

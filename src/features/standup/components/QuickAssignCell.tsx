@@ -57,7 +57,6 @@ export function QuickAssignCell({ developer, memberKey, controller }: { develope
       ? [] : allItems.find((item) => item.id === id) ?? [])
     : []
   const previewItem = open && controller.previewSource ? preview : null
-  const announcement = controller.success && isSameDeveloper(developer, controller.success.developer) ? controller.success.message : ''
 
   useEffect(() => {
     setSelected(null)
@@ -138,7 +137,6 @@ export function QuickAssignCell({ developer, memberKey, controller }: { develope
   return (
     <Box sx={{ mt: 'auto', pt: 0.5 }}>
       {/* Stays mounted so the assignment is announced after the picker closes. */}
-      <Box role="status" sx={visuallyHiddenSx}>{announcement}</Box>
       <Button
         ref={trigger}
         className="quick-assign-trigger"

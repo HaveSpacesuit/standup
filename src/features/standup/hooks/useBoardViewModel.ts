@@ -598,20 +598,6 @@ export function useBoardViewModel({
     setDevelopmentReloadNonce((current) => current + 1)
   }
   const onRefresh = () => refreshCurrentView(true)
-  const quickAssign = useQuickAssign({
-    attentionTags,
-    previewSource: quickAssignPreview,
-    engine: scopedQueryEngine,
-    team: effectiveTeam,
-    items: boardItems,
-    iterations: teamIterations,
-    tagRules: boardTagRules,
-    scopeKey: JSON.stringify([selectedAssignmentIterationPaths, selectedAssignmentWorkItemTypes, useDefaultAssignmentIterationWindow]),
-    // The engine already wrote the assignment into its cached lists, so the board updates in place without a reload.
-    onAssigned: updateWorkItem,
-    onRefresh: () => refreshCurrentView(false),
-    advise: sprintRecovery ? (memberKey) => getQuickAssignAdvice(sprintRecovery, memberKey) : undefined,
-  })
   const sprintCloseout = useSprintCloseout({
     engine: scopedQueryEngine,
     team: effectiveTeam,
@@ -661,6 +647,21 @@ export function useBoardViewModel({
     effortSuggestions,
     tagRules: boardTagRules,
     parentSuggestions,
+  })
+  const quickAssign = useQuickAssign({
+    attentionTags,
+    previewSource: quickAssignPreview,
+    engine: scopedQueryEngine,
+    team: effectiveTeam,
+    items: boardItems,
+    iterations: teamIterations,
+    tagRules: boardTagRules,
+    scopeKey: JSON.stringify([selectedAssignmentIterationPaths, selectedAssignmentWorkItemTypes, useDefaultAssignmentIterationWindow]),
+    // The engine already wrote the assignment into its cached lists, so the board updates in place without a reload.
+    onAssigned: updateWorkItem,
+    onRefresh: () => refreshCurrentView(false),
+    notifyUndoable: workItemEditor.notifyUndoable,
+    advise: sprintRecovery ? (memberKey) => getQuickAssignAdvice(sprintRecovery, memberKey) : undefined,
   })
 
   const teamManagementUrl = useTeamManagementUrl({

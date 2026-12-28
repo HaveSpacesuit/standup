@@ -3,6 +3,7 @@ import type { IdentityRef } from '../../../ado/identity'
 import type { AdoQueryEngine } from '../../../ado/queryEngine'
 import type { BacklogBug, TeamMember } from '../../../ado/types'
 import { isWorkItemWriteAccessError, sameFieldValue } from '../../../ado/workItemUpdateApi'
+import { undoSavedChanges } from './undoSavedChanges'
 
 export type CommitPick = { bug: BacklogBug; owner?: TeamMember }
 
@@ -11,6 +12,7 @@ export type CommitOutcome = {
   failed: Array<{ id: number; message: string }>
   /** Bugs never tried because Azure DevOps refused a write, where trying more cannot help. */
   skipped: number[]
+  undo: () => Promise<void>
 }
 
 const messageOf = (error: unknown) => error instanceof Error ? error.message : 'Azure DevOps could not save the change.'
@@ -25,7 +27,8 @@ export async function commitBugsToSprint(
   picks: readonly CommitPick[],
   targetPath: string,
 ): Promise<CommitOutcome> {
-  const outcome: CommitOutcome = { committed: [], failed: [], skipped: [] }
+  const saved: Array<{ label: string; undo: () => Promise<void> }> = []
+  const outcome: CommitOutcome = { committed: [], failed: [], skipped: [], undo: () => undoSavedChanges(saved) }
   const bulk = picks.length > 1
   let denied = false
   for (const { bug, owner } of picks) {
@@ -33,7 +36,8 @@ export async function commitBugsToSprint(
       outcome.skipped.push(bug.id)
       continue
     }
-    if (!bug.iterationPath) {
+    const previousPath = bug.iterationPath
+    if (!previousPath) {
       outcome.failed.push({ id: bug.id, message: `#${bug.id} has no iteration to move it from, so it was left as it is.` })
       continue
     }
@@ -44,14 +48,22 @@ export async function commitBugsToSprint(
       continue
     }
     try {
+      const changes = reassign ? { iterationPath: targetPath, assignedTo: assignee } : { iterationPath: targetPath }
       await engine.updateWorkItem(
         team,
         bug.id,
-        reassign ? { iterationPath: targetPath, assignedTo: assignee } : { iterationPath: targetPath },
-        { iterationPath: bug.iterationPath, assignedTo: bug.assignedTo, state: bug.state, effort: bug.effort },
+        changes,
+        { iterationPath: previousPath, assignedTo: bug.assignedTo, state: bug.state, effort: bug.effort },
         { preconditions: { requireUnchanged: true }, bulk },
       )
       outcome.committed.push(bug.id)
+      saved.push({
+        label: `#${bug.id}`,
+        undo: async () => {
+          const restore = reassign ? { iterationPath: previousPath, assignedTo: bug.assignedTo ?? null } : { iterationPath: previousPath }
+          await engine.updateWorkItem(team, bug.id, restore, changes, { bulk: saved.length > 1 })
+        },
+      })
     } catch (error) {
       outcome.failed.push({ id: bug.id, message: messageOf(error) })
       denied = isWorkItemWriteAccessError(error)

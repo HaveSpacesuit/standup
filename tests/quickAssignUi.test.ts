@@ -27,6 +27,10 @@ after(async () => { await server.close(); dom.window.close() })
 const { Root } = await server.ssrLoadModule('@stratakit/mui')
 const { KanbanBoard } = await server.ssrLoadModule('/src/features/standup/components/KanbanBoard.tsx')
 const { useQuickAssign } = await server.ssrLoadModule('/src/features/standup/hooks/useQuickAssign.ts')
+const { useWorkItemEditor } = await server.ssrLoadModule('/src/features/standup/hooks/useWorkItemEditor.ts')
+const { useWorkItemPatches } = await server.ssrLoadModule('/src/features/standup/hooks/useWorkItemPatches.ts')
+const { applyWorkItemPatch, workItemUrlFor } = await server.ssrLoadModule('/src/ado/workItemPatch.ts')
+const { WorkItemEditingProvider } = await server.ssrLoadModule('/src/features/standup/components/WorkItemEditing.tsx')
 const { AdoQueryEngine } = await server.ssrLoadModule('/src/ado/queryEngine.ts')
 const { DEFAULT_TAG_RULES } = await server.ssrLoadModule('/src/ado/workItemStatus.ts')
 const team = { id: 'team', orgName: 'org', projectName: 'Project', areaPath: 'Project\\Team', displayName: 'Team', teamName: 'Team', repoName: '', iterationPath: 'Project' }
@@ -39,7 +43,7 @@ const iterations = [
 const makeItem = (id: number, fields: Partial<WorkItemSummary> = {}): WorkItemSummary => ({
   id, title: `Candidate ${id}`, state: 'Approved', workItemType: 'Product Backlog Item', status: 'New',
   iterationPath: 'Project\\S1', sprintName: 'S1', effort: 8,
-  workItemIconUrl: 'https://example.test/icons/list', ...fields,
+  workItemUrl: workItemUrlFor(team, id), workItemIconUrl: 'https://example.test/icons/list', ...fields,
 })
 const engine = new AdoQueryEngine('nonfunctional-test-token')
 
@@ -60,6 +64,8 @@ function Harness({ lens = 'people', emptyDeveloper = false, extraSprints = false
       makeItem(4, { iterationPath: 'Project\\S3', sprintName: 'S3' }),
     ] : []),
   ])
+  const editor = useWorkItemEditor({ engine: null, team, iterations, statesByType: {}, projectStates: [], members: [], knownTags: [], effortSuggestions: [], tagRules: DEFAULT_TAG_RULES })
+  useWorkItemPatches(engine, (patch) => setItems((current) => applyWorkItemPatch(current, patch)))
   const controller = useQuickAssign({
     previewSource,
     advise,
@@ -67,6 +73,7 @@ function Harness({ lens = 'people', emptyDeveloper = false, extraSprints = false
     engine, team, items, iterations, tagRules: DEFAULT_TAG_RULES, scopeKey,
     onAssigned: (updated: WorkItemSummary) => setItems((current) => current.map((item) => item.id === updated.id ? updated : item)),
     onRefresh: () => setItems((current) => current.filter((item) => item.id !== 1)),
+    notifyUndoable: editor.notifyUndoable,
   })
   return createElement(Fragment, null,
     createElement('button', { onClick: () => setScopeKey('other') }, 'Switch scope'),
@@ -74,13 +81,15 @@ function Harness({ lens = 'people', emptyDeveloper = false, extraSprints = false
     createElement('button', { onClick: controller.close }, 'Close picker'),
     createElement('button', { onClick: () => setItems((current) => current.filter((item) => item.id !== 2)) }, 'Remove candidate'),
     createElement(KanbanBoard, {
-    quickAssign: controller, lens, patConfigured: true, isLoading: false, membersError: null, workItemsError: null, assigneesError: null,
-    members: [developer], selectedMemberFilter: showUnassigned ? '' : 'Developer',
-    // The person filter hides all unassigned candidates from the board, but not from Quick assign.
-    workItems: showUnassigned ? items : items.filter((item) => item.assignedTo?.uniqueName === developer.uniqueName),
-    currentIterationName: 'S1', changeHighlightsByItemId: {}, rolledOverItemIds: {}, teamIterations: iterations,
-    workItemAssignees: Object.fromEntries(items.map((item) => [item.id, { kind: item.assignedTo ? 'team-member' : 'unassigned', label: item.assignedTo ? 'Developer' : 'Unassigned' }])),
-  }))
+      quickAssign: controller, lens, patConfigured: true, isLoading: false, membersError: null, workItemsError: null, assigneesError: null,
+      members: [developer], selectedMemberFilter: showUnassigned ? '' : 'Developer',
+      // The person filter hides all unassigned candidates from the board, but not from Quick assign.
+      workItems: showUnassigned ? items : items.filter((item) => item.assignedTo?.uniqueName === developer.uniqueName),
+      currentIterationName: 'S1', changeHighlightsByItemId: {}, rolledOverItemIds: {}, teamIterations: iterations,
+      workItemAssignees: Object.fromEntries(items.map((item) => [item.id, { kind: item.assignedTo ? 'team-member' : 'unassigned', label: item.assignedTo ? 'Developer' : 'Unassigned' }])),
+    }),
+    createElement(WorkItemEditingProvider, { editor }, null),
+  )
 }
 
 async function render(t: TestContext, props = {}, predecessors: ReadonlyMap<number, ReadonlySet<number>> = new Map()) {
@@ -107,6 +116,7 @@ test('Quick assign renders waiting items last and does not suggest them', async 
 })
 const click = (element: Element) => act(async () => (element as HTMLElement).click())
 const button = (host: Element, text: string) => [...host.querySelectorAll('button')].find((item) => item.textContent?.trim() === text)!
+const toast = () => document.querySelector('.MuiSnackbar-root [role="alert"]')!
 const trigger = (host: Element) => host.querySelector('[aria-label="Quick assign to Developer"]')!
 const previewButton = (host: Element, id: number) => host.querySelector<HTMLButtonElement>(`[aria-label="Preview ${id}"]`)!
 const previewDialog = () => document.querySelector<HTMLElement>('[role="dialog"]')
@@ -168,13 +178,18 @@ test('Unassigned cards share the quick-assignment order without hiding ineligibl
 })
 
 test('inline queue ignores the board person filter, shows only compact metadata, assigns explicitly, closes, and restores focus', async (t) => {
-  let writes = 0
+  const writes: unknown[] = []
+  let assignee: typeof developer | undefined
   t.mock.method(globalThis, 'fetch', async (_url: unknown, init: RequestInit) => {
-    if (init.method === 'PATCH') writes++
-    return new Response(JSON.stringify({ id: 1, rev: 7, fields: {
+    if (init.method === 'PATCH') {
+      const patch = JSON.parse(String(init.body))
+      writes.push(patch)
+      assignee = patch[1].op === 'remove' ? undefined : developer
+    }
+    return new Response(JSON.stringify({ id: 1, rev: 7 + writes.length, fields: {
       'System.Title': 'Candidate 1', 'System.WorkItemType': 'Product Backlog Item', 'System.State': 'Approved',
       'System.IterationPath': 'Project\\S1', 'System.AreaPath': 'Project\\Team',
-      'Microsoft.VSTS.Scheduling.Effort': 8, ...(init.method === 'PATCH' ? { 'System.AssignedTo': developer } : {}),
+      'Microsoft.VSTS.Scheduling.Effort': 8, 'System.AssignedTo': assignee,
     } }), { headers: { 'Content-Type': 'application/json' } })
   })
   const host = await render(t)
@@ -194,23 +209,50 @@ test('inline queue ignores the board person filter, shows only compact metadata,
   assert.ok(queue.querySelector('input[value="1"]')!.closest('label')!.textContent!.includes('Effort 8'))
   assert.equal(button(host, 'Assign to Developer').disabled, true)
   await click(host.querySelector('input[value="1"]')!)
-  assert.equal(writes, 0)
+  assert.equal(writes.length, 0)
   await click(button(host, 'Assign to Developer'))
-  assert.equal(writes, 1)
-  const announced = () => [...host.querySelectorAll('[role="status"]')].map((status) => status.textContent)
+  assert.equal(writes.length, 1)
   assert.equal(trigger(host).getAttribute('aria-expanded'), 'false')
   assert.equal(host.querySelectorAll('input[type="radio"]').length, 0)
   assert.equal(document.activeElement === trigger(host), true)
-  assert.equal(announced().includes('#1 assigned to Developer.'), true)
+  assert.match(toast().textContent!, /#1 assigned to Developer/)
   assert.equal(host.textContent!.includes('Candidate 1'), true, 'the assigned card joins the board')
   await click(trigger(host))
-  assert.equal(announced().includes('#1 assigned to Developer.'), false)
   assert.equal(host.querySelectorAll('input[type="radio"]').length, 1)
   assert.equal(host.querySelectorAll('input[value="1"]').length, 0)
   await act(async () => host.querySelector('section[aria-label="Quick assign to Developer"]')!
     .dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
   assert.equal(trigger(host).getAttribute('aria-expanded'), 'false')
   assert.equal(document.activeElement === trigger(host), true)
+  await click(button(toast(), 'Undo'))
+  assert.deepEqual(writes[1], [
+    { op: 'test', path: '/rev', value: 8 },
+    { op: 'remove', path: '/fields/System.AssignedTo' },
+  ])
+  assert.match(toast().textContent!, /assignment undone/)
+  await click(trigger(host))
+  assert.ok(host.querySelector('input[value="1"]'), 'the undone assignment returns to the queue')
+})
+
+test('Quick assign Undo refuses to clear a newer assignee and reports the conflict', async (t) => {
+  let writes = 0
+  const newer = { displayName: 'Someone else', uniqueName: 'someone@example.invalid' }
+  t.mock.method(globalThis, 'fetch', async (_url: unknown, init: RequestInit) => {
+    const writing = init.method === 'PATCH'
+    if (writing) writes++
+    return Response.json({ id: 1, rev: 7 + writes, fields: {
+      'System.Title': 'Candidate 1', 'System.WorkItemType': 'Product Backlog Item', 'System.State': 'Approved',
+      'System.IterationPath': 'Project\\S1', 'System.AreaPath': 'Project\\Team',
+      'System.AssignedTo': writing ? developer : writes ? newer : undefined,
+    } })
+  })
+  const host = await render(t)
+  await click(trigger(host))
+  await click(host.querySelector('input[value="1"]')!)
+  await click(button(host, 'Assign to Developer'))
+  await click(button(toast(), 'Undo'))
+  assert.equal(writes, 1, 'undo did not write over the new assignee')
+  assert.match(toast().textContent!, /Assigned to changed/)
 })
 
 const patchFailures: [string, () => Promise<Response>][] = [
@@ -338,7 +380,7 @@ test('duplicate submissions are prevented and a late response cannot update a di
   await act(async () => pending.resolve(new Response(JSON.stringify({
     id: 1, rev: 8, fields: { ...fields, 'System.AssignedTo': developer },
   }), { headers: { 'Content-Type': 'application/json' } })))
-  assert.equal(host.textContent!.includes('#1 assigned to Developer.'), false)
+  assert.equal(toast(), null)
   assert.equal(trigger(host).getAttribute('aria-expanded'), 'false')
   await click(trigger(host))
   assert.equal(host.querySelectorAll('input[type="radio"]').length, 2)

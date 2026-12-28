@@ -565,17 +565,18 @@ test('confirmation rechecks the previewed effort and assignee even when only the
   for (const failure of result.failed) assert.match(failure.message, failure.id === 5 ? /Effort changed/ : /Assigned to changed/)
 })
 
-test('commits bugs to the sprint, assigning only a new owner, and stops once write access is refused', async () => {
+test('only committed bugs can be undone, restoring the fields the commit wrote', async () => {
   const { WorkItemNotSavedError } = await server.ssrLoadModule('/src/ado/workItemUpdateApi.ts')
   const calls: unknown[] = []
   const engine = {
     updateWorkItem: async (_team: unknown, id: number, changes: unknown, expected: unknown, options: unknown) => {
       calls.push({ id, changes, expected, options })
       if (id === 3) throw new WorkItemNotSavedError()
+      if (id === 1 && (changes as { iterationPath: string }).iterationPath === 'P') throw new Error('Sprint changed')
     },
   }
   const bug = (id: number, fields: Record<string, unknown> = {}) => ({ id, title: 't', state: 'New', iterationPath: 'P', workItemUrl: '', ...fields })
-  const outcome = await commitBugsToSprint(engine, { orgName: 'o', projectName: 'p' }, [
+  const { undo, ...outcome } = await commitBugsToSprint(engine, { orgName: 'o', projectName: 'p' }, [
     { bug: bug(1, { assignedTo: ADA }), owner: ADA },
     { bug: bug(2), owner: BO },
     { bug: bug(5, { iterationPath: undefined }) },
@@ -600,6 +601,16 @@ test('commits bugs to the sprint, assigning only a new owner, and stops once wri
       changes: { iterationPath: 'P\\S3', assignedTo: { id: 'b', displayName: 'Bo', uniqueName: 'bo@example.com', imageUrl: undefined } },
       expected: { iterationPath: 'P', assignedTo: undefined, state: 'New', effort: undefined },
       options: { preconditions: { requireUnchanged: true }, bulk: true },
+    },
+  ])
+  await assert.rejects(undo, /Could not undo 1 of 2 changes.*#1: Sprint changed/)
+  assert.deepEqual(calls.slice(3), [
+    { id: 1, changes: { iterationPath: 'P' }, expected: { iterationPath: 'P\\S3' }, options: { bulk: true } },
+    {
+      id: 2,
+      changes: { iterationPath: 'P', assignedTo: null },
+      expected: { iterationPath: 'P\\S3', assignedTo: { ...BO, imageUrl: undefined } },
+      options: { bulk: true },
     },
   ])
 })
