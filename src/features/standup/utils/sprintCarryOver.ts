@@ -5,11 +5,10 @@ import { createSprintAvailability } from './sprintAvailability'
 import { createEmptyEffortTotals } from './sprintEffortTotals'
 import { calculateSprintForecast, workingDaysBetween } from './sprintForecast'
 import { getProjectedPercent } from './sprintForecastView'
-import { getSprintWeekdays, resolveItemDeveloper, type BaselineSprint, type MemberLookup } from './sprintPlanning'
+import { createForecastStageLookup, getSprintWeekdays, resolveItemDeveloper, type BaselineSprint, type ForecastStage, type MemberLookup } from './sprintPlanning'
 import type { ForecastFields, RetrospectiveItem, SprintRetrospective } from './sprintRetrospective'
 
-type Stage = 'notStarted' | 'development' | 'review' | 'testing'
-type OpenWork = { stage: Stage; effort: number; developer?: TeamMember; carried?: boolean }
+type OpenWork = { stage: ForecastStage; effort: number; developer?: TeamMember; carried?: boolean }
 type Sample = { work: OpenWork[]; raw: number; open: number }
 type Check = { name: string; path: string; raw: number; adjusted: number | null; actual: number }
 
@@ -42,11 +41,10 @@ type Args = {
 }
 
 const sum = <T>(items: readonly T[], value: (item: T) => number) => items.reduce((total, item) => total + value(item), 0)
-const normalize = (state: string) => state.trim().replace(/\s+/g, ' ').toLowerCase()
 
 /** Correct the forecast's open-work share by the observed error for each stage, weighted by points at the checkpoint. */
 function correction(samples: readonly Sample[]) {
-  const offsets = new Map<Stage, { error: number; effort: number }>()
+  const offsets = new Map<ForecastStage, { error: number; effort: number }>()
   for (const { work, raw, open } of samples) {
     for (const item of work) {
       const offset = offsets.get(item.stage) ?? { error: 0, effort: 0 }
@@ -75,7 +73,7 @@ function checkpoint(retrospective: SprintRetrospective, progress: number): Date 
 
 /** Predict only work still in the current sprint. Only an older sprint's outcome may train a historical prediction. */
 export function projectCarryOver({ source, current, daysOff, baseline, members, memberFor, isTester, testingStates, tagRules, now }: Args): CarryOver {
-  const testing = new Set(testingStates.map(normalize))
+  const stageFor = createForecastStageLookup(testingStates)
   const history = new Map(source.items.map((item) => [item.id, item]))
   function snapshot({ retrospective, daysOff }: BaselineSprint, at: Date, live?: readonly WorkItemSummary[]) {
     const start = createEmptyEffortTotals()
@@ -90,8 +88,7 @@ export function projectCarryOver({ source, current, daysOff, baseline, members, 
       if (status === 'Done') return
       if (fields.effort === undefined) unestimated++
       if (effort <= 0) return
-      const stage = testing.has(normalize(fields.state)) ? 'testing'
-        : status === 'Review' ? 'review' : status === 'Active' ? 'development' : 'notStarted'
+      const stage = stageFor(fields.state, status)
       const owner = memberFor(card?.assignedTo)
       const developer = card && item && (stage === 'testing' || (owner && isTester(owner)))
         ? resolveItemDeveloper(item, memberFor, isTester).member : owner

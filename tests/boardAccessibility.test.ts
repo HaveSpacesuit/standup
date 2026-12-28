@@ -37,6 +37,8 @@ const { KanbanBoard } = await server.ssrLoadModule('/src/features/standup/compon
 const { QualityAssuranceList } = await server.ssrLoadModule('/src/features/standup/components/QualityAssuranceList.tsx')
 const { SprintReplayBar } = await server.ssrLoadModule('/src/features/standup/components/SprintReplayBar.tsx')
 const { getSprintReplayTimeline } = await server.ssrLoadModule('/src/features/standup/utils/sprintReplay.ts')
+const { SprintPlanView } = await server.ssrLoadModule('/src/features/standup/components/SprintPlanView.tsx')
+const { planSprint } = await server.ssrLoadModule('/src/features/standup/utils/sprintPlanning.ts')
 
 function render(element: ReturnType<typeof createElement>) {
   return renderToStaticMarkup(createElement(Root, null, element))
@@ -342,6 +344,77 @@ test('the sprint replay bar plays and steps through the days so far, with the fu
   } finally {
     for (const dom of [today, past, loading]) dom.window.close()
   }
+})
+
+function renderPlanSummary(load: number, reserve: number, credit?: number) {
+  const member = { displayName: 'Alex' }
+  const target = { name: 'Next', path: 'Project\\Next', startDate: '2025-03-17', finishDate: '2025-03-28', timeFrame: 'future' }
+  const plan = planSprint({
+    sprint: target, developers: [member], memberFor: () => member, commitmentRate: 0.665, daysOff: { teamDays: [], members: [] },
+    histories: new Map([[member, { daysWorked: 10, delivered: 333.4 }]]),
+    scheduled: [{ id: 1, effort: load, assignedTo: member }],
+    estimateHeadStart: () => credit === undefined ? null : {
+      effort: load, byItem: new Map([[1, credit]]), credit, reason: credit ? null : 'history',
+    },
+    carryOver: { status: 'ready', from: 'Current', projectedPercent: 55, reserve, byDeveloper: new Map([[member, reserve]]) },
+  })
+  const page = JSDOM.fragment(render(createElement(SprintPlanView, {
+    plan, summary: { sprints: [], commitmentRate: plan.commitmentRate }, target, planningSprints: [target],
+    scheduled: { syncedAt: 0, previousLoad: null }, onFill: () => {},
+  })))
+  page.querySelectorAll('style').forEach((style) => style.remove())
+  return page.querySelector('section[aria-labelledby="sprint-plan-summary"]')!
+}
+
+test('the plan distinguishes scheduled overage, room for carry-over and the conditional delivery risk', () => {
+  const summary = renderPlanSummary(316, 222.2)
+  assert.equal(summary.querySelector('h2')?.textContent, '95 points over commitment before carry-over')
+  assert.match(summary.textContent, /Only 17\.4 points can roll over before exceeding expected delivery\. Current carry-over projection: 222\.2 points\./)
+  assert.match(summary.textContent, /would be 204\.8 points beyond expected delivery/)
+  assert.match(summary.textContent, /Planned buffer 112\.4/)
+  const meter = summary.querySelector('[role="img"]')!
+  assert.equal(meter.getAttribute('aria-describedby'), summary.querySelector('h2')?.id)
+  assert.match(meter.getAttribute('aria-label')!, /222\.2 points of projected carry-over: 317\.2 points over commitment/)
+})
+
+test('projected work can use the buffer or limit backlog fill without changing the scheduled headline', () => {
+  const over = renderPlanSummary(200, 30)
+  const fits = renderPlanSummary(200, 5)
+  assert.equal(over.querySelector('h2')?.textContent, '21 points below commitment before carry-over')
+  assert.equal(fits.querySelector('h2')?.textContent, over.querySelector('h2')?.textContent)
+  assert.match(over.textContent, /would be 9 points over commitment, using the planned buffer/)
+  assert.match(over.textContent, /Review scheduled work/)
+  assert.doesNotMatch(over.textContent, /Fill from backlog|left for new work/)
+  assert.match(fits.textContent, /16 points for new work/)
+  assert.match(fits.textContent, /Fill from backlog/)
+
+  const full = renderPlanSummary(199.99, 21)
+  assert.match(full.textContent, /would meet the commitment/)
+  assert.doesNotMatch(full.textContent, /Fill from backlog|Review scheduled work|0 points for new work/)
+})
+
+test('the plan does not offer zero or negative carry-over room once scheduled work reaches expected delivery', () => {
+  assert.match(renderPlanSummary(333.4, 5).textContent, /Scheduled work already matches expected delivery\./)
+  assert.match(renderPlanSummary(334.4, 5).textContent, /Scheduled work alone exceeds expected delivery by 1 point\./)
+})
+
+test('Head start keeps the scheduled total visible but compares remaining work with both thresholds', () => {
+  const summary = renderPlanSummary(230, 5, 20)
+  assert.equal(summary.querySelector('h2')?.textContent, '11 points below commitment before carry-over')
+  assert.match(summary.textContent, /Scheduled 230/)
+  assert.match(summary.textContent, /Head start −20/)
+  assert.match(summary.textContent, /Estimated remaining 210/)
+  assert.match(summary.textContent, /123\.4 points can roll over/)
+  assert.match(summary.textContent, /6 points for new work/)
+  assert.match(summary.textContent, /Fill from backlog/)
+  assert.doesNotMatch(summary.textContent, /Above commitment/)
+  assert.match(summary.querySelector('[role="img"]')?.getAttribute('aria-label') ?? '',
+    /230 points scheduled; estimated head start 20 points; 210 points remaining;.*5 points of projected carry-over: 6 points left for new work/)
+
+  const unproven = renderPlanSummary(230, 5, 0)
+  assert.match(unproven.textContent, /Head start.*1 item.*counted in full/i)
+  assert.match(unproven.textContent, /9 points over commitment before carry-over/)
+  assert.doesNotMatch(unproven.textContent, /Head start −0|Fill from backlog/)
 })
 
 test('the Development toolbar says when the board last synced, and shows progress while it syncs', () => {

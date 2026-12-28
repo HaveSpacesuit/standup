@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { ReactNode, Ref } from 'react'
 import {
   Alert,
   Box,
@@ -27,6 +27,7 @@ import {
   getSprintPattern,
   getWorkloadFill,
   getWorkloadStatus,
+  getWorkloadTotal,
   type BaselineSummary,
   type PlanRow,
   type PlanningSprint,
@@ -37,7 +38,17 @@ import { readStringSelectValue } from '../utils/selectValues'
 import { AdoAvatar } from './AdoAvatar'
 import { AppTooltip } from './AppTooltip'
 import { METER_TRACK_COLOR } from './workItemTableDisplay'
-import { PLANNING_COLORS, formatPoints, formatShare, plural, type WorkSelection } from './sprintPlanningDisplay'
+import {
+  PLANNING_COLORS,
+  describeCommitmentGap,
+  describeHeadStart,
+  formatPointCount,
+  formatPoints,
+  formatShare,
+  plural,
+  roundPoints,
+  type WorkSelection,
+} from './sprintPlanningDisplay'
 
 type Props = {
   plan: SprintPlan
@@ -52,6 +63,7 @@ type Props = {
   onAdjustAvailability: (() => void) | null
   onChooseDevelopers: (() => void) | null
   onShowWork: (selection: WorkSelection) => void
+  headStartReturnRef: Ref<HTMLButtonElement>
   onExplain: () => void
   onFill: (() => void) | null
   onExploreSprint: (path: string) => void
@@ -80,6 +92,13 @@ function describeRefresh(scheduled: ScheduledWork, load: number): string {
   return `Checked again ${time} · ${delta > 0 ? '+' : '−'}${formatPoints(Math.abs(delta))} points since last check`
 }
 
+function describeCarryOverRoom({ capacity, remaining, reserve, headStart }: SprintPlan) {
+  const room = roundPoints(capacity - remaining)
+  if (room < 0) return `${headStart?.credit ? 'Estimated remaining work' : 'Scheduled work alone'} exceeds expected delivery by ${plural(-room, 'point')}.`
+  if (room === 0) return `${headStart?.credit ? 'Estimated remaining work' : 'Scheduled work'} already matches expected delivery.`
+  return `${reserve > room ? 'Only' : 'Up to'} ${plural(room, 'point')} can roll over before exceeding expected delivery.`
+}
+
 function MeterTick({ percent, side, children }: { percent: number; side: 'above' | 'below'; children: ReactNode }) {
   const above = side === 'above'
   return (
@@ -103,29 +122,30 @@ function MeterTick({ percent, side, children }: { percent: number; side: 'above'
 }
 
 function CommitmentMeter({ plan, onExplain }: Pick<Props, 'plan' | 'onExplain'>) {
-  const { load, reserve, goal, capacity, flexible, gap } = plan
-  const scale = Math.max(load + reserve, capacity, goal, 1)
+  const { load, headStart, remaining, reserve, goal, capacity, flexible, gap } = plan
+  const scale = Math.max(remaining + reserve, capacity, goal, 1)
   const percent = (value: number) => Math.min(100, value / scale * 100)
   const at = (value: number) => `${percent(value)}%`
-  const showDeliveryLine = capacity > goal && load + reserve > capacity
-  const projection = reserve ? ` ${formatPoints(reserve)} points of projected carry-over;` : ''
-  const excess = load > goal ? `, including ${formatPoints(load - goal)} above the recommended commitment` : ''
-  const label = `${formatPoints(load)} points scheduled${excess};${projection} recommended commitment ${goal} points; ${gap >= 0
-    ? `${formatPoints(gap)} points left to plan`
-    : `${formatPoints(-gap)} points over`}; ${formatPoints(flexible)} points of flexible room; expected delivery ${formatPoints(capacity)} points.`
+  const showDeliveryLine = capacity > goal && remaining + reserve > capacity
+  const projection = plan.carryOver?.status === 'ready'
+    ? ` With ${formatPointCount(reserve)} of projected carry-over: ${describeCommitmentGap(gap)}.` : ''
+  const label = `${formatPointCount(load)} scheduled; `
+    + (headStart?.credit ? `estimated head start ${formatPointCount(headStart.credit)}; ${formatPointCount(remaining)} remaining; ` : '')
+    + `recommended commitment ${formatPointCount(goal)}; `
+    + `planned buffer ${formatPointCount(flexible)}; expected delivery ${formatPointCount(capacity)}.${projection}`
   return (
     <Box sx={{ minWidth: 0, color: 'text.primary' }}>
       <MeterTick percent={percent(goal)} side="above">
         <span aria-hidden="true">Recommended commitment <b>{goal}</b></span>
       </MeterTick>
-      <Box role="img" aria-label={label} sx={{
+      <Box role="img" aria-label={label} aria-describedby="sprint-plan-summary" sx={{
         position: 'relative', height: 18, borderRadius: 0.5, bgcolor: METER_TRACK_COLOR, overflow: 'clip',
         '@media (forced-colors: active)': { outline: '1px solid CanvasText' },
       }}>
-        <Box sx={{ position: 'absolute', insetBlock: 0, left: 0, width: at(Math.min(load, goal)), bgcolor: PLANNING_COLORS.scheduled }} />
+        <Box sx={{ position: 'absolute', insetBlock: 0, left: 0, width: at(Math.min(remaining, goal)), bgcolor: PLANNING_COLORS.scheduled }} />
         <Box sx={{ position: 'absolute', insetBlock: 0, left: at(goal), width: at(flexible), background: PLANNING_COLORS.flexible }} />
-        {load > goal ? <Box sx={{ position: 'absolute', insetBlock: 0, left: at(goal), width: at(load - goal), bgcolor: PLANNING_COLORS.over }} /> : null}
-        {reserve > 0 ? <Box sx={{ position: 'absolute', insetBlock: 0, left: at(load), width: at(reserve), background: PLANNING_COLORS.projected }} /> : null}
+        {remaining > goal ? <Box sx={{ position: 'absolute', insetBlock: 0, left: at(goal), width: at(remaining - goal), bgcolor: PLANNING_COLORS.over }} /> : null}
+        {reserve > 0 ? <Box sx={{ position: 'absolute', insetBlock: 0, left: at(remaining), width: at(reserve), background: PLANNING_COLORS.projected }} /> : null}
         <Box sx={{ ...meterLineSx, left: at(goal) }} />
         {showDeliveryLine ? <Box sx={{ ...meterLineSx, left: at(capacity), borderLeftStyle: 'dashed' }} /> : null}
       </Box>
@@ -138,14 +158,12 @@ function CommitmentMeter({ plan, onExplain }: Pick<Props, 'plan' | 'onExplain'>)
   )
 }
 
-function LegendButton({ onClick, children }: { onClick: () => void; children: ReactNode }) {
-  return <Link component="button" type="button" onClick={onClick} sx={{ ...legendItemSx, typography: 'body-sm' }}>{children}</Link>
+function LegendButton({ onClick, children, ref }: { onClick: () => void; children: ReactNode; ref?: Ref<HTMLButtonElement> }) {
+  return <Link ref={ref} component="button" type="button" onClick={onClick} sx={{ ...legendItemSx, typography: 'body-sm', minBlockSize: 24 }}>{children}</Link>
 }
 
-function Summary({ plan, summary, scheduledPending, onFill, onShowWork, onExplain }: Pick<Props, 'plan' | 'summary' | 'scheduledPending' | 'onFill' | 'onShowWork' | 'onExplain'>) {
-  const { gap, load, goal, capacity, flexible, commitmentRate, unestimated, reserve, carryOver } = plan
-  const projection = carryOver?.status === 'ready' ? carryOver : null
-  const over = gap < 0
+function Summary({ plan, summary, scheduledPending, onFill, onShowWork, onExplain, headStartReturnRef }: Pick<Props, 'plan' | 'summary' | 'scheduledPending' | 'onFill' | 'onShowWork' | 'onExplain' | 'headStartReturnRef'>) {
+  const { load, headStart, remaining, goal, capacity, flexible, commitmentRate, unestimated, reserve, carryOver } = plan
   if (!plan.rows.some((row) => row.forecast !== null)) {
     const noParticipants = !plan.rows.length && plan.excluded.size > 0
     return (
@@ -158,36 +176,61 @@ function Summary({ plan, summary, scheduledPending, onFill, onShowWork, onExplai
       </Box>
     )
   }
+  const projection = carryOver?.status === 'ready' ? carryOver : null
+  const scheduledGap = roundPoints(goal - remaining)
+  const scheduledOver = scheduledGap < 0
+  const gap = roundPoints(plan.gap)
+  const deliveryExcess = roundPoints(remaining + reserve - capacity)
+  const comparison = projection
+    ? `${scheduledOver ? 'over' : 'below'} commitment before carry-over`
+    : scheduledOver ? 'over the recommended commitment' : 'left to plan'
   return (
     <Box component="section" aria-labelledby="sprint-plan-summary" sx={cardSx}>
       <Box sx={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1.5 }}>
-        <Box sx={{ display: 'grid', gap: 0.5 }}>
-          <Typography variant="headline-sm" render={<h2 id="sprint-plan-summary" />} sx={{ m: 0 }}>
-            {gap === 0 ? 'Right at the recommended commitment' : (
+        <Box sx={{ display: 'grid', gap: 0.5, flex: '1 1 26rem', minInlineSize: 0 }}>
+          <Typography variant="headline-sm" render={<h2 id="sprint-plan-summary" />} sx={{ m: 0, textWrap: 'balance' }}>
+            {scheduledGap === 0 ? (projection ? 'At commitment before carry-over' : 'Right at the recommended commitment') : (
               <>
-                <Box component="span" sx={{ color: over ? 'var(--stratakit-color-text-attention-base)' : 'var(--stratakit-color-text-positive-base)', fontVariantNumeric: 'tabular-nums' }}>
-                  {formatPoints(Math.abs(gap))}
+                <Box component="span" sx={{ color: scheduledOver ? 'var(--stratakit-color-text-attention-base)' : 'var(--stratakit-color-text-positive-base)', fontVariantNumeric: 'tabular-nums' }}>
+                  {Math.abs(scheduledGap)}
                 </Box>
-                {over ? ' points over the recommended commitment' : projection ? ' points left for new work' : ' points left to plan'}
+                {Math.abs(scheduledGap) === 1 ? ' point ' : ' points '}{comparison}
               </>
             )}
           </Typography>
           <Typography variant="body-md">
-            {formatPoints(load)} scheduled{projection ? ` + ${formatPoints(reserve)} projected from ${projection.from}` : ''} against a recommended kickoff commitment of <b>{goal} points</b>.
+            {projection ? (
+              <>
+                {describeCarryOverRoom(plan)} Current carry-over projection: <b>{formatPointCount(reserve)}</b>
+                {gap > 0 ? `, leaving ${formatPointCount(gap)} for new work within the commitment`
+                  : gap === 0 && reserve > 0 ? ', which would meet the commitment' : null}.
+              </>
+            ) : (
+              <>{formatPoints(remaining)} {headStart?.credit ? 'estimated remaining' : 'scheduled'} against a recommended kickoff commitment of <b>{formatPointCount(goal)}</b>.</>
+            )}
           </Typography>
         </Box>
-        {over
+        {gap < 0
           ? <Button variant="outlined" onClick={() => onShowWork({ kind: 'all' })}>Review scheduled work</Button>
           : gap > 0 && onFill ? <Button variant="contained" onClick={onFill} disabled={scheduledPending}>Fill from backlog</Button> : null}
       </Box>
       <CommitmentMeter plan={plan} onExplain={onExplain} />
       <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', columnGap: 2, rowGap: 0.75 }}>
         <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', columnGap: 2, rowGap: 0.5, typography: 'body-sm' }}>
-          <LegendButton onClick={() => onShowWork({ kind: 'all' })}>
-            {load <= goal ? <Box component="span" sx={swatchSx(PLANNING_COLORS.scheduled)} /> : null}
+          <LegendButton ref={headStart ? undefined : headStartReturnRef} onClick={() => onShowWork({ kind: 'all' })}>
+            {!scheduledOver && !headStart?.credit ? <Box component="span" sx={swatchSx(PLANNING_COLORS.scheduled)} /> : null}
             Scheduled <b>{formatPoints(load)}</b>
           </LegendButton>
-          {load > goal ? (
+          {headStart?.credit ? (
+            <>
+              <LegendButton ref={headStartReturnRef} onClick={() => onShowWork({ kind: 'underway' })}>Head start <b>−{formatPoints(headStart.credit)}</b></LegendButton>
+              <Box component="span" sx={legendItemSx}>
+                {!scheduledOver ? <Box component="span" sx={swatchSx(PLANNING_COLORS.scheduled)} /> : null}
+                Estimated remaining <b>{formatPoints(remaining)}</b>
+              </Box>
+            </>
+          ) : null}
+          {scheduledOver ? (
             <>
               {goal > 0 ? (
                 <Box component="span" sx={legendItemSx}>
@@ -195,7 +238,7 @@ function Summary({ plan, summary, scheduledPending, onFill, onShowWork, onExplai
                 </Box>
               ) : null}
               <Box component="span" sx={legendItemSx}>
-                <Box component="span" sx={swatchSx(PLANNING_COLORS.over)} />Above commitment <b>{formatPoints(load - goal)}</b>
+                <Box component="span" sx={swatchSx(PLANNING_COLORS.over)} />Above commitment <b>{-scheduledGap}</b>
               </Box>
             </>
           ) : null}
@@ -205,11 +248,17 @@ function Summary({ plan, summary, scheduledPending, onFill, onShowWork, onExplai
             </LegendButton>
           ) : null}
           <Box component="span" sx={legendItemSx}>
-            <Box component="span" sx={swatchSx(PLANNING_COLORS.flexible)} />Flexible room <b>{formatPoints(flexible)}</b>
+            <Box component="span" sx={swatchSx(PLANNING_COLORS.flexible)} />Planned buffer <b>{formatPoints(flexible)}</b>
           </Box>
         </Box>
-        <Link component="button" type="button" onClick={onExplain} sx={{ typography: 'body-sm' }}>Why this recommendation?</Link>
+        <Link component="button" type="button" onClick={onExplain} sx={{ typography: 'body-sm', minBlockSize: 24 }}>Why this recommendation?</Link>
       </Box>
+      {headStart?.reason ? (
+        <Typography variant="body-sm" color="text.secondary">
+          <LegendButton ref={headStartReturnRef} onClick={() => onShowWork({ kind: 'underway' })}>Head start · {plural(headStart.byItem.size, 'item')}</LegendButton>
+          {` already underway (${formatPointCount(headStart.effort)}). ${describeHeadStart(headStart)}`}
+        </Typography>
+      ) : null}
       {projection ? (
         <Typography variant="body-sm" color="text.secondary">
           {projection.tentative ? <b>Tentative estimate · </b> : null}
@@ -227,14 +276,14 @@ function Summary({ plan, summary, scheduledPending, onFill, onShowWork, onExplai
         {summary.commitmentRate === null
           ? 'Past sprints had no estimated kickoff work to measure, so the commitment uses all of expected delivery.'
           : `The commitment is ${formatShare(commitmentRate)} of expected delivery: the median share of kickoff plans completed by Monday over the last ${plural(summary.sprints.length, 'sprint')}.`}
-        {' '}Flexible room is for work that comes up mid-sprint. It isn&apos;t a quota.
+        {' '}The planned buffer is for work that comes up mid-sprint. It isn&apos;t a measure of remaining capacity.
       </Typography>
-      {over ? (
+      {gap < 0 ? (
         <Alert severity="warning">
-          {reserve > 0 ? 'Scheduled work plus projected carry-over' : 'Scheduled work'}
-          {load + reserve > capacity
-            ? ` is ${formatPoints(load + reserve - capacity)} points beyond expected delivery.`
-            : ' is above the recommended commitment and uses flexible room.'}
+          {reserve > 0 ? 'With projected carry-over, the plan would be' : headStart?.credit ? 'Estimated remaining work is' : 'Scheduled work is'}
+          {deliveryExcess > 0
+            ? ` ${plural(deliveryExcess, 'point')} beyond expected delivery.`
+            : ` ${describeCommitmentGap(gap)}, using the planned buffer.`}
           {' '}Consider what can wait before adding more.
         </Alert>
       ) : null}
@@ -249,7 +298,7 @@ function Summary({ plan, summary, scheduledPending, onFill, onShowWork, onExplai
 
 function WorkloadBar({ status, row }: { status: WorkloadStatus; row: PlanRow }) {
   const fill = getWorkloadFill(row)
-  const projected = row.reserve > 0 ? fill * row.reserve / (row.load + row.reserve) : 0
+  const projected = row.reserve > 0 ? fill * row.reserve / getWorkloadTotal(row) : 0
   return (
     <Box sx={{
       display: 'grid', gridTemplateColumns: 'minmax(80px, 1fr) minmax(12ch, auto)', alignItems: 'center', gap: 1.5, width: '100%',
@@ -283,6 +332,7 @@ function Workload({ plan, onShowWork, onAdjustAvailability, onChooseDevelopers }
       </Box>
       <Typography variant="body-sm" color="text.secondary">
         Each bar compares work with that person&apos;s share of the recommended commitment.
+        {plan.headStart?.credit ? ' Solid bars show assigned work after any head start.' : ''}
         {plan.reserve > 0 ? ' Stripes estimate carry-over from open work. Select a bar to see scheduled items only.' : ''}
         {' '}Individual throughput isn&apos;t shown.
       </Typography>
@@ -320,7 +370,7 @@ function Workload({ plan, onShowWork, onAdjustAvailability, onChooseDevelopers }
                     <ButtonBase
                       nativeButton
                       onClick={() => onShowWork({ kind: 'member', member: row.member })}
-                      aria-label={`${row.member.displayName}: ${WORKLOAD_LABELS[status]}.${row.reserve ? ' Includes projected carry-over.' : ''} ${plural(row.items.length, 'item')} assigned. View assigned work.`}
+                      aria-label={`${row.member.displayName}: ${WORKLOAD_LABELS[status]}.${row.headStart ? ' Adjusted for a head start.' : ''}${row.reserve ? ' Includes projected carry-over.' : ''} ${plural(row.items.length, 'item')} assigned. View assigned work.`}
                       sx={{ width: '100%', justifyContent: 'stretch', borderRadius: 0.5, p: 0.5, m: -0.5, '&:hover': { bgcolor: 'action.hover' }, '&.Mui-focusVisible': { outline: '2px solid var(--stratakit-color-border-accent-strong)' } }}
                     >
                       <WorkloadBar status={status} row={row} />

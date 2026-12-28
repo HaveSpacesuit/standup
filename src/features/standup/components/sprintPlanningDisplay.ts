@@ -1,6 +1,7 @@
 import type { TeamMember, WorkItemSummary } from '../../../ado/types'
 import { sortByQuickAssignPriority } from '../utils/quickAssign'
 import { formatRetrospectiveEffort } from '../utils/retrospectiveDisplay'
+import type { HeadStart } from '../utils/sprintHeadStart'
 import type { SprintPlan } from '../utils/sprintPlanning'
 import type { RetrospectiveItem, RetrospectiveOutcome } from '../utils/sprintRetrospective'
 import type { AttentionBarFacet } from './AttentionBar'
@@ -15,14 +16,37 @@ export const PLANNING_COLORS = {
   planned: 'var(--stratakit-color-bg-accent-base)',
 } as const
 
+export const roundPoints = (value: number) => Math.round(value * 10) / 10
+
 /** Points to one decimal place, dropping ".0". */
-export const formatPoints = (value: number) => formatRetrospectiveEffort(Math.round(value * 10) / 10)
+export const formatPoints = (value: number) => formatRetrospectiveEffort(roundPoints(value))
 
 export const formatShare = (share: number, decimals = 0) => `${(share * 100).toFixed(decimals).replace(/\.0+$/, '')}%`
 
 export const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`
 
-export type WorkSelection = { kind: 'all' } | { kind: 'member'; member: TeamMember } | { kind: 'other' }
+export const formatPointCount = (value: number) => plural(roundPoints(value), 'point')
+
+export function describeCommitmentGap(gap: number) {
+  const remaining = roundPoints(gap)
+  if (remaining === 0) return 'at commitment'
+  return `${plural(Math.abs(remaining), 'point')} ${remaining < 0 ? 'over commitment' : 'left for new work'}`
+}
+
+const HEAD_START_REASONS: Record<NonNullable<HeadStart['reason']>, string> = {
+  availability: 'There is no verified delivery forecast for this sprint.',
+  history: 'There aren’t enough comparable sprints yet.',
+  'no-gain': 'Work at these stages didn’t finish more often than unstarted work.',
+  usual: 'The usual head start is already in expected delivery.',
+  'not-better': 'Adjusting for early starts didn’t improve past forecasts.',
+}
+
+export function describeHeadStart({ reason, credit, effort }: HeadStart): string {
+  return reason ? `Counted in full. ${HEAD_START_REASONS[reason]}`
+    : `After a ${formatPoints(credit)}-point head start, we count ${formatPoints(effort - credit)} of those points toward the commitment.`
+}
+
+export type WorkSelection = { kind: 'all' } | { kind: 'underway' } | { kind: 'member'; member: TeamMember } | { kind: 'other' }
 
 /** The History developer filter's value for items no current developer is credited with; "" shows everyone. */
 export const OTHER_DEVELOPERS = '__other__'
@@ -30,8 +54,9 @@ export const OTHER_DEVELOPERS = '__other__'
 export const memberKey = (member: TeamMember) => member.id ?? member.uniqueName ?? member.displayName
 
 export function selectScheduledItems(plan: SprintPlan, selection: WorkSelection): WorkItemSummary[] {
-  if (selection.kind === 'all') {
-    return sortByQuickAssignPriority([...plan.rows.flatMap((row) => row.items), ...plan.otherItems])
+  if (selection.kind === 'all' || selection.kind === 'underway') {
+    const items = [...plan.rows.flatMap((row) => row.items), ...plan.otherItems]
+    return sortByQuickAssignPriority(selection.kind === 'all' ? items : items.filter((item) => plan.headStart?.byItem.has(item.id)))
   }
   const items = selection.kind === 'other'
     ? plan.otherItems

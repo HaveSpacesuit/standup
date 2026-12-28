@@ -606,73 +606,58 @@ export function AppNavigationRail({
         <DialogContent dividers sx={{ display: 'grid', gap: 2, pt: 1 }}>
           <Box>
             <Typography variant="body-md" component="h2" sx={{ mb: 0.5, fontWeight: 700 }}>
-              App structure
+              Get started
             </Typography>
             <Typography variant="body-sm" color="text.secondary">
-              Use the navigation rail to switch between pages.
-            </Typography>
-          </Box>
-
-          <Box component="ul" sx={{ m: 0, pl: 2.5, display: 'grid', gap: 1.25, color: 'text.secondary' }}>
-            <Typography component="li" variant="body-sm">
-              <strong>Development</strong> provides Developers and Sprint views for the team&apos;s work items.
-            </Typography>
-            <Typography component="li" variant="body-sm">
-              <strong>Quality Assurance</strong> focuses on sprint and work item health, including QA filters, state groups, tag groups, sprint lookback, and board highlights.
-            </Typography>
-            <Typography component="li" variant="body-sm">
-              <strong>Triage</strong> lists unfinished tagged work items and, optionally, Proposed-state bugs outside excluded iterations, with why each is listed, what each still needs before it is ready to clear, and how many working days it has been in triage. Switch to the Inbox to see what is new since your last visit and what is waiting on others. Items whose titles resemble another in the queue, an open bug, or a recently closed bug are flagged as possible duplicates or regressions, to compare side by side. Select an item to preview its repro steps, screenshots, comments, and links beside the list; the Up and Down arrows move through it, and its edge resizes it. Open items in Azure DevOps to triage them, or open the whole queue there as a query for bulk edits.
-            </Typography>
-            <Typography component="li" variant="body-sm">
-              <strong>Backlog</strong> ranks the team&apos;s open bugs, across all sprints, by development value: severity and impact (the Priority field) weighed against effort. Select a bug in the list to preview why it ranks where it does, with its repro steps, comments, and links, beside the list; the Up and Down arrows move through it.
-            </Typography>
-            <Typography component="li" variant="body-sm">
-              <strong>Sprint planning</strong> recommends a kickoff commitment based on the last five finished sprints, days off, and how much of the original plan the team typically completes. Choose developers for this sprint locally without changing team membership. Workload bars show room without individual throughput. Edit assignments, effort and sprints from Scheduled or Unassigned and others. Fill from backlog moves suggested bugs only after confirmation. History shows completed work, daily scope changes, and carry-over.
-            </Typography>
-            <Typography component="li" variant="body-sm">
-              <strong>Tests</strong> charts e2e test pass rates across configured build and release pipeline stages.
-            </Typography>
-            <Typography component="li" variant="body-sm">
-              <strong>Pipelines</strong> shows the last ten build or deployment results for each pipeline you watch.
-            </Typography>
-            <Typography component="li" variant="body-sm">
-              <strong>Settings</strong> stores Azure DevOps credentials, team configuration, and display preferences in browser storage.
+              Enter your Azure DevOps personal access token (PAT) under Settings &gt; Azure DevOps access. Then add or import a team under Settings &gt; Teams and save your changes. The token is kept for this browser session; team settings stay in this browser.
             </Typography>
           </Box>
 
           <Box>
             <Typography variant="body-md" component="h2" sx={{ mb: 0.5, fontWeight: 700 }}>
-              Configuration overview
+              Pages
             </Typography>
-            <Box component="ul" sx={{ m: 0, pl: 2.5, display: 'grid', gap: 1, color: 'text.secondary' }}>
+            <Box component="ul" sx={{ m: 0, pl: 2.5, display: 'grid', gap: 1.25, color: 'text.secondary' }}>
               <Typography component="li" variant="body-sm">
-                <strong>Azure DevOps access</strong> requires a PAT with Build, Code, Graph, Project and Team, Release, Test Management, and Work Items read scopes.
+                <strong>Inbox</strong> shows what needs your attention across teams, from pull requests to triage and monitoring alerts. Use Customize the Inbox to choose which sources to show.
               </Typography>
               <Typography component="li" variant="body-sm">
-                <strong>Teams</strong> lets you define an org, project, area path, iteration path, team name, and repository. Each team stores its own QA and development options.
+                <strong>My assignments</strong> brings together your work items and pull requests for the selected team. See what needs you or is waiting on others, and open Standup notes to prepare an update.
               </Typography>
               <Typography component="li" variant="body-sm">
-                <strong>Display</strong> toggles the app between light and dark mode, and can reopen Development and Quality Assurance on the view you used last. Neither changes your Azure DevOps data.
+                <strong>Development</strong> shows the team&apos;s work items and linked or standalone pull requests. Use Developers for a person-by-person standup or Sprint to review progress across the team.
+              </Typography>
+              <Typography component="li" variant="body-sm">
+                <strong>Quality Assurance</strong> tracks testing work and items that need a closer look. Switch between Testers and Flow to see how work is moving, or open Attention to find work with tracked tags.
+              </Typography>
+              <Typography component="li" variant="body-sm">
+                <strong>Triage</strong> shows work items that match your team&apos;s triage rules and explains why they&apos;re listed. Select an item to preview its details and investigate possible duplicates or regressions.
+              </Typography>
+              <Typography component="li" variant="body-sm">
+                <strong>Queries</strong> runs saved Azure DevOps work-item queries. Pick a query to review results and spot new or quiet items, or open it in Azure DevOps to edit the query.
+              </Typography>
+              <Typography component="li" variant="body-sm">
+                <strong>Pull requests</strong> tracks active PRs in the selected team&apos;s repository. Switch between Team PRs, My PRs, and To review to see required checks and who needs to act next.
+              </Typography>
+              <Typography component="li" variant="body-sm">
+                <strong>Backlog</strong> ranks the team&apos;s open bugs by severity and impact weighed against effort. Select a bug to see why it ranks where it does, or use Plan a sprint to find bugs that fit an effort budget.
+              </Typography>
+              <Typography component="li" variant="body-sm">
+                <strong>Sprint planning</strong> recommends how much work to commit based on past sprints and availability. Use Plan to review scheduled work and capacity, or History to see completed work, scope changes, and carry-over.
+                {' '}For upcoming sprints, select Head start to see work already underway. It frees up room only when early starts improved past delivery forecasts.
+              </Typography>
+              <Typography component="li" variant="body-sm">
+                <strong>Tests</strong> charts end-to-end pass rates from results published to Azure DevOps. Use Test options to choose build pipelines or release stages and set how far back to look.
+              </Typography>
+              <Typography component="li" variant="body-sm">
+                <strong>Pipelines</strong> tracks build and deployment outcomes. Add watches in Pipeline options, then use Runs for recent results or Calendar to investigate failures by day.
               </Typography>
             </Box>
           </Box>
 
-          <Box>
-            <Typography variant="body-md" component="h2" sx={{ mb: 0.5, fontWeight: 700 }}>
-              Useful behavior
-            </Typography>
-            <Box component="ul" sx={{ m: 0, pl: 2.5, display: 'grid', gap: 1, color: 'text.secondary' }}>
-              <Typography component="li" variant="body-sm">
-                Use the quick filter in the toolbar to match work item IDs, titles, sprint details, tags, PR titles, and team member names. On Backlog it matches any text shown in the table.
-              </Typography>
-              <Typography component="li" variant="body-sm">
-                / or Ctrl+F (Cmd+F on macOS) focuses the quick filter on Development, Quality Assurance, Triage, Queries, Pull requests, Backlog, Sprint planning (History), and Pipelines. The Development member filter can be cycled with Ctrl+Up and Ctrl+Down; during a standup the same keys move to the previous or next speaker.
-              </Typography>
-              <Typography component="li" variant="body-sm">
-                Team profiles and saved per-team options persist in local storage so the app can restore the currently selected setup on reload.
-              </Typography>
-            </Box>
-          </Box>
+          <Typography variant="body-sm" color="text.secondary">
+            When a page has a quick filter, press / or Ctrl+F (Cmd+F on macOS) to focus it.
+          </Typography>
         </DialogContent>
         <DialogActions>
           <Button size="small" onClick={() => setIsHelpDialogOpen(false)}>

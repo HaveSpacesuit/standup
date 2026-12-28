@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
   Alert,
   Box,
@@ -32,6 +32,7 @@ import { toErrorMessage } from '../hooks/queryErrors'
 import type { UndoableWrite } from '../hooks/useWorkItemEditor'
 import { rankBacklogBugs, type RankedBacklogBug } from '../utils/backlogValue'
 import { commitBugsToSprint } from '../utils/sprintCommitmentWrites'
+import { meanDeliveryError, type HeadStart } from '../utils/sprintHeadStart'
 import {
   getCommitmentShare,
   getFillCandidates,
@@ -47,7 +48,7 @@ import {
 import { readStringSelectValue } from '../utils/selectValues'
 import { getShortcutAction } from '../utils/workItemEditing'
 import { visuallyHiddenSx } from './developmentCardDisplay'
-import { formatPoints, formatShare, memberKey, plural } from './sprintPlanningDisplay'
+import { describeCommitmentGap, describeHeadStart, formatPointCount, formatPoints, formatShare, memberKey, plural } from './sprintPlanningDisplay'
 import { EditableFieldButton } from './WorkItemActions'
 import { useWorkItemEditing, type FieldChoices } from './workItemEditingContext'
 import { PersonLabel } from './WorkItemFields'
@@ -68,17 +69,81 @@ const explanationTableSx = {
   '& th, & td': { whiteSpace: 'normal', overflowWrap: 'anywhere', px: { xs: 0.5, sm: 1.5 } },
 } as const
 
+const stackedTableSx = {
+  display: 'block',
+  '& thead': { display: 'none' },
+  '& tbody, & tr, & th': { display: 'block' },
+  '& tr': { mb: 1.5, border: 1, borderColor: 'divider', borderRadius: 1 },
+  '& td': { display: 'flex', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 1, border: 0, overflowWrap: 'anywhere' },
+  '& td::before': { content: 'attr(data-label)', color: 'text.secondary', whiteSpace: 'nowrap' },
+  '& td [data-edit-field]': { mx: 0, minInlineSize: 24 },
+} as const
+
+function HeadStartExplanation({ headStart }: { headStart: HeadStart }) {
+  const { freshShare, stages, advantage, usual, checks } = headStart
+  const labels = { development: 'In development', review: 'In review', testing: 'In testing' }
+  const before = meanDeliveryError(checks, 'forecast')
+  const after = meanDeliveryError(checks, 'adjusted')
+  return (
+    <>
+      <Typography variant="body-lg" render={<h3 />} sx={stepHeadingSx}>Head start</Typography>
+      <Typography variant="body-md">
+        {plural(headStart.byItem.size, 'item is', 'items are')} already underway ({formatPointCount(headStart.effort)}). {describeHeadStart(headStart)}
+        {' '}This changes neither the original estimates nor expected delivery.
+      </Typography>
+      {freshShare !== null ? (
+        <>
+          <Typography variant="body-sm" color="text.secondary">
+            Of the points that were unstarted at kickoff, the team finished {formatShare(freshShare, 1)} by the next kickoff.
+            We multiply each stage&apos;s scheduled points by how much its completion rate exceeds that baseline.
+            This isn&apos;t a measure of how far along each item is.
+          </Typography>
+          <Table size="small" aria-label="Head start by kickoff stage" sx={{ ...explanationTableSx, '@container (max-width: 420px)': stackedTableSx }}>
+            <TableHead>
+              <TableRow>
+                <TableCell scope="col">Stage</TableCell>
+                <TableCell scope="col" align="right">Scheduled now</TableCell>
+                <TableCell scope="col" align="right">Past completion</TableCell>
+                <TableCell scope="col" align="right">Advantage</TableCell>
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {stages.map((row) => (
+                <TableRow key={row.stage}>
+                  <TableCell component="th" scope="row">{labels[row.stage]}</TableCell>
+                  <TableCell data-label="Scheduled now" align="right">{formatPoints(row.effort)} pts</TableCell>
+                  <TableCell data-label="Past completion" align="right">{row.share === null ? '—' : formatShare(row.share, 1)}</TableCell>
+                  <TableCell data-label="Advantage" align="right">{row.advantage === null ? 'Not verified' : `${formatPoints(row.advantage)} pts`}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+          {advantage > 0 && headStart.reason !== 'availability' ? (
+            <Typography variant="body-sm">
+              Estimated advantage: <b>{formatPointCount(advantage)}</b>. Expected delivery already includes the usual <b>{formatPointCount(usual)}</b>,
+              based on the share of past delivery associated with early starts. Only the difference can free up room.
+            </Typography>
+          ) : null}
+        </>
+      ) : null}
+      <Typography variant="body-sm" color="text.secondary">
+        Each stage needs estimates from at least two past sprints. We only free up room if the team forecast improved on average across
+        at least two later sprints with more work than usual in that stage. Each prediction uses only earlier results.
+        {before !== null && after !== null
+          ? ` Across ${plural(checks.length, 'comparison')}, the average miss was ${formatPointCount(before)} without the adjustment and ${formatPointCount(after)} with it.` : ''}
+      </Typography>
+    </>
+  )
+}
+
 function CarryOverExplanation({ plan }: { plan: SprintPlan }) {
-  const { carryOver, goal, load, reserve, gap } = plan
+  const { carryOver } = plan
   if (!carryOver) return null
   if (carryOver.status === 'unavailable') return <Typography>Carry-over not included. {carryOver.reason}</Typography>
   const { checks, calibrated, from, raw, tentative, projectedPercent } = carryOver
   return (
     <>
-      <Typography variant="body-lg" render={<h3 />} sx={stepHeadingSx}>Room for new work</Typography>
-      <Box sx={{ border: 1, borderColor: 'divider', borderRadius: 1, p: 1.5, typography: 'body-md' }}>
-        {goal} recommended − {formatPoints(load)} scheduled − {formatPoints(reserve)} projected carry-over = <b>{formatPoints(Math.abs(gap))} points {gap < 0 ? 'over' : 'left'}</b>
-      </Box>
+      {plan.headStart ? <Typography variant="body-lg" render={<h3 />} sx={stepHeadingSx}>Projected carry-over</Typography> : null}
       <Typography variant="body-md">
         At its current pace, {from} is projected to finish {projectedPercent}% of its effort, leaving {formatPoints(raw)} points open.
         {tentative ? ' Less than half the sprint has elapsed, so this estimate is tentative.' : ''}
@@ -142,7 +207,23 @@ export function CommitmentExplanationDialog({ plan, summary, target, unforecast,
   return (
     <Dialog open onClose={onClose} fullWidth maxWidth="md">
       <DialogTitle>Why this recommendation?</DialogTitle>
-      <DialogContent sx={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 1.5 }}>
+      <DialogContent sx={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 1.5, containerType: 'inline-size' }}>
+        {plan.headStart || plan.carryOver?.status === 'ready' ? (
+          <>
+            <Typography variant="body-lg" render={<h3 />} sx={stepHeadingSx}>
+              {plan.headStart ? 'Room for new work' : 'Commitment with projected carry-over'}
+            </Typography>
+            <Box sx={{ border: 1, borderColor: 'divider', borderRadius: 1, p: 1.5, typography: 'body-md' }}>
+              {plan.headStart?.credit ? (
+                <div>{formatPoints(plan.load)} scheduled − {formatPoints(plan.headStart.credit)} head start = <b>{formatPoints(plan.remaining)} estimated remaining</b></div>
+              ) : null}
+              {plan.goal} recommended − {formatPoints(plan.remaining)} {plan.headStart?.credit ? 'remaining' : 'scheduled'}
+              {plan.carryOver?.status === 'ready' ? ` − ${formatPoints(plan.reserve)} projected carry-over` : ''}
+              {' '}= <b>{describeCommitmentGap(plan.gap)}</b>
+            </Box>
+          </>
+        ) : null}
+        {plan.headStart ? <HeadStartExplanation headStart={plan.headStart} /> : null}
         <CarryOverExplanation plan={plan} />
         <Typography variant="body-lg" render={<h3 />} sx={stepHeadingSx}>1. Forecast what the team will deliver</Typography>
         <Typography variant="body-md">
@@ -198,13 +279,13 @@ export function CommitmentExplanationDialog({ plan, summary, target, unforecast,
           <Typography variant="body-sm" color="text.secondary">Left out because they couldn&apos;t be read: {failedSprints.join(', ')}.</Typography>
         ) : null}
 
-        <Typography variant="body-lg" render={<h3 />} sx={stepHeadingSx}>3. Commit to that share and keep the rest flexible</Typography>
+        <Typography variant="body-lg" render={<h3 />} sx={stepHeadingSx}>3. Set the commitment and planned buffer</Typography>
         <Box sx={{ border: 1, borderColor: 'divider', borderRadius: 1, p: 1.5, typography: 'body-md' }}>
           <b>{formatPoints(plan.capacity)}</b> expected delivery × {formatShare(plan.commitmentRate, 1)} kickoff completion = <b>{plan.goal} points</b> recommended kickoff commitment, rounded down
         </Box>
         <Typography variant="body-md">
-          The other <b>{formatPoints(plan.flexible)} points</b> are flexible room for work that comes up during the sprint. Additions aren&apos;t
-          subtracted from the commitment; they&apos;re what the flexible room is for.
+          The planned buffer is expected delivery minus the recommended commitment: <b>{formatPointCount(plan.flexible)}</b>.
+          It allows for work that comes up mid-sprint. Scheduled work above commitment and any carry-over can use some or all of it.
         </Typography>
 
         <Typography variant="body-lg" render={<h3 />} sx={stepHeadingSx}>4. Compare scope signals</Typography>
@@ -283,20 +364,32 @@ export function PlanningDevelopersDialog({ sprint, developers, excludedIds, onSa
 }
 
 /** Only the team-wide lists show estimates and allow edits, not the individual workload drill-down. */
-export function ScheduledWorkDialog({ heading, items, team, choices, reassignIds, onClose }: {
+export function ScheduledWorkDialog({ heading, items, headStart, team, choices, reassignIds, onClose }: {
   heading: string
   items: readonly WorkItemSummary[]
+  /** Undefined for other work lists; null when an edit removes the last item from Head start. */
+  headStart?: HeadStart | null
   team: Pick<TeamProfile, 'orgName' | 'projectName'>
   choices: FieldChoices | null
   reassignIds: ReadonlySet<number>
   onClose: () => void
 }) {
   const editing = useWorkItemEditing()
+  const closeButton = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (headStart === null) closeButton.current?.focus()
+  }, [headStart])
   return (
     <Dialog open onClose={onClose} fullWidth maxWidth={choices ? 'lg' : 'md'}>
       <DialogTitle>{heading}</DialogTitle>
       {/* Anchor the links' visually hidden labels to this scroller so they don't extend the outer dialog. */}
       <DialogContent sx={{ position: 'relative', containerType: 'inline-size', overscrollBehavior: 'contain' }}>
+        {headStart ? (
+          <Typography variant="body-md" sx={{ mb: 1.5 }}>
+            {plural(items.length, 'item is', 'items are')} already underway ({formatPointCount(headStart.effort)}). {describeHeadStart(headStart)}
+            {' '}The adjustment doesn&apos;t change estimates in Azure DevOps.
+          </Typography>
+        ) : null}
         {choices && editing && items.length ? (
           <Typography variant="body-sm" color="text.secondary" sx={{ mb: 1.5 }}>
             {editing.editor.lockedReason ?? 'Select an assignee, effort estimate or sprint to change it. Changes save immediately in Azure DevOps.'}
@@ -307,16 +400,7 @@ export function ScheduledWorkDialog({ heading, items, team, choices, reassignIds
             size="small"
             stickyHeader
             aria-label={heading}
-            sx={{
-              '@container (max-width: 720px)': {
-                display: 'block',
-                '& thead': { display: 'none' },
-                '& tbody, & tr, & th': { display: 'block' },
-                '& tr': { mb: 1.5, border: 1, borderColor: 'divider', borderRadius: 1 },
-                '& td': { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, border: 0, overflowWrap: 'anywhere' },
-                '& td::before': { content: 'attr(data-label)', color: 'text.secondary', whiteSpace: 'nowrap' },
-              },
-            }}
+            sx={{ '@container (max-width: 720px)': stackedTableSx }}
           >
             <TableHead>
               <TableRow>
@@ -382,10 +466,10 @@ export function ScheduledWorkDialog({ heading, items, team, choices, reassignIds
               ))}
             </TableBody>
           </Table>
-        ) : <Typography>Nothing is scheduled here yet.</Typography>}
+        ) : <Typography role="status">{headStart === null ? 'No estimated work is underway now.' : 'Nothing is scheduled here yet.'}</Typography>}
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose}>Close</Button>
+        <Button ref={closeButton} onClick={onClose}>Close</Button>
       </DialogActions>
     </Dialog>
   )
@@ -508,6 +592,7 @@ export function FillCommitmentDialog({ queryEngine, team, iterations, target, pl
           Estimated bugs from the backlog or ended sprints, in value order.
           {owner.kind === 'keep' ? ' Only the team gap is checked, not individual workloads.' : ' Each suggestion fits both the team gap and the developer’s remaining share.'}
           {owner.kind === 'keep' && plan.excluded.size ? ' Bugs assigned to excluded developers are skipped.' : null}
+          {plan.headStart?.credit ? ` Head start reduced the estimated workload by ${formatPointCount(plan.headStart.credit)}.` : null}
           {plan.reserve > 0 ? ` The gap already sets aside ${formatPoints(plan.reserve)} points for projected carry-over.` : null}
           {plan.carryOver?.status === 'unavailable' ? ' Carry-over is not included because the forecast is unavailable.' : null}
         </Typography>

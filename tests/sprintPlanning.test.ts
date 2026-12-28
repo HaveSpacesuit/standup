@@ -27,6 +27,7 @@ const {
 const { selectScheduledItems } = await server.ssrLoadModule('/src/features/standup/components/sprintPlanningDisplay.ts')
 const { commitBugsToSprint } = await server.ssrLoadModule('/src/features/standup/utils/sprintCommitmentWrites.ts')
 const { projectCarryOver } = await server.ssrLoadModule('/src/features/standup/utils/sprintCarryOver.ts')
+const { createHeadStartEstimator } = await server.ssrLoadModule('/src/features/standup/utils/sprintHeadStart.ts')
 const { getSprintWindow, classifyRetrospectiveItem } = await server.ssrLoadModule('/src/features/standup/utils/sprintRetrospective.ts')
 
 const ADA = { id: 'a', displayName: 'Ada', uniqueName: 'ada@example.com' }
@@ -236,6 +237,144 @@ test('replays the same weekday fraction, correcting by stage only after improvem
   assert.equal(reversed.reserve, 20)
   first.retrospective.unreadItemIds.push(1)
   assert.equal(projectCarryOver(args).calibrated, false, 'incomplete history cannot supply the second comparison')
+})
+
+const noDaysOff = { teamDays: [], members: [] }
+const statesByType = { bug: [
+  { name: 'Done', category: 'Completed' }, { name: 'Dropped', category: 'Removed' },
+  { name: 'Implementing', category: 'InProgress' }, { name: 'Ready for review', category: 'Resolved' },
+] }
+
+/** Half the fresh points and all the review points finish. Added work contributes only to throughput. */
+function kickoffHistory(added = [20, 20, 20, 20, 20], stage = 'In Code Review') {
+  return [10, 10, 20, 30, 30].map((early, i) => {
+    const date = (offset: number) => new Date(Date.UTC(2025, 0, 6 + 7 * i + offset)).toISOString().slice(0, 10)
+    const iteration = sprint(`S${i + 1}`, date(0), date(4), []).sprint
+    const scope = { areaPath: 'Proj', workItemTypes: ['bug'], statesByType }
+    const change = (offset: number, fields: Record<string, unknown>) => ({
+      fields: Object.fromEntries(Object.entries({ ...fields, 'System.ChangedDate': `${date(offset)}T12:00:00` })
+        .map(([name, newValue]) => [name, { newValue }])),
+    })
+    const card = (id: number, effort: number, state: string, done = true, planned = true) => classifyRetrospectiveItem(id, [
+      change(planned ? -1 : 1, {
+        'System.IterationPath': iteration.path, 'System.AreaPath': 'Proj', 'System.WorkItemType': 'Bug',
+        'System.State': state, 'System.AssignedTo': ADA, 'Microsoft.VSTS.Scheduling.Effort': effort,
+      }),
+      change(2, { 'System.State': done ? 'Done' : 'In Code Review' }),
+    ], iteration, scope)
+    const items = [card(1, 10, 'New'), card(2, 10, 'New', false), card(3, early, stage), card(4, added[i], stage, true, false)]
+    return { retrospective: { sprint: iteration, ...getSprintWindow(iteration), items, unreadItemIds: new Array<number>() }, daysOff: noDaysOff }
+  })
+}
+
+function headStartPlan(baseline: ReturnType<typeof kickoffHistory>, overrides: Record<string, unknown> = {}) {
+  const developers = [ADA, BO]
+  const developerOf = (entry: { assignmentTrail: unknown[] }) => resolveItemDeveloper(entry, memberFor, isTester).member
+  return planSprint({
+    sprint: upcoming, developers, memberFor, commitmentRate: 0.9, daysOff: noDaysOff,
+    histories: measureDeveloperHistory(baseline, developers, developerOf),
+    estimateHeadStart: createHeadStartEstimator({
+      baseline, developers, developerOf, statesByType, testingStates: ['Ready for testing'],
+      tagRules: [{ id: 'review', tag: 'pull request', action: 'Review' }, { id: 'hide', tag: 'hidden', action: 'unlisted' }],
+    }),
+    scheduled: [
+      { id: 1, workItemType: 'Bug', effort: 80, assignedTo: ADA, state: 'In Code Review' },
+      { id: 2, workItemType: 'Bug', effort: 15, assignedTo: ADA, state: 'New' },
+    ],
+    ...overrides,
+  })
+}
+
+test('Head start frees only the extra delivery above a normal kickoff, including in the developer bar and backlog budget', () => {
+  const carryOver = { status: 'ready', reserve: 5, byDeveloper: new Map([[ADA, 5]]) }
+  const plan = headStartPlan(kickoffHistory().reverse(), { carryOver })
+  assert.equal(plan.capacity, 100)
+  assert.equal(plan.goal, 90)
+  assert.equal(plan.load, 95, 'the scheduled total and estimates stay intact')
+  assert.equal(plan.headStart.advantage, 40, '80 review points × (100% delivered in review − 50% when new)')
+  assert.equal(plan.headStart.usual, 20, 'the last five sprints averaged 10 points of advantage per five working days')
+  assert.equal(plan.headStart.credit, 20)
+  assert.equal(plan.remaining, 75)
+  assert.equal(plan.gap, 10)
+  assert.equal(getWorkloadStatus(plan.rows[0]), 'near')
+  const fill = suggestCommitmentFill([bug(9, 11), bug(10, 10)], plan, { kind: 'balance' }, new Set(), memberFor)
+  assert.equal(fill.used, 10)
+  assert.equal(fill.picks[0].owner, ADA)
+  assert.deepEqual(selectScheduledItems(plan, { kind: 'underway' }).map(({ effort }: { effort: number }) => effort), [80])
+  const usual = headStartPlan(kickoffHistory(), { scheduled: [{ id: 3, effort: 40, state: 'Active', tags: ['pull request'] }] })
+  assert.equal(usual.headStart.credit, 0, 'ordinary early starts are already reflected in historical throughput')
+  const shorter = headStartPlan(kickoffHistory(), { daysOff: { teamDays: [upcoming.startDate], members: [] } })
+  assert.equal(shorter.capacity, 90)
+  assert.equal(shorter.headStart.usual, 18)
+})
+
+test('Head start replays only earlier history and leaves work at full effort without better delivery forecasts', () => {
+  const flat = headStartPlan(kickoffHistory([20, 20, 10, 0, 0]))
+  assert.equal(flat.headStart.checks[0].forecast, 40)
+  assert.equal(flat.headStart.checks[0].adjusted, 45, 'the third sprint cannot train its own prediction')
+  assert.equal(flat.headStart.checks[0].actual, 40)
+  assert.equal(flat.headStart.credit, 0)
+  assert.equal(flat.remaining, flat.load)
+  const incomplete = kickoffHistory().slice(0, 4)
+  incomplete[2].retrospective.unreadItemIds.push(5)
+  const sparse = headStartPlan(incomplete)
+  assert.equal(sparse.headStart.checks.length, 1)
+  assert.equal(sparse.headStart.credit, 0)
+  const current = headStartPlan(kickoffHistory(), { sprint: active })
+  assert.equal(current.headStart, null, 'progress after kickoff is not a head start')
+})
+
+test('Head start follows live stages and QA rules, without discounting hidden, unestimated or unsupported work', () => {
+  const history = kickoffHistory(undefined, 'Ready for testing')
+  const work = [
+    { id: 1, state: 'Ready for Testing', effort: 80, assignedTo: QA },
+    { id: 2, state: 'Active', effort: 4, assignedTo: ADA },
+    { id: 3, state: 'Ready for testing', effort: 20, tags: ['hidden'] },
+    { id: 4, state: 'Ready for testing' },
+  ]
+  const plan = headStartPlan(history, { scheduled: work })
+  assert.equal(plan.headStart.credit, 20)
+  assert.equal(plan.headStart.byItem.get(2), 0, 'development cannot borrow testing results')
+  assert.equal(plan.rows[0].headStart, 0, 'QA-owned work changes the team budget, not an unrelated developer’s share')
+  assert.equal(plan.unestimated, 1)
+  assert.equal(plan.otherLoad, 100)
+  assert.equal(plan.remaining, 84)
+  const after = headStartPlan(history, { scheduled: work.slice(2) })
+  assert.equal(after.headStart, null)
+  assert.equal(after.remaining, 20)
+})
+
+test('Head start recognizes custom workflow states but does not free space for excluded developers or missing availability', () => {
+  const history = kickoffHistory(undefined, 'Implementing')
+  const scheduled = [
+    { id: 1, workItemType: 'Bug', state: 'Active', effort: 80, assignedTo: ADA },
+    { id: 2, workItemType: 'Bug', state: 'Implementing', effort: 50, assignedTo: BO },
+  ]
+  const plan = headStartPlan(history, { scheduled, excluded: new Set([BO]) })
+  assert.equal(plan.headStart.credit, 20)
+  assert.deepEqual([...plan.headStart.byItem.keys()], [1])
+  assert.equal(plan.remaining, 110, 'the excluded developer’s work is still counted in full')
+  const unknownDays = headStartPlan(history, { scheduled, daysOff: null })
+  assert.equal(unknownDays.headStart.credit, 0)
+  assert.equal(unknownDays.remaining, 130)
+})
+
+test('successful review forecasts cannot validate a newly observed development stage', () => {
+  const history = kickoffHistory()
+  for (const { retrospective } of history.slice(-2)) {
+    const review = retrospective.items[2]
+    retrospective.items.push({
+      ...review, id: 5, effort: 5, plannedEffort: 5,
+      forecastHistory: [{ at: retrospective.kickoffAt, value: { state: 'Active', tags: '', effort: 5 } }],
+    })
+  }
+  const activeWork = { id: 1, workItemType: 'Bug', state: 'Active', effort: 80, assignedTo: ADA }
+  const reviewWork = { id: 2, workItemType: 'Bug', state: 'Ready for review', effort: 80, assignedTo: ADA }
+  const activeOnly = headStartPlan(history, { scheduled: [activeWork] })
+  assert.equal(activeOnly.headStart.credit, 0, 'two recent starts provide a rate, but no later sprints tested it')
+  const mixed = headStartPlan(history, { scheduled: [activeWork, reviewWork] })
+  assert.equal(mixed.headStart.byItem.get(1), 0)
+  assert.ok(mixed.headStart.byItem.get(2) > 0, 'review has its own tested history')
 })
 
 test('Scheduled work uses Quick assign priority across assignees without filtering the plan', () => {
