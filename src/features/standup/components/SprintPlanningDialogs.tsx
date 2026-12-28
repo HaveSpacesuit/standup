@@ -51,6 +51,7 @@ import { getShortcutAction } from '../utils/workItemEditing'
 import { visuallyHiddenSx } from './developmentCardDisplay'
 import { HEAD_START_STAGE_LABELS, describeCommitmentGap, describeHeadStart, formatPointCount, formatPoints, formatShare, memberKey, plural } from './sprintPlanningDisplay'
 import { EditableFieldButton } from './WorkItemActions'
+import { WorkItemTypeIcon } from './WorkItemCardParts'
 import { useWorkItemEditing, type FieldChoices } from './workItemEditingContext'
 import { PersonLabel } from './WorkItemFields'
 import { stickyHeadCellSx } from './workItemTableDisplay'
@@ -445,7 +446,10 @@ export function ScheduledWorkDialog({ heading, items, headStart, team, choices, 
                   }}
                 >
                   <TableCell component="th" scope="row" sx={{ overflowWrap: 'anywhere' }}>
-                    <Typography variant="body-sm" color="text.secondary" component="span" sx={{ mr: 0.75 }}>{item.workItemType} {item.id}</Typography>
+                    <Typography variant="body-sm" color="text.secondary" component="span" sx={{ mr: 0.75, fontVariantNumeric: 'tabular-nums' }}>
+                      {item.workItemIconUrl ? <WorkItemTypeIcon item={item} /> : `${item.workItemType} `}
+                      {item.id}
+                    </Typography>
                     <ItemLink team={team} id={item.id} label={item.title} url={item.workItemUrl} />
                   </TableCell>
                   <TableCell data-label="State">{item.state ?? '—'}</TableCell>
