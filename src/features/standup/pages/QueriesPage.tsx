@@ -1019,6 +1019,14 @@ export function QueriesPage(props: Props) {
   return (
     <>
       <PageToolbar iconHref={svgFind} title="Queries" isPageTitle wrap>
+        <QuickFilterField
+          label="Quick filter query work items"
+          value={filter}
+          onChange={setFilter}
+          onClear={() => setFilter('')}
+          inputRef={props.quickFilterInputRef}
+          disabled={!canLoad || !items.length}
+        />
         {pins.length ? (
           <FormControl size="small" sx={{ minWidth: 120, flex: '0 1 220px' }}>
             <Select
@@ -1042,14 +1050,6 @@ export function QueriesPage(props: Props) {
             </Select>
           </FormControl>
         ) : null}
-        <QuickFilterField
-          label="Quick filter query work items"
-          value={filter}
-          onChange={setFilter}
-          onClear={() => setFilter('')}
-          inputRef={props.quickFilterInputRef}
-          disabled={!canLoad || !items.length}
-        />
         {pins.length ? (
           <AppTooltip title="Open this query in Azure DevOps, to edit it or make bulk changes" describeChild>
             <span>

@@ -10,6 +10,8 @@ type PageToolbarProps = {
   children?: ReactNode
 }
 
+const compactTitle = '@container (max-width: 50rem)'
+
 export function PageToolbar({ iconHref, title, isPageTitle = false, wrap = false, children }: PageToolbarProps) {
   return (
     <AppBar position="static" sx={{ containerType: 'inline-size', flexShrink: 0 }}>
@@ -19,7 +21,8 @@ export function PageToolbar({ iconHref, title, isPageTitle = false, wrap = false
             display: 'flex',
             alignItems: 'center',
             gap: 1.5,
-            flexShrink: 0,
+            flex: '0 0 13rem',
+            [compactTitle]: { flexBasis: 'auto' },
           }}
         >
           <Box
@@ -36,8 +39,8 @@ export function PageToolbar({ iconHref, title, isPageTitle = false, wrap = false
             variant="body-lg"
             sx={{
               fontWeight: 700,
-              whiteSpace: 'nowrap',
-              '@container (max-width: 800px)': {
+              overflowWrap: 'anywhere',
+              [compactTitle]: {
                 position: 'absolute',
                 width: 1,
                 height: 1,
