@@ -948,8 +948,9 @@ picks among the current and next two sprints.
   sprint's share and the arithmetic.
 - **Scheduled** is the effort of the planned sprint's open work. If it exceeds the recommended
   commitment, the legend splits the scheduled total into **Within commitment** and **Above commitment**.
-  The solid line marks the recommendation. If the plan extends past **Expected delivery**, a dashed
-  line marks that threshold unless it coincides with the recommendation.
+  The triangles mark **Recommended commitment** above the bar and **Expected delivery** below it.
+  Select **Expected delivery** to see the calculation. The solid line marks the commitment; a dashed
+  line marks expected delivery when the plan exceeds it and the two marks are distinct.
   **Refresh scheduled work** rereads scheduled work and the current-sprint projection together and
   shows the change in scheduled effort since the last check. The toolbar refresh also rereads days off.
   Open **Scheduled** or **Unassigned and others** and select an assignee, effort estimate or sprint to

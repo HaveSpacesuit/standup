@@ -642,7 +642,7 @@ export function SprintCalendarDialog({ onClose, onSaved, queryEngine, team, team
         maxWidth="xl"
         scroll="paper"
         aria-labelledby="sprint-calendar-title"
-        sx={{ '& .MuiDialog-paper': { minHeight: fullScreen ? '100%' : 580, maxHeight: 'calc(100% - 48px)' } }}
+        slotProps={{ paper: { sx: { height: { xs: '100%', md: '52rem' }, maxHeight: 'calc(100% - 48px)' } } }}
       >
         <DialogTitle id="sprint-calendar-title" sx={{ display: 'flex', alignItems: 'center', gap: 1.25, py: 1.25, px: 2 }}>
           <Icon href={svgCalendar} />
@@ -656,23 +656,25 @@ export function SprintCalendarDialog({ onClose, onSaved, queryEngine, team, team
         </DialogTitle>
         <Divider />
         <DialogContent sx={{ p: { xs: 1, sm: 2 }, display: 'flex', flexDirection: 'column', gap: 1.5 }}>
-          <Stack direction="row" sx={{ gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
-            <Typography component="h2" variant="body-md" sx={{ mr: 1, fontWeight: 700 }}>
+          <Stack direction="row" sx={{ columnGap: 2, rowGap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
+            <Stack direction="row" role="group" aria-label="Week navigation" sx={{ gap: 1, alignItems: 'center', flexShrink: 0 }}>
+              <IconButton label="Previous week" onClick={() => changeWindow(-1)} size="small" disabled={busy}>
+                <Icon href={svgChevronLeft} />
+              </IconButton>
+              <Button size="small" variant="outlined" disabled={busy} onClick={() => {
+                const now = new Date()
+                setWindowStart(startOfCalendarWeek(now))
+                selectDate(now)
+              }}>
+                Today
+              </Button>
+              <IconButton label="Next week" onClick={() => changeWindow(1)} size="small" disabled={busy}>
+                <Icon href={svgChevronRight} />
+              </IconButton>
+            </Stack>
+            <Typography component="h2" variant="body-md" sx={{ fontWeight: 700 }}>
               {getWindowLabel(days[0], windowEnd)}
             </Typography>
-            <IconButton label="Previous week" onClick={() => changeWindow(-1)} size="small" disabled={busy}>
-              <Icon href={svgChevronLeft} />
-            </IconButton>
-            <Button size="small" variant="outlined" disabled={busy} onClick={() => {
-              const now = new Date()
-              setWindowStart(startOfCalendarWeek(now))
-              selectDate(now)
-            }}>
-              Today
-            </Button>
-            <IconButton label="Next week" onClick={() => changeWindow(1)} size="small" disabled={busy}>
-              <Icon href={svgChevronRight} />
-            </IconButton>
             <Typography variant="body-sm" color="text.secondary" sx={{ ml: { sm: 'auto' } }}>
               Working days left / total · Includes today · Weekends excluded
             </Typography>

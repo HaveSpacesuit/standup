@@ -60,7 +60,10 @@ type Props = {
 const cardSx: SxProps<Theme> = { border: 1, borderColor: 'divider', borderRadius: 1, p: 2, display: 'grid', gap: 1.5, alignContent: 'start' }
 const swatchSx = (background: string): SxProps<Theme> => ({ display: 'inline-block', width: 10, height: 10, borderRadius: 0.25, background, flex: '0 0 auto' })
 const legendItemSx: SxProps<Theme> = { display: 'inline-flex', alignItems: 'center', gap: 0.75, whiteSpace: 'nowrap' }
-const deliveryMarkerSx = { borderLeft: '2px dashed var(--stratakit-color-text-neutral-primary)', bgcolor: 'var(--stratakit-color-bg-page-base)' }
+const meterLineSx = {
+  position: 'absolute', insetBlock: 0, ml: '-1px', borderLeft: '2px solid currentColor',
+  bgcolor: 'var(--stratakit-color-bg-page-base)', boxShadow: '0 0 0 1px var(--stratakit-color-bg-page-base)',
+}
 
 const STATUS_TEXT_COLOR: Partial<Record<WorkloadStatus, string>> = {
   above: 'var(--stratakit-color-text-attention-base)',
@@ -77,23 +80,60 @@ function describeRefresh(scheduled: ScheduledWork, load: number): string {
   return `Checked again ${time} · ${delta > 0 ? '+' : '−'}${formatPoints(Math.abs(delta))} points since last check`
 }
 
-function CommitmentMeter({ plan, showDeliveryMarker }: { plan: SprintPlan; showDeliveryMarker: boolean }) {
+function MeterTick({ percent, side, children }: { percent: number; side: 'above' | 'below'; children: ReactNode }) {
+  const above = side === 'above'
+  return (
+    <Box sx={{
+      containerType: 'inline-size', display: 'flex', flexDirection: above ? 'column' : 'column-reverse', alignItems: 'flex-start', gap: 0.5,
+      '&::after': {
+        content: '""', width: 12, marginInlineStart: `calc(${percent}% - 6px)`,
+        borderTop: '7px solid currentColor',
+        clipPath: above ? 'polygon(0 0, 100% 0, 50% 100%)' : 'polygon(0 100%, 100% 100%, 50% 0)',
+      },
+    }}>
+      <Box sx={{
+        typography: 'body-sm', textAlign: 'center', maxInlineSize: '100%',
+        // cqi measures the meter, % the label. Only the label shifts inward at the ends.
+        translate: `clamp(0px, ${percent}cqi - 50%, 100cqi - 100%)`,
+      }}>
+        {children}
+      </Box>
+    </Box>
+  )
+}
+
+function CommitmentMeter({ plan, onExplain }: Pick<Props, 'plan' | 'onExplain'>) {
   const { load, reserve, goal, capacity, flexible, gap } = plan
   const scale = Math.max(load + reserve, capacity, goal, 1)
-  const at = (value: number) => `${Math.min(100, value / scale * 100)}%`
+  const percent = (value: number) => Math.min(100, value / scale * 100)
+  const at = (value: number) => `${percent(value)}%`
+  const showDeliveryLine = capacity > goal && load + reserve > capacity
   const projection = reserve ? ` ${formatPoints(reserve)} points of projected carry-over;` : ''
   const excess = load > goal ? `, including ${formatPoints(load - goal)} above the recommended commitment` : ''
   const label = `${formatPoints(load)} points scheduled${excess};${projection} recommended commitment ${goal} points; ${gap >= 0
     ? `${formatPoints(gap)} points left to plan`
     : `${formatPoints(-gap)} points over`}; ${formatPoints(flexible)} points of flexible room; expected delivery ${formatPoints(capacity)} points.`
   return (
-    <Box role="img" aria-label={label} sx={{ position: 'relative', height: 18, borderRadius: 0.5, bgcolor: METER_TRACK_COLOR, overflow: 'hidden' }}>
-      <Box sx={{ position: 'absolute', insetBlock: 0, left: 0, width: at(Math.min(load, goal)), bgcolor: PLANNING_COLORS.scheduled }} />
-      <Box sx={{ position: 'absolute', insetBlock: 0, left: at(goal), width: at(flexible), background: PLANNING_COLORS.flexible }} />
-      {load > goal ? <Box sx={{ position: 'absolute', insetBlock: 0, left: at(goal), width: at(load - goal), bgcolor: PLANNING_COLORS.over }} /> : null}
-      {reserve > 0 ? <Box sx={{ position: 'absolute', insetBlock: 0, left: at(load), width: at(reserve), background: PLANNING_COLORS.projected }} /> : null}
-      <Box sx={{ position: 'absolute', insetBlock: 0, left: at(goal), width: 2, ml: '-1px', bgcolor: 'var(--stratakit-color-text-neutral-primary)' }} />
-      {showDeliveryMarker ? <Box sx={{ ...deliveryMarkerSx, position: 'absolute', insetBlock: 0, left: at(capacity), ml: '-1px' }} /> : null}
+    <Box sx={{ minWidth: 0, color: 'text.primary' }}>
+      <MeterTick percent={percent(goal)} side="above">
+        <span aria-hidden="true">Recommended commitment <b>{goal}</b></span>
+      </MeterTick>
+      <Box role="img" aria-label={label} sx={{
+        position: 'relative', height: 18, borderRadius: 0.5, bgcolor: METER_TRACK_COLOR, overflow: 'clip',
+        '@media (forced-colors: active)': { outline: '1px solid CanvasText' },
+      }}>
+        <Box sx={{ position: 'absolute', insetBlock: 0, left: 0, width: at(Math.min(load, goal)), bgcolor: PLANNING_COLORS.scheduled }} />
+        <Box sx={{ position: 'absolute', insetBlock: 0, left: at(goal), width: at(flexible), background: PLANNING_COLORS.flexible }} />
+        {load > goal ? <Box sx={{ position: 'absolute', insetBlock: 0, left: at(goal), width: at(load - goal), bgcolor: PLANNING_COLORS.over }} /> : null}
+        {reserve > 0 ? <Box sx={{ position: 'absolute', insetBlock: 0, left: at(load), width: at(reserve), background: PLANNING_COLORS.projected }} /> : null}
+        <Box sx={{ ...meterLineSx, left: at(goal) }} />
+        {showDeliveryLine ? <Box sx={{ ...meterLineSx, left: at(capacity), borderLeftStyle: 'dashed' }} /> : null}
+      </Box>
+      <MeterTick percent={percent(capacity)} side="below">
+        <Link component="button" type="button" onClick={onExplain} sx={{ typography: 'body-sm', minBlockSize: 24 }}>
+          Expected delivery <b>{formatPoints(capacity)}</b>
+        </Link>
+      </MeterTick>
     </Box>
   )
 }
@@ -106,7 +146,6 @@ function Summary({ plan, summary, scheduledPending, onFill, onShowWork, onExplai
   const { gap, load, goal, capacity, flexible, commitmentRate, unestimated, reserve, carryOver } = plan
   const projection = carryOver?.status === 'ready' ? carryOver : null
   const over = gap < 0
-  const showDeliveryMarker = capacity > goal && load + reserve > capacity
   if (!plan.rows.some((row) => row.forecast !== null)) {
     const noParticipants = !plan.rows.length && plan.excluded.size > 0
     return (
@@ -141,7 +180,7 @@ function Summary({ plan, summary, scheduledPending, onFill, onShowWork, onExplai
           ? <Button variant="outlined" onClick={() => onShowWork({ kind: 'all' })}>Review scheduled work</Button>
           : gap > 0 && onFill ? <Button variant="contained" onClick={onFill} disabled={scheduledPending}>Fill from backlog</Button> : null}
       </Box>
-      <CommitmentMeter plan={plan} showDeliveryMarker={showDeliveryMarker} />
+      <CommitmentMeter plan={plan} onExplain={onExplain} />
       <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', columnGap: 2, rowGap: 0.75 }}>
         <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', columnGap: 2, rowGap: 0.5, typography: 'body-sm' }}>
           <LegendButton onClick={() => onShowWork({ kind: 'all' })}>
@@ -166,15 +205,8 @@ function Summary({ plan, summary, scheduledPending, onFill, onShowWork, onExplai
             </LegendButton>
           ) : null}
           <Box component="span" sx={legendItemSx}>
-            <Box component="span" sx={{ width: 2, height: 12, bgcolor: 'var(--stratakit-color-text-neutral-primary)' }} />Recommended commitment <b>{goal}</b>
-          </Box>
-          <Box component="span" sx={legendItemSx}>
             <Box component="span" sx={swatchSx(PLANNING_COLORS.flexible)} />Flexible room <b>{formatPoints(flexible)}</b>
           </Box>
-          <LegendButton onClick={onExplain}>
-            {showDeliveryMarker ? <Box component="span" sx={{ ...deliveryMarkerSx, height: 12 }} /> : null}
-            Expected delivery <b>{formatPoints(capacity)}</b>
-          </LegendButton>
         </Box>
         <Link component="button" type="button" onClick={onExplain} sx={{ typography: 'body-sm' }}>Why this recommendation?</Link>
       </Box>
