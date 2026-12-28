@@ -78,8 +78,8 @@ const byName = (a: TeamMember, b: TeamMember) => a.displayName.localeCompare(b.d
 
 /**
  * Plans the next sprint from the team's own history: expected delivery from each developer's recent pace and days off,
- * a kickoff commitment from how much of past kickoff plans got done, and where there's room. History shows the sprints
- * it learns from.
+ * a kickoff commitment from how much of past kickoff plans got done, and where there's room. Only Head start looks
+ * further back than the sprints shown in History.
  */
 export function SprintPlanningPage({ patConfigured, queryEngine, teamOptions, selectedTeamId, onTeamChange, teamManagementUrl, workItemTypes, tagRules, qaOptions, quickFilterInputRef }: Props) {
   const team = teamOptions.find((option) => option.id === selectedTeamId)
@@ -91,10 +91,21 @@ export function SprintPlanningPage({ patConfigured, queryEngine, teamOptions, se
   const [developerFilter, setDeveloperFilter] = useState('')
   const [filter, setFilter] = useState('')
   const [dialog, setDialog] = useState<Dialog | null>(null)
+  const historyDetailRef = useRef<HTMLElement>(null)
   const headStartReturnRef = useRef<HTMLButtonElement>(null)
+  const restoreHeadStartFocus = useCallback(() => {
+    requestAnimationFrame(() => {
+      if (document.activeElement === document.body) headStartReturnRef.current?.focus()
+    })
+  }, [])
+  // A history result can move the focused button from the explanation to the legend.
+  const trackHeadStartButton = useCallback((button: HTMLButtonElement | null) => {
+    if (!button && document.activeElement === headStartReturnRef.current) restoreHeadStartFocus()
+    headStartReturnRef.current = button
+  }, [restoreHeadStartFocus])
 
   const data = useSprintPlanningData({ queryEngine, team, patConfigured, workItemTypes, qaOptions, targetPath })
-  const { target, members, testers, baselineEntries } = data
+  const { target, members, testers, baselineEntries, headStartHistory, loadHeadStartHistory } = data
   const exclusions = useSprintPlanningExclusions(selectedTeamId, target)
 
   const memberFor = useMemo(() => createMemberLookup(members), [members])
@@ -120,10 +131,12 @@ export function SprintPlanningPage({ patConfigured, queryEngine, teamOptions, se
   const estimateHeadStart = useMemo(() => {
     if (!histories || !data.statesByType || !data.daysOff || target?.timeFrame !== 'future') return undefined
     return createHeadStartEstimator({
-      baseline: readyBaseline, developers, developerOf: (item) => developerOf(item).member,
+      baseline: headStartHistory ? readyBaseline.concat(headStartHistory.sprints) : readyBaseline,
+      historyPending: loadHeadStartHistory !== null,
+      developers, developerOf: (item) => developerOf(item).member,
       statesByType: data.statesByType, testingStates: data.testingStates ?? [], tagRules,
     })
-  }, [histories, data.statesByType, data.daysOff, target?.timeFrame, readyBaseline, developers, developerOf, data.testingStates, tagRules])
+  }, [histories, data.statesByType, data.daysOff, target?.timeFrame, readyBaseline, headStartHistory, loadHeadStartHistory, developers, developerOf, data.testingStates, tagRules])
   const scheduledValue = data.scheduled?.status === 'ready' ? data.scheduled.value : null
   const carryOver = useMemo(() => {
     if (!data.forecastSource || !data.forecastItems || !scheduledValue || !histories || !data.daysOff) return null
@@ -150,6 +163,11 @@ export function SprintPlanningPage({ patConfigured, queryEngine, teamOptions, se
       memberFor,
     })
   }, [histories, target, scheduledValue, estimateHeadStart, carryOver, data.targetDaysOff, developers, excluded, summary.commitmentRate, memberFor])
+  const checkingHeadStart = view === 'plan' && plan?.headStart?.reason === 'loading'
+  useEffect(() => {
+    if (checkingHeadStart) return loadHeadStartHistory?.()
+  }, [checkingHeadStart, loadHeadStartHistory])
+
   const teamDaysOff = useMemo(() => {
     if (!target || !data.targetDaysOff) return null
     const off = new Set(data.targetDaysOff.teamDays)
@@ -199,6 +217,11 @@ export function SprintPlanningPage({ patConfigured, queryEngine, teamOptions, se
   const exploreSprint = (path: string) => {
     selectHistory(path)
     setView('history')
+    requestAnimationFrame(() => {
+      if (document.activeElement !== document.body) return
+      historyDetailRef.current?.focus({ preventScroll: true })
+      historyDetailRef.current?.scrollIntoView({ block: 'start' })
+    })
   }
   const refresh = () => {
     if (view === 'plan') {
@@ -248,6 +271,7 @@ export function SprintPlanningPage({ patConfigured, queryEngine, teamOptions, se
             entries={baselineEntries}
             summary={summary}
             selected={selectedHistory}
+            detailRef={historyDetailRef}
             onSelect={selectHistory}
             items={historyItems}
             totalItems={sortedItems.length}
@@ -298,6 +322,13 @@ export function SprintPlanningPage({ patConfigured, queryEngine, teamOptions, se
             Days off couldn&apos;t be verified for {data.daysOff.missing.join(', ')}. The forecast assumes everyone works every weekday in those sprints.
           </Alert>
         ) : null}
+        {plan.headStart && plan.headStart.reason !== 'availability' && headStartHistory?.skipped.length ? (
+          <Alert severity="warning" role="status" action={(
+            <Button size="small" onClick={() => { data.retryHeadStartHistory(); restoreHeadStartFocus() }}>Retry</Button>
+          )}>
+            Head start left out {headStartHistory.skipped.join(', ')}. This does not affect expected delivery.
+          </Alert>
+        ) : null}
         <SprintPlanView
           plan={plan}
           summary={summary}
@@ -311,7 +342,7 @@ export function SprintPlanningPage({ patConfigured, queryEngine, teamOptions, se
           onAdjustAvailability={queryEngine ? () => setDialog({ kind: 'calendar' }) : null}
           onChooseDevelopers={chooseDevelopers}
           onShowWork={(selection) => setDialog({ kind: 'work', selection })}
-          headStartReturnRef={headStartReturnRef}
+          headStartReturnRef={trackHeadStartButton}
           onExplain={() => setDialog({ kind: 'explain' })}
           onFill={!workItemTypes.length || workItemTypes.some((type) => type.toLowerCase() === 'bug') ? () => setDialog({ kind: 'fill', plan }) : null}
           onExploreSprint={exploreSprint}
@@ -423,9 +454,7 @@ export function SprintPlanningPage({ patConfigured, queryEngine, teamOptions, se
           onClose={() => {
             setDialog(null)
             // An edit can move the Head start button or remove it along with the last item.
-            if (dialog.selection.kind === 'underway') requestAnimationFrame(() => {
-              if (document.activeElement === document.body) headStartReturnRef.current?.focus()
-            })
+            if (dialog.selection.kind === 'underway') restoreHeadStartFocus()
           }}
         />
       ) : null}

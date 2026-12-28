@@ -24,6 +24,7 @@ import type { ScheduledWork } from '../hooks/useSprintPlanningData'
 import { formatRetrospectiveDay as formatDay } from '../utils/retrospectiveDisplay'
 import {
   WORKLOAD_LABELS,
+  getCommitmentShare,
   getSprintPattern,
   getWorkloadFill,
   getWorkloadStatus,
@@ -37,6 +38,7 @@ import {
 import { readStringSelectValue } from '../utils/selectValues'
 import { AdoAvatar } from './AdoAvatar'
 import { AppTooltip } from './AppTooltip'
+import { visuallyHiddenSx } from './developmentCardDisplay'
 import { METER_TRACK_COLOR } from './workItemTableDisplay'
 import {
   PLANNING_COLORS,
@@ -253,10 +255,14 @@ function Summary({ plan, summary, scheduledPending, onFill, onShowWork, onExplai
         </Box>
         <Link component="button" type="button" onClick={onExplain} sx={{ typography: 'body-sm', minBlockSize: 24 }}>Why this recommendation?</Link>
       </Box>
-      {headStart?.reason ? (
-        <Typography variant="body-sm" color="text.secondary">
-          <LegendButton ref={headStartReturnRef} onClick={() => onShowWork({ kind: 'underway' })}>Head start · {plural(headStart.byItem.size, 'item')}</LegendButton>
-          {` already underway (${formatPointCount(headStart.effort)}). ${describeHeadStart(headStart)}`}
+      {headStart ? (
+        <Typography variant="body-sm" color="text.secondary" role="status" sx={headStart.credit ? visuallyHiddenSx : undefined}>
+          {headStart.credit ? `Head start: ${formatPointCount(headStart.credit)}. ${formatPointCount(remaining)} estimated remaining.` : (
+            <>
+              <LegendButton ref={headStartReturnRef} onClick={() => onShowWork({ kind: 'underway' })}>Head start · {plural(headStart.byItem.size, 'item')}</LegendButton>
+              {` already underway (${formatPointCount(headStart.effort)}). ${describeHeadStart(headStart)}`}
+            </>
+          )}
         </Typography>
       ) : null}
       {projection ? (
@@ -403,68 +409,116 @@ function Workload({ plan, onShowWork, onAdjustAvailability, onChooseDevelopers }
   )
 }
 
-function Insight({ summary, onExploreSprint }: Pick<Props, 'summary' | 'onExploreSprint'>) {
+const wideComparison = '@container (min-width: 25rem)'
+const compactTextSx = { fontSize: 'var(--stratakit-font-size-body-sm)', lineHeight: 'var(--stratakit-line-height-body-sm)' }
+
+function SprintAmount({ points, count, unestimated }: { points: number; count: number; unestimated: number }) {
+  return (
+    <Box sx={{ position: 'relative' }}>
+      {plural(roundPoints(points), 'pt')}{unestimated ? <span aria-hidden="true">*</span> : null}
+      <Typography variant="caption-md" component="div" color="text.secondary" sx={{ fontWeight: 400 }}>
+        {plural(count, 'item')}
+        {unestimated ? <Box component="span" sx={visuallyHiddenSx}>, {unestimated} without an estimate</Box> : null}
+      </Typography>
+    </Box>
+  )
+}
+
+function RecentSprints({ summary, onExploreSprint }: Pick<Props, 'summary' | 'onExploreSprint'>) {
   const latest = summary.sprints.at(-1)
   if (!latest) return null
-  const count = summary.sprints.length
+  const maxVelocity = Math.max(1, ...summary.sprints.map((signal) => signal.velocity))
+  const hasUnestimated = summary.sprints.some((signal) => signal.unestimatedCompleted || signal.unestimatedAdded || signal.unestimatedCarried)
   const pattern = getSprintPattern(latest, summary)
-  const addedShare = latest.velocity > 0 ? latest.velocityAdded / latest.velocity : null
-  const { committed, completed, weekend } = latest.commitment
-  const maxCount = Math.max(1, ...summary.sprints.map((signal) => Math.max(signal.added, signal.carried)))
-  const heading = pattern === 'stretched' ? 'Additions and carry-over ran high together'
-    : pattern === 'underfilled' ? 'More of the work came from additions' : 'Did the work fit the team?'
+  const kickoffShare = getCommitmentShare(latest.commitment)
+  const { weekend } = latest.commitment
   return (
-    <Box component="aside" aria-labelledby="sprint-plan-insight" sx={{ ...cardSx, bgcolor: 'var(--stratakit-color-bg-page-depth)' }}>
-      <Typography variant="caption-md" color="text.secondary" sx={{ textTransform: 'uppercase', letterSpacing: '0.04em', fontWeight: 600 }}>
-        {pattern === 'typical' ? `Latest sprint · ${latest.sprint.name}` : `Worth discussing · ${latest.sprint.name}`}
-      </Typography>
-      <Typography variant="body-lg" render={<h2 id="sprint-plan-insight" />} sx={{ m: 0, fontWeight: 600 }}>{heading}</Typography>
-      <Typography variant="body-sm">
-        {pattern === 'stretched'
-          ? `${plural(latest.added, 'item was', 'items were')} added while ${latest.carried} carried over, both above the ${count}-sprint medians (${summary.medianAdded} added, ${summary.medianCarried} carried). Could some work be split smaller or handed off sooner, so people with room can pick it up?`
-          : pattern === 'underfilled'
-            ? `${formatShare(addedShare ?? 0)} of delivered effort came from work added mid-sprint (typically ${formatShare(summary.addedShare ?? 0)}), and little carried over. The kickoff plan may have room for more.`
-            : `${plural(latest.added, 'item was', 'items were')} added and ${latest.carried} carried over. The ${count}-sprint medians are ${summary.medianAdded} added and ${summary.medianCarried} carried.`}
-      </Typography>
-      <Typography variant="body-sm">
-        Kickoff plan completed by Monday: <b>{committed ? formatShare(completed / committed) : '—'}</b>.
-        {weekend ? ` That includes ${formatPoints(weekend)} points QA finished after the Friday close-out.` : ''}
-      </Typography>
-      <Box component="figure" sx={{ m: 0, display: 'grid', gap: 0.75, minWidth: 0 }}>
-        <Box sx={{ display: 'grid', gridTemplateColumns: `repeat(${count}, minmax(0, 1fr))`, gap: 0.75 }}>
-          {summary.sprints.map(({ sprint, added, carried }) => {
+    <Box component="aside" aria-labelledby="sprint-plan-insight" sx={{
+      ...cardSx, minWidth: 0, containerType: 'inline-size', bgcolor: 'var(--stratakit-color-bg-page-depth)',
+    }}>
+      <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', justifyContent: 'space-between', columnGap: 1 }}>
+        <Typography variant="body-lg" render={<h2 id="sprint-plan-insight" />} sx={{ m: 0, fontWeight: 600 }}>Recent sprints</Typography>
+        {summary.sprints.length > 1 && summary.medianVelocity !== null ? (
+          <Typography variant="body-sm" color="text.secondary">
+            Median completed: <b>{plural(roundPoints(summary.medianVelocity), 'pt')}</b>
+          </Typography>
+        ) : null}
+      </Box>
+      <Table size="small" aria-labelledby="sprint-plan-insight" sx={{
+        fontVariantNumeric: 'tabular-nums',
+        '& th, & td': { px: 0.5, py: 0.75, whiteSpace: 'normal' },
+        '& th:first-of-type': { pl: 0 },
+        '& tr > :last-child': { pr: 0 },
+        '& td': { verticalAlign: 'top', overflowWrap: 'anywhere' },
+        '@container (max-width: 22rem)': { '& thead th': { ...compactTextSx, fontWeight: 600 } },
+        '@container (max-width: 17rem)': { '& td, & button': compactTextSx },
+      }}>
+        <TableHead>
+          <TableRow>
+            <TableCell scope="col" sx={{ width: '23%', [wideComparison]: { width: '19%' } }}>Sprint</TableCell>
+            <TableCell scope="col" align="right">Completed</TableCell>
+            <TableCell scope="col" align="right" sx={{ width: '21%', [wideComparison]: { width: '18%' } }}>Added</TableCell>
+            <TableCell scope="col" align="right" sx={{ width: '27%', [wideComparison]: { width: '22%' } }}>Carried over</TableCell>
+          </TableRow>
+        </TableHead>
+        <TableBody>
+          {summary.sprints.toReversed().map((signal) => {
+            const { sprint, velocity } = signal
             const shortName = sprint.name.replace(/\s+\(\d{1,2}[./]\d{1,2}\s*[-–]\s*\d{1,2}[./]\d{1,2}\)$/, '')
             const prefix = /^\d+$/.test(shortName) ? 'Sprint ' : ''
-            const label = `${prefix}${sprint.name}: ${added} added, ${carried} carried over`
+            const label = `View ${prefix}${sprint.name} in History`
             return (
-              <AppTooltip key={sprint.path} title={label}>
-                <ButtonBase
-                  nativeButton
-                  onClick={() => onExploreSprint(sprint.path)}
-                  aria-label={`${label}. Explore this sprint.`}
-                  sx={{ display: 'grid', alignContent: 'start', gridTemplateColumns: '100%', gap: 0.5, borderRadius: 0.5, '&:hover': { bgcolor: 'action.hover' } }}
-                >
-                  <Box component="span" sx={{ height: 72, display: 'flex', alignItems: 'flex-end', justifyContent: 'center', gap: '2px' }}>
-                    <Box component="span" sx={{ width: '40%', height: `${added / maxCount * 100}%`, minHeight: 2, bgcolor: PLANNING_COLORS.added, borderRadius: '2px 2px 0 0' }} />
-                    <Box component="span" sx={{ width: '40%', height: `${carried / maxCount * 100}%`, minHeight: 2, bgcolor: PLANNING_COLORS.carried, borderRadius: '2px 2px 0 0' }} />
+              <TableRow key={sprint.path}>
+                <TableCell component="th" scope="row">
+                  <AppTooltip title={label}>
+                    <Link component="button" type="button" aria-label={label} onClick={() => onExploreSprint(sprint.path)}
+                      sx={{ minBlockSize: 24, minInlineSize: 24, maxInlineSize: '100%', typography: 'body-sm', textAlign: 'start', overflowWrap: 'anywhere' }}>
+                      {prefix}{shortName}
+                    </Link>
+                  </AppTooltip>
+                  {signal === latest ? <Typography variant="caption-md" component="div" color="text.secondary">Latest</Typography> : null}
+                </TableCell>
+                <TableCell align="right" sx={{ fontWeight: 600 }}>
+                  <Box sx={{
+                    display: 'grid', alignItems: 'center', gap: 0.5,
+                    [wideComparison]: { gridTemplateColumns: 'minmax(0, 1fr) 5rem', gap: 1 },
+                  }}>
+                    <SprintAmount points={velocity} count={signal.completed} unestimated={signal.unestimatedCompleted} />
+                    <Box aria-hidden="true" sx={{ height: 6, borderRadius: 0.5, overflow: 'hidden', bgcolor: METER_TRACK_COLOR, [wideComparison]: { order: -1 } }}>
+                      <Box sx={{
+                        height: '100%', width: `${velocity / maxVelocity * 100}%`, bgcolor: PLANNING_COLORS.completed,
+                        '@media (forced-colors: active)': { forcedColorAdjust: 'none', bgcolor: 'Highlight' },
+                      }} />
+                    </Box>
                   </Box>
-                  <Typography component="span" variant="caption-md" sx={{ textAlign: 'center', overflowWrap: 'anywhere' }}>
-                    {prefix}{shortName}
-                  </Typography>
-                </ButtonBase>
-              </AppTooltip>
+                </TableCell>
+                <TableCell align="right">
+                  <SprintAmount points={signal.addedEffort} count={signal.added} unestimated={signal.unestimatedAdded} />
+                </TableCell>
+                <TableCell align="right">
+                  <SprintAmount points={signal.carriedEffort} count={signal.carried} unestimated={signal.unestimatedCarried} />
+                </TableCell>
+              </TableRow>
             )
           })}
-        </Box>
-        <Box component="figcaption" sx={{ display: 'flex', flexWrap: 'wrap', gap: 1.5, typography: 'caption-md', color: 'text.secondary' }}>
-          <Box component="span" sx={legendItemSx}><Box component="span" sx={swatchSx(PLANNING_COLORS.added)} />Added</Box>
-          <Box component="span" sx={legendItemSx}><Box component="span" sx={swatchSx(PLANNING_COLORS.carried)} />Carried over</Box>
-          <span>· oldest to newest</span>
-        </Box>
-      </Box>
-      <Link component="button" type="button" onClick={() => onExploreSprint(latest.sprint.path)} sx={{ typography: 'body-sm', justifySelf: 'start' }}>
-        Explore {latest.sprint.name}
-      </Link>
+        </TableBody>
+      </Table>
+      {hasUnestimated ? (
+        <Typography variant="caption-md" color="text.secondary">* Items without estimates are counted but add no points.</Typography>
+      ) : null}
+      {kickoffShare !== null ? (
+        <Typography variant="body-sm" color="text.secondary">
+          Latest kickoff plan: <b>{formatShare(kickoffShare)}</b> done by Monday
+          {weekend ? `, including ${formatPointCount(weekend)} of carry-over that QA finished after close-out` : ''}.
+        </Typography>
+      ) : null}
+      {pattern !== 'typical' ? (
+        <Typography variant="body-sm">
+          {pattern === 'stretched'
+            ? 'Last sprint, both added and carried-over item counts were above their medians. Consider splitting large items or handing off work sooner.'
+            : `Last sprint, ${formatShare(latest.velocityAdded / latest.velocity)} of completed points came from additions. With no more items carried over than usual, there may be room to plan more at kickoff.`}
+        </Typography>
+      ) : null}
     </Box>
   )
 }
@@ -519,7 +573,7 @@ export function SprintPlanView(props: Props) {
       <Summary {...props} />
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: 'minmax(0, 2fr) minmax(280px, 1fr)' }, gap: 2, alignItems: 'start' }}>
         <Workload {...props} />
-        <Insight {...props} />
+        <RecentSprints {...props} />
       </Box>
     </Box>
   )

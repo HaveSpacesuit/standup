@@ -32,8 +32,9 @@ import { toErrorMessage } from '../hooks/queryErrors'
 import type { UndoableWrite } from '../hooks/useWorkItemEditor'
 import { rankBacklogBugs, type RankedBacklogBug } from '../utils/backlogValue'
 import { commitBugsToSprint } from '../utils/sprintCommitmentWrites'
-import { meanDeliveryError, type HeadStart } from '../utils/sprintHeadStart'
+import { HEAD_START_HISTORY_LIMIT, MIN_HEAD_START_SAMPLES, meanDeliveryError, type HeadStart } from '../utils/sprintHeadStart'
 import {
+  PLANNING_HISTORY_LIMIT,
   getCommitmentShare,
   getFillCandidates,
   getSprintPattern,
@@ -48,7 +49,7 @@ import {
 import { readStringSelectValue } from '../utils/selectValues'
 import { getShortcutAction } from '../utils/workItemEditing'
 import { visuallyHiddenSx } from './developmentCardDisplay'
-import { describeCommitmentGap, describeHeadStart, formatPointCount, formatPoints, formatShare, memberKey, plural } from './sprintPlanningDisplay'
+import { HEAD_START_STAGE_LABELS, describeCommitmentGap, describeHeadStart, formatPointCount, formatPoints, formatShare, memberKey, plural } from './sprintPlanningDisplay'
 import { EditableFieldButton } from './WorkItemActions'
 import { useWorkItemEditing, type FieldChoices } from './workItemEditingContext'
 import { PersonLabel } from './WorkItemFields'
@@ -81,39 +82,50 @@ const stackedTableSx = {
 
 function HeadStartExplanation({ headStart }: { headStart: HeadStart }) {
   const { freshShare, stages, advantage, usual, checks } = headStart
-  const labels = { development: 'In development', review: 'In review', testing: 'In testing' }
+  const checking = headStart.reason === 'loading'
   const before = meanDeliveryError(checks, 'forecast')
   const after = meanDeliveryError(checks, 'adjusted')
   return (
     <>
       <Typography variant="body-lg" render={<h3 />} sx={stepHeadingSx}>Head start</Typography>
-      <Typography variant="body-md">
+      <Typography variant="body-md" role="status">
         {plural(headStart.byItem.size, 'item is', 'items are')} already underway ({formatPointCount(headStart.effort)}). {describeHeadStart(headStart)}
         {' '}This changes neither the original estimates nor expected delivery.
       </Typography>
-      {freshShare !== null ? (
+      <Typography variant="body-sm" color="text.secondary">
+        Head start checks up to {HEAD_START_HISTORY_LIMIT} finished sprints.
+        {!checking ? ` ${plural(headStart.sprintCount, 'sprint')} had complete work history and days off.` : ''}
+        {' '}We need at least {MIN_HEAD_START_SAMPLES} kickoffs with estimates for unstarted work and as many for each stage we compare.
+      </Typography>
+      {!checking && freshShare !== null ? (
         <>
           <Typography variant="body-sm" color="text.secondary">
             Of the points that were unstarted at kickoff, the team finished {formatShare(freshShare, 1)} by the next kickoff.
             We multiply each stage&apos;s scheduled points by how much its completion rate exceeds that baseline.
             This isn&apos;t a measure of how far along each item is.
           </Typography>
-          <Table size="small" aria-label="Head start by kickoff stage" sx={{ ...explanationTableSx, '@container (max-width: 420px)': stackedTableSx }}>
+          <Table size="small" aria-label="Head start by kickoff stage" sx={{ ...explanationTableSx, '@container (max-width: 540px)': stackedTableSx }}>
             <TableHead>
               <TableRow>
                 <TableCell scope="col">Stage</TableCell>
                 <TableCell scope="col" align="right">Scheduled now</TableCell>
+                <TableCell scope="col" align="right">Past kickoffs</TableCell>
                 <TableCell scope="col" align="right">Past completion</TableCell>
+                <TableCell scope="col" align="right">Forecast comparisons</TableCell>
                 <TableCell scope="col" align="right">Advantage</TableCell>
               </TableRow>
             </TableHead>
             <TableBody>
               {stages.map((row) => (
                 <TableRow key={row.stage}>
-                  <TableCell component="th" scope="row">{labels[row.stage]}</TableCell>
+                  <TableCell component="th" scope="row">{HEAD_START_STAGE_LABELS[row.stage]}</TableCell>
                   <TableCell data-label="Scheduled now" align="right">{formatPoints(row.effort)} pts</TableCell>
+                  <TableCell data-label="Past kickoffs" align="right">{row.kickoffs}</TableCell>
                   <TableCell data-label="Past completion" align="right">{row.share === null ? '—' : formatShare(row.share, 1)}</TableCell>
-                  <TableCell data-label="Advantage" align="right">{row.advantage === null ? 'Not verified' : `${formatPoints(row.advantage)} pts`}</TableCell>
+                  <TableCell data-label="Forecast comparisons" align="right">{row.comparisons}</TableCell>
+                  <TableCell data-label="Advantage" align="right">
+                    {row.reason === 'not-better' ? 'No improvement' : row.advantage === null ? 'Not verified' : `${formatPoints(row.advantage)} pts`}
+                  </TableCell>
                 </TableRow>
               ))}
             </TableBody>
@@ -127,9 +139,10 @@ function HeadStartExplanation({ headStart }: { headStart: HeadStart }) {
         </>
       ) : null}
       <Typography variant="body-sm" color="text.secondary">
-        Each stage needs estimates from at least two past sprints. We only free up room if the team forecast improved on average across
-        at least two later sprints with more work than usual in that stage. Each prediction uses only earlier results.
-        {before !== null && after !== null
+        Each past forecast uses the team&apos;s pace over up to {PLANNING_HISTORY_LIMIT} preceding sprints.
+        We compare later sprints where more work than usual in a stage would have changed the prediction.
+        We only free up room if the team forecast improved on average across at least {MIN_HEAD_START_SAMPLES} such comparisons for that stage.
+        {!checking && before !== null && after !== null
           ? ` Across ${plural(checks.length, 'comparison')}, the average miss was ${formatPointCount(before)} without the adjustment and ${formatPointCount(after)} with it.` : ''}
       </Typography>
     </>
@@ -385,7 +398,7 @@ export function ScheduledWorkDialog({ heading, items, headStart, team, choices, 
       {/* Anchor the links' visually hidden labels to this scroller so they don't extend the outer dialog. */}
       <DialogContent sx={{ position: 'relative', containerType: 'inline-size', overscrollBehavior: 'contain' }}>
         {headStart ? (
-          <Typography variant="body-md" sx={{ mb: 1.5 }}>
+          <Typography variant="body-md" role="status" sx={{ mb: 1.5 }}>
             {plural(items.length, 'item is', 'items are')} already underway ({formatPointCount(headStart.effort)}). {describeHeadStart(headStart)}
             {' '}The adjustment doesn&apos;t change estimates in Azure DevOps.
           </Typography>
@@ -593,6 +606,7 @@ export function FillCommitmentDialog({ queryEngine, team, iterations, target, pl
           {owner.kind === 'keep' ? ' Only the team gap is checked, not individual workloads.' : ' Each suggestion fits both the team gap and the developer’s remaining share.'}
           {owner.kind === 'keep' && plan.excluded.size ? ' Bugs assigned to excluded developers are skipped.' : null}
           {plan.headStart?.credit ? ` Head start reduced the estimated workload by ${formatPointCount(plan.headStart.credit)}.` : null}
+          {plan.headStart?.reason === 'loading' ? ' This budget counts early work in full because the Head start check was still running when you opened it.' : null}
           {plan.reserve > 0 ? ` The gap already sets aside ${formatPoints(plan.reserve)} points for projected carry-over.` : null}
           {plan.carryOver?.status === 'unavailable' ? ' Carry-over is not included because the forecast is unavailable.' : null}
         </Typography>

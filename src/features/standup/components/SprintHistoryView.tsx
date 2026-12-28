@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, type Ref } from 'react'
 import {
   Alert,
   Box,
@@ -70,6 +70,7 @@ export type SprintHistoryViewProps = {
   entries: readonly Entry[]
   summary: BaselineSummary
   selected: { sprint: RetrospectiveSprint; retrospective: SprintRetrospective } | null
+  detailRef: Ref<HTMLElement>
   onSelect: (path: string) => void
   /** Sorted items that pass the day, quick and developer filters. */
   items: readonly RetrospectiveItem[]
@@ -261,7 +262,8 @@ function ScopeTimeline({ retrospective, onSelect }: { retrospective: SprintRetro
   )
 }
 
-function SprintDetail({ team, retrospective, signal, summary, developerName, onShowFacet, onShowDay }: {
+function SprintDetail({ ref, team, retrospective, signal, summary, developerName, onShowFacet, onShowDay }: {
+  ref: Ref<HTMLElement>
   team: TeamProfile
   retrospective: SprintRetrospective
   signal: SprintSignal
@@ -275,7 +277,6 @@ function SprintDetail({ team, retrospective, signal, summary, developerName, onS
   const share = getCommitmentShare(commitment)
   const planned = items.filter((item) => item.planned).length
   const closedAtKickoff = items.filter((item) => item.planned && (item.outcome === 'already-done' || item.outcome === 'between-sprints')).length
-  const completed = items.filter((item) => item.outcome === 'completed').length
   const growth = signal.added - signal.movedOut
   const plannedVelocity = signal.velocity - signal.velocityAdded
   const weekendItems = items.filter((item) => item.weekendDoneAt !== undefined)
@@ -284,7 +285,7 @@ function SprintDetail({ team, retrospective, signal, summary, developerName, onS
     <Button variant="text" size="small" sx={linkButtonSx} onClick={() => onShowFacet(facet)}>{text}</Button>
   )
   return (
-    <Box component="section" aria-labelledby="history-detail-heading" sx={sectionSx}>
+    <Box component="section" ref={ref} tabIndex={-1} aria-labelledby="history-detail-heading" sx={{ ...sectionSx, scrollMarginTop: 8 }}>
       <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', justifyContent: 'space-between', gap: 1 }}>
         <Typography variant="body-lg" render={<h2 id="history-detail-heading" />} sx={headingSx}>
           {sprint.name}
@@ -292,7 +293,7 @@ function SprintDetail({ team, retrospective, signal, summary, developerName, onS
             {formatDay(sprint.startDate)} – {formatDay(sprint.finishDate)}
           </Typography>
         </Typography>
-        {facetButton('completed', `${plural(completed, 'item')} completed · ${formatPoints(signal.velocity)} pts`)}
+        {facetButton('completed', `${plural(signal.completed, 'item')} completed · ${formatPoints(signal.velocity)} pts`)}
       </Box>
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 3 }}>
         <Box sx={{ display: 'grid', gap: 0.75, alignContent: 'start' }}>
@@ -459,7 +460,7 @@ function ItemsTable({ team, items, activeFacet, developerName }: {
 
 /** The baseline sprints the forecast learns from, one sprint's detail, and its work items. */
 export function SprintHistoryView({
-  team, entries, summary, selected, onSelect, items, totalItems, facetCounts, activeFacet, onFacetChange,
+  team, entries, summary, selected, detailRef, onSelect, items, totalItems, facetCounts, activeFacet, onFacetChange,
   scopeFilter, onScopeFilterChange, developers, developerFilter, onDeveloperFilterChange, developerName, onRetry,
 }: SprintHistoryViewProps) {
   const itemsRef = useRef<HTMLElement>(null)
@@ -508,6 +509,7 @@ export function SprintHistoryView({
 
       {selected && selectedSignal ? (
         <SprintDetail
+          ref={detailRef}
           team={team}
           retrospective={selected.retrospective}
           signal={selectedSignal}

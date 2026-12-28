@@ -5,6 +5,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createServer } from 'vite'
 import { JSDOM } from 'jsdom'
+import type { BaselineSummary } from '../src/features/standup/utils/sprintPlanning.ts'
 
 for (const name of ['localStorage', 'sessionStorage']) {
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, name)
@@ -38,7 +39,7 @@ const { QualityAssuranceList } = await server.ssrLoadModule('/src/features/stand
 const { SprintReplayBar } = await server.ssrLoadModule('/src/features/standup/components/SprintReplayBar.tsx')
 const { getSprintReplayTimeline } = await server.ssrLoadModule('/src/features/standup/utils/sprintReplay.ts')
 const { SprintPlanView } = await server.ssrLoadModule('/src/features/standup/components/SprintPlanView.tsx')
-const { planSprint } = await server.ssrLoadModule('/src/features/standup/utils/sprintPlanning.ts')
+const { getSprintSignal, planSprint, summarizeBaseline } = await server.ssrLoadModule('/src/features/standup/utils/sprintPlanning.ts')
 
 function render(element: ReturnType<typeof createElement>) {
   return renderToStaticMarkup(createElement(Root, null, element))
@@ -346,7 +347,7 @@ test('the sprint replay bar plays and steps through the days so far, with the fu
   }
 })
 
-function renderPlanSummary(load: number, reserve: number, credit?: number) {
+function renderPlan({ load = 0, reserve = 0, credit, summary }: { load?: number; reserve?: number; credit?: number; summary?: BaselineSummary }) {
   const member = { displayName: 'Alex' }
   const target = { name: 'Next', path: 'Project\\Next', startDate: '2025-03-17', finishDate: '2025-03-28', timeFrame: 'future' }
   const plan = planSprint({
@@ -355,15 +356,21 @@ function renderPlanSummary(load: number, reserve: number, credit?: number) {
     scheduled: [{ id: 1, effort: load, assignedTo: member }],
     estimateHeadStart: () => credit === undefined ? null : {
       effort: load, byItem: new Map([[1, credit]]), credit, reason: credit ? null : 'history',
+      sprintCount: 5, freshShare: 0.5, freshKickoffs: 5,
+      stages: [{ stage: 'review', effort: load, share: 1, kickoffs: 3, comparisons: credit ? 2 : 1, advantage: credit || null, reason: credit ? null : 'history' }],
     },
     carryOver: { status: 'ready', from: 'Current', projectedPercent: 55, reserve, byDeveloper: new Map([[member, reserve]]) },
   })
   const page = JSDOM.fragment(render(createElement(SprintPlanView, {
-    plan, summary: { sprints: [], commitmentRate: plan.commitmentRate }, target, planningSprints: [target],
+    plan, summary: summary ?? { sprints: [], commitmentRate: plan.commitmentRate }, target, planningSprints: [target],
     scheduled: { syncedAt: 0, previousLoad: null }, onFill: () => {},
   })))
   page.querySelectorAll('style').forEach((style) => style.remove())
-  return page.querySelector('section[aria-labelledby="sprint-plan-summary"]')!
+  return page
+}
+
+function renderPlanSummary(load: number, reserve: number, credit?: number) {
+  return renderPlan({ load, reserve, credit }).querySelector('section[aria-labelledby="sprint-plan-summary"]')!
 }
 
 test('the plan distinguishes scheduled overage, room for carry-over and the conditional delivery risk', () => {
@@ -413,8 +420,50 @@ test('Head start keeps the scheduled total visible but compares remaining work w
 
   const unproven = renderPlanSummary(230, 5, 0)
   assert.match(unproven.textContent, /Head start.*1 item.*counted in full/i)
+  assert.match(unproven.textContent, /In review: 1 of 2 required forecast comparisons/)
   assert.match(unproven.textContent, /9 points over commitment before carry-over/)
   assert.doesNotMatch(unproven.textContent, /Head start −0|Fill from backlog/)
+})
+
+test('Plan compares completed, added and carried-over points and items by sprint, newest first', () => {
+  const latest = getSprintSignal({
+    sprint: { name: '8 (3/3 - 3/14)', path: 'Project\\8', startDate: '2025-03-03' },
+    items: [
+      { planned: true, outcome: 'completed', plannedEffort: 10, effort: 10 },
+      { planned: false, outcome: 'completed', effort: 2.5 },
+      { planned: false, outcome: 'carried-over', effort: 5 },
+      { planned: true, outcome: 'carried-over', plannedEffort: 8, effort: 8, weekendDoneAt: 1 },
+      { planned: false, outcome: 'moved-out', effort: 3 },
+    ],
+  })
+  const earlier = getSprintSignal({
+    sprint: { name: '7', path: 'Project\\7', startDate: '2025-02-17' },
+    items: [{ planned: true, outcome: 'completed', effort: 7.5 }, { planned: true, outcome: 'completed' }],
+  })
+  const card = renderPlan({ summary: summarizeBaseline([latest, earlier]) }).querySelector('aside')!
+  assert.deepEqual([...card.querySelectorAll('thead th[scope="col"]')].map((cell) => cell.textContent),
+    ['Sprint', 'Completed', 'Added', 'Carried over'])
+  const rows = card.querySelectorAll('tbody tr')
+  const links = card.querySelectorAll('th[scope="row"] button')
+  assert.deepEqual([...links].map((link) => link.textContent), ['Sprint 8', 'Sprint 7'])
+  assert.match(links[0].getAttribute('aria-label')!, /Sprint 8 \(3\/3 - 3\/14\).*History/)
+  const [completed, added, carried] = rows[0].querySelectorAll('td')
+  assert.match(completed.textContent, /12\.5 pts\s*2 items/)
+  assert.match(added.textContent, /10\.5 pts\s*3 items/)
+  assert.match(carried.textContent, /13 pts\s*2 items/)
+  assert.match(card.textContent, /Median completed: 10 pts/)
+  assert.match(rows[1].querySelector('td')!.textContent, /7\.5 pts\*\s*2 items/)
+  assert.match(rows[1].querySelectorAll('td')[1].textContent, /0 pts\s*0 items/)
+  assert.match(card.textContent, /without estimates/)
+})
+
+test('the comparison omits an empty history and shows a lone sprint without a redundant median', () => {
+  assert.equal(renderPlan({}).querySelector('aside'), null)
+  const sprint = getSprintSignal({ sprint: { name: 'First', path: 'Project\\First', startDate: '2025-01-06' }, items: [] })
+  const card = renderPlan({ summary: summarizeBaseline([sprint]) }).querySelector('aside')!
+  assert.equal(card.querySelectorAll('tbody tr').length, 1)
+  assert.match(card.querySelector('td')!.textContent, /0 pts\s*0 items/)
+  assert.doesNotMatch(card.textContent, /Median|without estimates/)
 })
 
 test('the Development toolbar says when the board last synced, and shows progress while it syncs', () => {

@@ -10,7 +10,8 @@ import type { TeamProfile } from '../../../appSettings'
 import type { QaOptions } from '../utils/qaOptions'
 import { resolveQaTesters } from '../utils/qaTesters'
 import { resolveQualityAssuranceProjectConfig } from '../utils/qualityAssuranceBuckets'
-import { getPlanningSprints, getDefaultPlanningSprint, isOpenWorkItem, type PlanningSprint } from '../utils/sprintPlanning'
+import { HEAD_START_HISTORY_LIMIT } from '../utils/sprintHeadStart'
+import { PLANNING_HISTORY_LIMIT, getPlanningSprints, getDefaultPlanningSprint, isOpenWorkItem, type BaselineSprint, type PlanningSprint } from '../utils/sprintPlanning'
 import { getClosedSprints, getNextSprint, getPreviousSprint, getSprintWindow, type RetrospectiveSprint, type SprintRetrospective } from '../utils/sprintRetrospective'
 import { toErrorMessage } from './queryErrors'
 import { useWorkItemPatches } from './useWorkItemPatches'
@@ -26,6 +27,7 @@ export type BaselineEntry =
   | { status: 'error'; message: string }
 
 type Setup = { iterations: TeamIterationOption[]; members: TeamMember[]; statesByType: Record<string, ProjectWorkItemState[]> }
+type EarlierHistory = { key: string; daysOffVersion: number; sprints: BaselineSprint[]; skipped: string[] }
 
 export type ScheduledWork = { items: WorkItemSummary[]; syncedAt: number; previousLoad: number | null }
 type Snapshot = ScheduledWork & { source: BaselineEntry | null }
@@ -89,6 +91,7 @@ export function useSprintPlanningData({ queryEngine, team, patConfigured, workIt
   const [baseline, setBaseline] = useState<Record<string, BaselineEntry>>({})
   const baselineRef = useRef(baseline)
   baselineRef.current = baseline
+  const [earlier, setEarlier] = useState<EarlierHistory | null>(null)
   const [historyVersion, setHistoryVersion] = useState(0)
   const [daysOff, setDaysOff] = useState<{ key: string; byPath: Map<string, SprintDaysOff>; missing: string[] } | null>(null)
   const [scheduled, setScheduled] = useState<{ key: string; load: Load<Snapshot> } | null>(null)
@@ -132,41 +135,49 @@ export function useSprintPlanningData({ queryEngine, team, patConfigured, workIt
   const target: PlanningSprint | null = planningSprints.find((sprint) => sprint.path === targetPath) ?? getDefaultPlanningSprint(planningSprints)
   const current = planningSprints.find((sprint) => sprint.timeFrame === 'current')
   const source = current && target?.timeFrame === 'future' && getNextSprint(iterations, current)?.path === target.path ? current : null
-  const baselineSprints = useMemo(() => getClosedSprints(iterations).slice(0, 5), [iterations])
+  const closedSprints = useMemo(() => getClosedSprints(iterations), [iterations])
+  const baselineSprints = useMemo(() => closedSprints.slice(0, PLANNING_HISTORY_LIMIT), [closedSprints])
+  const earlierSprints = useMemo(() => closedSprints.slice(PLANNING_HISTORY_LIMIT, HEAD_START_HISTORY_LIMIT), [closedSprints])
   const baselineKeyOf = useCallback((sprint: Pick<RetrospectiveSprint, 'path'>) => `${scopeKey}|${sprint.path.toLowerCase()}`, [scopeKey])
+
+  const readSprint = useMemo(() => {
+    if (!team || !queryEngine || !setupValue) return null
+    const types = JSON.parse(typesKey) as string[]
+    const testingStates = JSON.parse(testingKey) as string[]
+    return async (sprint: RetrospectiveSprint, forceRefresh: boolean): Promise<BaselineEntry> => {
+      const next = getNextSprint(setupValue.iterations, sprint)
+      const previous = getPreviousSprint(setupValue.iterations, sprint)
+      try {
+        const retrospective = await queryEngine.getSprintRetrospective(team, sprint, {
+          next: next ? { name: next.name, path: next.path, startDate: next.startDate } : null,
+          previous: previous ? { name: previous.name, path: previous.path, finishDate: previous.finishDate } : null,
+        }, { includeWorkItemTypes: types, testingStates, forceRefresh })
+        return { status: 'ready', retrospective }
+      } catch (error) {
+        return { status: 'error', message: toErrorMessage(error, 'The sprint could not be read.') }
+      }
+    }
+  }, [team, queryEngine, setupValue, typesKey, testingKey])
 
   // Finished sprints don't change, so each is read once per scope; a history refresh rereads the ones asked for.
   const forcedPaths = useRef(new Set<string>())
   useEffect(() => {
-    if (!team || !queryEngine || !setupValue || !baselineSprints.length) return undefined
+    if (!readSprint || !baselineSprints.length) return undefined
     let cancelled = false
-    const types = JSON.parse(typesKey) as string[]
-    const testingStates = JSON.parse(testingKey) as string[]
     void (async () => {
       for (const sprint of baselineSprints) {
         const key = baselineKeyOf(sprint)
         const forced = forcedPaths.current.has(key)
         if (cancelled) return
         if (baselineRef.current[key] && !forced) continue
-        const next = getNextSprint(setupValue.iterations, sprint)
-        const previous = getPreviousSprint(setupValue.iterations, sprint)
-        let entry: BaselineEntry
-        try {
-          const retrospective = await queryEngine.getSprintRetrospective(team, sprint, {
-            next: next ? { name: next.name, path: next.path, startDate: next.startDate } : null,
-            previous: previous ? { name: previous.name, path: previous.path, finishDate: previous.finishDate } : null,
-          }, { includeWorkItemTypes: types, testingStates, forceRefresh: forced })
-          entry = { status: 'ready', retrospective }
-        } catch (error) {
-          entry = { status: 'error', message: toErrorMessage(error, 'The sprint could not be read.') }
-        }
-        forcedPaths.current.delete(key)
+        const entry = await readSprint(sprint, forced)
         if (cancelled) return
+        forcedPaths.current.delete(key)
         setBaseline((current) => ({ ...current, [key]: entry }))
       }
     })()
     return () => { cancelled = true }
-  }, [team, queryEngine, setupValue, baselineSprints, typesKey, testingKey, baselineKeyOf, historyVersion])
+  }, [readSprint, baselineSprints, baselineKeyOf, historyVersion])
 
   const baselineEntries = useMemo(
     () => baselineSprints.map((sprint) => ({ sprint, entry: baseline[baselineKeyOf(sprint)] as BaselineEntry | undefined })),
@@ -174,6 +185,47 @@ export function useSprintPlanningData({ queryEngine, team, patConfigured, workIt
   )
   const baselineLoaded = baselineEntries.filter(({ entry }) => entry).length
   const baselineComplete = baselineLoaded === baselineSprints.length
+
+  // Only a plan with work already underway requests the older sprints. Publish them together so
+  // the budget doesn't fluctuate as each sprint arrives, or affect History and tester inference.
+  const earlierKey = JSON.stringify([scopeKey, earlierSprints.map((sprint) => sprint.path)])
+  const headStartHistory = earlier?.key === earlierKey && earlier.daysOffVersion === daysOffVersion ? earlier : null
+  const loadHeadStartHistory = useCallback(() => {
+    if (!readSprint || !queryEngine || !team) return undefined
+    let cancelled = false
+    const forceRefresh = daysOffVersion !== (earlier?.daysOffVersion ?? 0)
+    void (async () => {
+      const sprints: BaselineSprint[] = []
+      const skipped: string[] = []
+      for (const sprint of earlierSprints) {
+        if (cancelled) return
+        let daysOff: SprintDaysOff
+        try {
+          daysOff = await queryEngine.getSprintDaysOffForCalendar(team, sprint, { forceRefresh })
+        } catch {
+          skipped.push(`${sprint.name} (days off unavailable)`)
+          continue
+        }
+        if (cancelled) return
+        const key = baselineKeyOf(sprint)
+        const entry = await readSprint(sprint, forcedPaths.current.has(key))
+        if (cancelled) return
+        if (entry.status === 'error') {
+          skipped.push(`${sprint.name} (history unavailable)`)
+        } else if (entry.retrospective.unreadItemIds.length) {
+          // A partial retrospective is cached as a successful read. Retry must reload its item histories.
+          forcedPaths.current.add(key)
+          skipped.push(`${sprint.name} (incomplete history)`)
+        } else {
+          forcedPaths.current.delete(key)
+          sprints.push({ retrospective: entry.retrospective, daysOff })
+        }
+      }
+      if (!cancelled) setEarlier({ key: earlierKey, daysOffVersion, sprints, skipped })
+    })()
+    return () => { cancelled = true }
+  }, [readSprint, queryEngine, team, earlierSprints, earlierKey, baselineKeyOf, daysOffVersion, earlier])
+  const retryHeadStartHistory = useCallback(() => setEarlier(null), [])
 
   // Refresh the whole calendar together: a save can change historical working days as well as the planned sprint.
   const daysOffKey = JSON.stringify([team?.id, target?.path, source?.path, baselineSprints.map((sprint) => sprint.path), daysOffVersion])
@@ -333,6 +385,9 @@ export function useSprintPlanningData({ queryEngine, team, patConfigured, workIt
     baselineEntries,
     baselineLoaded,
     baselineComplete,
+    headStartHistory,
+    loadHeadStartHistory: earlierSprints.length && !headStartHistory ? loadHeadStartHistory : null,
+    retryHeadStartHistory,
     daysOff: currentDaysOff,
     targetDaysOff: currentDaysOff && target ? currentDaysOff.byPath.get(target.path) ?? null : undefined,
     forecastSource: snapshot?.source ?? null,

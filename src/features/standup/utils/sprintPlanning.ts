@@ -9,6 +9,8 @@ import type { CarryOver } from './sprintCarryOver'
 import type { HeadStart, HeadStartEstimator } from './sprintHeadStart'
 import { summarizeRetrospective, type RetrospectiveItem, type RetrospectiveSprint, type SprintRetrospective } from './sprintRetrospective'
 
+export const PLANNING_HISTORY_LIMIT = 5
+
 /** The middle value, or the mean of the middle two; null when there are none. */
 export function median(values: readonly number[]): number | null {
   if (!values.length) return null
@@ -456,11 +458,17 @@ export function suggestCommitmentFill(
 
 export type SprintSignal = {
   sprint: RetrospectiveSprint
-  added: number
-  carried: number
-  movedOut: number
+  completed: number
   velocity: number
   velocityAdded: number
+  unestimatedCompleted: number
+  added: number
+  addedEffort: number
+  unestimatedAdded: number
+  carried: number
+  carriedEffort: number
+  unestimatedCarried: number
+  movedOut: number
   /** Carried-over items QA finished before the next sprint. */
   weekendDone: number
   commitment: SprintCommitment
@@ -470,11 +478,17 @@ export function getSprintSignal(retrospective: SprintRetrospective): SprintSigna
   const totals = summarizeRetrospective(retrospective.items)
   return {
     sprint: retrospective.sprint,
-    added: totals.added,
-    carried: totals.carriedOver,
-    movedOut: totals.movedOut,
+    completed: totals.completed,
     velocity: totals.velocity,
     velocityAdded: totals.velocityAdded,
+    unestimatedCompleted: totals.unestimatedCompleted,
+    added: totals.added,
+    addedEffort: totals.addedEffort,
+    unestimatedAdded: totals.unestimatedAdded,
+    carried: totals.carriedOver,
+    carriedEffort: totals.carriedOverEffort,
+    unestimatedCarried: totals.unestimatedCarriedOver,
+    movedOut: totals.movedOut,
     weekendDone: totals.weekendDone,
     commitment: measureCommitment(retrospective.items),
   }

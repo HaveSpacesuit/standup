@@ -89,6 +89,9 @@ export type SprintRetrospectiveTotals = {
   planned: number
   plannedEffort: number
   added: number
+  /** Last in-sprint estimates for all additions, including work later carried over or moved out. */
+  addedEffort: number
+  unestimatedAdded: number
   completed: number
   completedPlanned: number
   completedAdded: number
@@ -100,6 +103,8 @@ export type SprintRetrospectiveTotals = {
   unestimatedCompleted: number
   movedOut: number
   carriedOver: number
+  carriedOverEffort: number
+  unestimatedCarriedOver: number
   /** Carried-over items finished after close-out and before the next sprint started. */
   weekendDone: number
   alreadyDone: number
@@ -394,21 +399,24 @@ export function classifyRetrospectiveItem(
 
 export function summarizeRetrospective(items: readonly RetrospectiveItem[]): SprintRetrospectiveTotals {
   const totals: SprintRetrospectiveTotals = {
-    planned: 0, plannedEffort: 0, added: 0,
+    planned: 0, plannedEffort: 0, added: 0, addedEffort: 0, unestimatedAdded: 0,
     completed: 0, completedPlanned: 0, completedAdded: 0,
     velocity: 0, velocityPlanned: 0, velocityAdded: 0, unestimatedCompleted: 0,
-    movedOut: 0, carriedOver: 0, weekendDone: 0, alreadyDone: 0, betweenSprints: 0,
+    movedOut: 0, carriedOver: 0, carriedOverEffort: 0, unestimatedCarriedOver: 0,
+    weekendDone: 0, alreadyDone: 0, betweenSprints: 0,
   }
   for (const item of items) {
+    const effort = item.effort ?? 0
     if (item.planned) {
       totals.planned += 1
       totals.plannedEffort += item.plannedEffort ?? 0
     } else {
       totals.added += 1
+      totals.addedEffort += effort
+      if (item.effort === undefined) totals.unestimatedAdded += 1
     }
     if (item.outcome === 'completed') {
       totals.completed += 1
-      const effort = item.effort ?? 0
       totals.velocity += effort
       if (item.planned) {
         totals.completedPlanned += 1
@@ -422,6 +430,8 @@ export function summarizeRetrospective(items: readonly RetrospectiveItem[]): Spr
       totals.movedOut += 1
     } else if (item.outcome === 'carried-over') {
       totals.carriedOver += 1
+      totals.carriedOverEffort += effort
+      if (item.effort === undefined) totals.unestimatedCarriedOver += 1
       if (item.weekendDoneAt !== undefined) totals.weekendDone += 1
     } else if (item.outcome === 'between-sprints') {
       totals.betweenSprints += 1

@@ -643,8 +643,8 @@ export function AppNavigationRail({
                 <strong>Backlog</strong> ranks the team&apos;s open bugs by severity and impact weighed against effort. Select a bug to see why it ranks where it does, or use Plan a sprint to find bugs that fit an effort budget.
               </Typography>
               <Typography component="li" variant="body-sm">
-                <strong>Sprint planning</strong> recommends how much work to commit based on past sprints and availability. Use Plan to review scheduled work and capacity, or History to see completed work, scope changes, and carry-over.
-                {' '}For upcoming sprints, select Head start to see work already underway. It frees up room only when early starts improved past delivery forecasts.
+                <strong>Sprint planning</strong> recommends how much work to commit based on the last five sprints and availability. Use Plan to compare scheduled work with capacity. The Recent sprints table shows points and item counts. Added work can also appear under Completed or Carried over. Select a sprint for details in History.
+                {' '}For upcoming sprints, select Head start to see work already underway. It checks up to 15 past sprints and frees up room only when early starts improved delivery forecasts.
               </Typography>
               <Typography component="li" variant="body-sm">
                 <strong>Tests</strong> charts end-to-end pass rates from results published to Azure DevOps. Use Test options to choose build pipelines or release stages and set how far back to look.

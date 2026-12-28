@@ -1,7 +1,7 @@
 import type { TeamMember, WorkItemSummary } from '../../../ado/types'
 import { sortByQuickAssignPriority } from '../utils/quickAssign'
 import { formatRetrospectiveEffort } from '../utils/retrospectiveDisplay'
-import type { HeadStart } from '../utils/sprintHeadStart'
+import { MIN_HEAD_START_SAMPLES, type HeadStart } from '../utils/sprintHeadStart'
 import type { SprintPlan } from '../utils/sprintPlanning'
 import type { RetrospectiveItem, RetrospectiveOutcome } from '../utils/sprintRetrospective'
 import type { AttentionBarFacet } from './AttentionBar'
@@ -12,7 +12,7 @@ export const PLANNING_COLORS = {
   flexible: 'repeating-linear-gradient(135deg, var(--stratakit-color-bg-accent-muted) 0 4px, transparent 4px 8px)',
   over: 'var(--stratakit-color-bg-attention-base)',
   added: 'var(--stratakit-color-bg-info-base)',
-  carried: 'var(--stratakit-color-bg-attention-base)',
+  completed: 'var(--stratakit-color-bg-positive-base)',
   planned: 'var(--stratakit-color-bg-accent-base)',
 } as const
 
@@ -33,17 +33,31 @@ export function describeCommitmentGap(gap: number) {
   return `${plural(Math.abs(remaining), 'point')} ${remaining < 0 ? 'over commitment' : 'left for new work'}`
 }
 
-const HEAD_START_REASONS: Record<NonNullable<HeadStart['reason']>, string> = {
+export const HEAD_START_STAGE_LABELS = { development: 'In development', review: 'In review', testing: 'In testing' }
+
+const HEAD_START_REASONS = {
   availability: 'There is no verified delivery forecast for this sprint.',
-  history: 'There aren’t enough comparable sprints yet.',
   'no-gain': 'Work at these stages didn’t finish more often than unstarted work.',
   usual: 'The usual head start is already in expected delivery.',
   'not-better': 'Adjusting for early starts didn’t improve past forecasts.',
 }
 
-export function describeHeadStart({ reason, credit, effort }: HeadStart): string {
-  return reason ? `Counted in full. ${HEAD_START_REASONS[reason]}`
-    : `After a ${formatPoints(credit)}-point head start, we count ${formatPoints(effort - credit)} of those points toward the commitment.`
+function missingHeadStartEvidence({ freshShare, freshKickoffs, stages }: HeadStart): string {
+  const required = MIN_HEAD_START_SAMPLES
+  if (freshShare === null) return `Unstarted work at kickoff: ${freshKickoffs} of ${required} required sprints.`
+  return stages.filter((row) => row.reason === 'history').map(({ stage, share, kickoffs, comparisons }) => {
+    const label = HEAD_START_STAGE_LABELS[stage]
+    return share === null ? `${label} at kickoff: ${kickoffs} of ${required} required sprints.`
+      : `${label}: ${comparisons} of ${required} required forecast comparisons.`
+  }).join(' ')
+}
+
+export function describeHeadStart(headStart: HeadStart): string {
+  const { reason, credit, effort } = headStart
+  if (reason === 'loading') return 'Counted in full while we check earlier sprints.'
+  if (reason === 'history') return `Counted in full. ${missingHeadStartEvidence(headStart)}`
+  if (reason) return `Counted in full. ${HEAD_START_REASONS[reason]}`
+  return `With a head start of ${formatPointCount(credit)}, we count ${formatPoints(effort - credit)} of those points toward the commitment.`
 }
 
 export type WorkSelection = { kind: 'all' } | { kind: 'underway' } | { kind: 'member'; member: TeamMember } | { kind: 'other' }

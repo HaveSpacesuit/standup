@@ -24,7 +24,7 @@ const {
   suggestCommitmentFill,
   summarizeBaseline,
 } = await server.ssrLoadModule('/src/features/standup/utils/sprintPlanning.ts')
-const { selectScheduledItems } = await server.ssrLoadModule('/src/features/standup/components/sprintPlanningDisplay.ts')
+const { describeHeadStart, selectScheduledItems } = await server.ssrLoadModule('/src/features/standup/components/sprintPlanningDisplay.ts')
 const { commitBugsToSprint } = await server.ssrLoadModule('/src/features/standup/utils/sprintCommitmentWrites.ts')
 const { projectCarryOver } = await server.ssrLoadModule('/src/features/standup/utils/sprintCarryOver.ts')
 const { createHeadStartEstimator } = await server.ssrLoadModule('/src/features/standup/utils/sprintHeadStart.ts')
@@ -246,8 +246,8 @@ const statesByType = { bug: [
 ] }
 
 /** Half the fresh points and all the review points finish. Added work contributes only to throughput. */
-function kickoffHistory(added = [20, 20, 20, 20, 20], stage = 'In Code Review') {
-  return [10, 10, 20, 30, 30].map((early, i) => {
+function kickoffHistory(added = [20, 20, 20, 20, 20], stage = 'In Code Review', earlyStarts = [10, 10, 20, 30, 30]) {
+  return earlyStarts.map((early, i) => {
     const date = (offset: number) => new Date(Date.UTC(2025, 0, 6 + 7 * i + offset)).toISOString().slice(0, 10)
     const iteration = sprint(`S${i + 1}`, date(0), date(4), []).sprint
     const scope = { areaPath: 'Proj', workItemTypes: ['bug'], statesByType }
@@ -267,14 +267,14 @@ function kickoffHistory(added = [20, 20, 20, 20, 20], stage = 'In Code Review') 
   })
 }
 
-function headStartPlan(baseline: ReturnType<typeof kickoffHistory>, overrides: Record<string, unknown> = {}) {
+function headStartPlan(baseline: ReturnType<typeof kickoffHistory>, overrides: Record<string, unknown> = {}, evidence: typeof baseline | null = baseline) {
   const developers = [ADA, BO]
   const developerOf = (entry: { assignmentTrail: unknown[] }) => resolveItemDeveloper(entry, memberFor, isTester).member
   return planSprint({
     sprint: upcoming, developers, memberFor, commitmentRate: 0.9, daysOff: noDaysOff,
     histories: measureDeveloperHistory(baseline, developers, developerOf),
     estimateHeadStart: createHeadStartEstimator({
-      baseline, developers, developerOf, statesByType, testingStates: ['Ready for testing'],
+      baseline: evidence ?? baseline, historyPending: evidence === null, developers, developerOf, statesByType, testingStates: ['Ready for testing'],
       tagRules: [{ id: 'review', tag: 'pull request', action: 'Review' }, { id: 'hide', tag: 'hidden', action: 'unlisted' }],
     }),
     scheduled: [
@@ -320,8 +320,45 @@ test('Head start replays only earlier history and leaves work at full effort wit
   const sparse = headStartPlan(incomplete)
   assert.equal(sparse.headStart.checks.length, 1)
   assert.equal(sparse.headStart.credit, 0)
+  assert.match(describeHeadStart(sparse.headStart), /In review: 1 of 2 required forecast comparisons/)
   const current = headStartPlan(kickoffHistory(), { sprint: active })
   assert.equal(current.headStart, null, 'progress after kickoff is not a head start')
+})
+
+test('Head start distinguishes missing kickoff observations from missing later comparisons', () => {
+  const history = kickoffHistory()
+  const one = headStartPlan(history.slice(0, 1))
+  assert.match(describeHeadStart(one.headStart), /Unstarted work at kickoff: 1 of 2 required sprints/)
+  const scheduled = [{ id: 1, state: 'Active', effort: 36 }, { id: 2, state: 'Active', effort: 20 }]
+  const missing = headStartPlan(history, { scheduled })
+  assert.equal(missing.remaining, 56)
+  assert.match(describeHeadStart(missing.headStart), /In development at kickoff: 0 of 2 required sprints/)
+
+  const mixed = headStartPlan(kickoffHistory([20, 20, 10, 0, 0], 'Active'), {
+    scheduled: [...scheduled, { id: 3, state: 'In Code Review', effort: 10 }],
+  })
+  assert.match(describeHeadStart(mixed.headStart), /In review at kickoff: 0 of 2 required sprints/)
+  assert.doesNotMatch(describeHeadStart(mixed.headStart), /In development:/, 'a failed comparison is not a missing one')
+})
+
+test('older kickoffs can validate Head start without changing the five-sprint pace used to replay a forecast', () => {
+  const history = kickoffHistory(Array(8).fill(20), 'In Code Review', [5, 5, 10, 10, 10, 10, 10, 30])
+  const recent = headStartPlan(history.slice(-5))
+  assert.equal(recent.headStart.credit, 0)
+  const extended = headStartPlan(history.slice(-5), {}, history)
+  assert.equal(extended.capacity, recent.capacity)
+  assert.equal(extended.goal, recent.goal)
+  assert.equal(extended.headStart.sprintCount, 8)
+  assert.equal(extended.headStart.checks.at(-1).forecast, 40, 'the two oldest 35-point sprints no longer set the pace')
+  assert.ok(extended.headStart.credit > 0)
+})
+
+test('Head start does not spend a provisional credit while earlier history is pending', () => {
+  const pending = headStartPlan(kickoffHistory(), {}, null)
+  assert.match(describeHeadStart(pending.headStart), /Counted in full while we check earlier sprints/)
+  assert.equal(pending.remaining, pending.load)
+  assert.equal(pending.rows[0].headStart, 0)
+  assert.equal(pending.gap, -5, 'a temporary discount cannot create room for backlog work')
 })
 
 test('Head start follows live stages and QA rules, without discounting hidden, unestimated or unsupported work', () => {
@@ -372,6 +409,7 @@ test('successful review forecasts cannot validate a newly observed development s
   const reviewWork = { id: 2, workItemType: 'Bug', state: 'Ready for review', effort: 80, assignedTo: ADA }
   const activeOnly = headStartPlan(history, { scheduled: [activeWork] })
   assert.equal(activeOnly.headStart.credit, 0, 'two recent starts provide a rate, but no later sprints tested it')
+  assert.match(describeHeadStart(activeOnly.headStart), /In development: 0 of 2 required forecast comparisons/)
   const mixed = headStartPlan(history, { scheduled: [activeWork, reviewWork] })
   assert.equal(mixed.headStart.byItem.get(1), 0)
   assert.ok(mixed.headStart.byItem.get(2) > 0, 'review has its own tested history')
@@ -652,6 +690,56 @@ test('reads only the latest five finished sprints and reconciles scheduled edits
   inSprint = true
   await patch({})
   assert.equal(items()[0].id, 42, 'a confirmed move into this sprint rechecks membership even after refreshing the list')
+})
+
+test('Head start reads up to ten earlier sprints separately, skips incomplete ones and can retry them', async (t) => {
+  const { useSprintPlanningData } = await server.ssrLoadModule('/src/features/standup/hooks/useSprintPlanningData.ts')
+  const past = Array.from({ length: 16 }, (_, i) => {
+    const date = new Date(Date.UTC(2024, 0, 1 + i * 7)).toISOString().slice(0, 10)
+    return { ...sprint(`S${i}`, date, date, []).sprint, timeFrame: 'past' }
+  })
+  let missingCalendar = true
+  const reads = t.mock.fn(async (_team: unknown, sprint: typeof upcoming, _neighbors: unknown, options: { forceRefresh: boolean }) => ({
+    sprint, items: [], unreadItemIds: sprint.name === 'S3' && !options.forceRefresh ? [42] : [],
+  }))
+  const args = {
+    team: { id: 'team', projectName: 'Proj' }, patConfigured: true, targetPath: upcoming.path,
+    workItemTypes: ['Bug'], qaOptions: { testers: ['Quinn'], stateGroups: null },
+    queryEngine: {
+      getTeamIterations: async () => [upcoming, ...past],
+      getTeamMembers: async () => MEMBERS,
+      getProjectWorkItemStatesByType: async () => ({}),
+      getSprintRetrospective: reads,
+      getWorkItemsForCurrentAndNextIteration: async () => [{ id: 1, iterationPath: upcoming.path, state: 'Active', effort: 56 }],
+      getSprintDaysOffForCalendar: async (_team: unknown, sprint: typeof upcoming) => {
+        if (sprint.name === 'S6' && missingCalendar) throw new Error('Unavailable')
+        return noDaysOff
+      },
+    },
+  }
+  const hook = await renderHook(t, () => useSprintPlanningData(args))
+  const recent = hook.current.baselineEntries
+  assert.equal(hook.current.baselineComplete, true)
+  assert.equal(reads.mock.callCount(), 5, 'the initial plan does not wait for older history')
+  await act(async () => {
+    const cancel = hook.current.loadHeadStartHistory()
+    cancel()
+  })
+  assert.equal(hook.current.headStartHistory, null)
+  assert.equal(reads.mock.callCount(), 5, 'leaving the plan during a calendar read stops the older requests')
+  await act(async () => { hook.current.loadHeadStartHistory() })
+  assert.equal(hook.current.headStartHistory.sprints.length, 8)
+  assert.equal(hook.current.headStartHistory.skipped.length, 2)
+  assert.deepEqual(hook.current.daysOff.missing, [], 'older gaps do not affect the five-sprint availability report')
+  missingCalendar = false
+  await act(async () => hook.current.retryHeadStartHistory())
+  await act(async () => { hook.current.loadHeadStartHistory() })
+  assert.deepEqual(hook.current.headStartHistory.sprints.map((entry: { retrospective: { sprint: typeof upcoming } }) => entry.retrospective.sprint.name),
+    ['S10', 'S9', 'S8', 'S7', 'S6', 'S5', 'S4', 'S3', 'S2', 'S1'])
+  assert.equal(hook.current.baselineEntries, recent)
+  assert.equal(reads.mock.calls.some(({ arguments: [, sprint] }) => sprint.name === 'S0'), false)
+  await act(async () => hook.current.refreshScheduled())
+  assert.equal(hook.current.loadHeadStartHistory, null, 'editing or refreshing the plan reuses the finished history')
 })
 
 test('refreshing availability rereads both sprints, reports incomplete days off, and recovers without reloading history', async (t) => {

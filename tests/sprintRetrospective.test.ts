@@ -155,6 +155,23 @@ test('velocity sums completed effort, split by planned and added', () => {
   assert.equal(totals.added, 1)
 })
 
+test('added effort includes unfinished and removed additions at their last in-sprint estimates', () => {
+  const totals = summarizeRetrospective([
+    classify([created(4), rev(7, 10, { 'System.State': 'Done', 'Microsoft.VSTS.Scheduling.Effort': 5 })]),
+    classify([created(5, SPRINT.path, { 'Microsoft.VSTS.Scheduling.Effort': 8 })]),
+    classify([created(6), rev(9, 10, { 'System.IterationPath': NEXT.path, 'Microsoft.VSTS.Scheduling.Effort': 20 })]),
+    classify([created(7, SPRINT.path, { 'Microsoft.VSTS.Scheduling.Effort': undefined })]),
+    classify([created(1), rev(14, 15, { 'System.IterationPath': NEXT.path })]),
+  ])
+  assert.equal(totals.added, 4)
+  assert.equal(totals.addedEffort, 16)
+  assert.equal(totals.unestimatedAdded, 1)
+  assert.equal(totals.velocityAdded, 5)
+  assert.equal(totals.carriedOver, 3)
+  assert.equal(totals.carriedOverEffort, 11)
+  assert.equal(totals.unestimatedCarriedOver, 1)
+})
+
 test('carried-over work QA finishes after close-out and before the next sprint is marked, but not counted as velocity', () => {
   const moved = classifyInWindow([created(1), rev(14, 15, { 'System.IterationPath': NEXT.path }), rev(15, 11, { 'System.State': 'Done' })])
   assert.equal(moved.outcome, 'carried-over')
@@ -165,6 +182,7 @@ test('carried-over work QA finishes after close-out and before the next sprint i
   const totals = summarizeRetrospective([moved, stayed])
   assert.equal(totals.weekendDone, 2)
   assert.equal(totals.carriedOver, 2)
+  assert.equal(totals.carriedOverEffort, 6)
   assert.equal(totals.velocity, 0)
 
   assert.equal(classifyInWindow([created(1), rev(17, 9, { 'System.State': 'Done' })]).weekendDoneAt, undefined)
