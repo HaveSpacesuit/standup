@@ -292,20 +292,17 @@ export function ScheduledWorkDialog({ heading, items, team, choices, reassignIds
   onClose: () => void
 }) {
   const editing = useWorkItemEditing()
-  const sorted = useMemo(() => [...items].sort((a, b) =>
-    Number(reassignIds.has(b.id)) - Number(reassignIds.has(a.id))
-    || (a.assignedTo?.displayName ?? '\uffff').localeCompare(b.assignedTo?.displayName ?? '\uffff') || a.id - b.id), [items, reassignIds])
   return (
     <Dialog open onClose={onClose} fullWidth maxWidth={choices ? 'lg' : 'md'}>
       <DialogTitle>{heading}</DialogTitle>
       {/* Anchor the links' visually hidden labels to this scroller so they don't extend the outer dialog. */}
       <DialogContent sx={{ position: 'relative', containerType: 'inline-size', overscrollBehavior: 'contain' }}>
-        {choices && editing && sorted.length ? (
+        {choices && editing && items.length ? (
           <Typography variant="body-sm" color="text.secondary" sx={{ mb: 1.5 }}>
             {editing.editor.lockedReason ?? 'Select an assignee, effort estimate or sprint to change it. Changes save immediately in Azure DevOps.'}
           </Typography>
         ) : null}
-        {sorted.length ? (
+        {items.length ? (
           <Table
             size="small"
             stickyHeader
@@ -335,7 +332,7 @@ export function ScheduledWorkDialog({ heading, items, team, choices, reassignIds
               </TableRow>
             </TableHead>
             <TableBody>
-              {sorted.map((item) => (
+              {items.map((item) => (
                 <TableRow
                   key={item.id}
                   aria-busy={editing?.editor.isBusy(item) || undefined}

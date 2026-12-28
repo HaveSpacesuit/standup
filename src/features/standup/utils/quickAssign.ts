@@ -94,6 +94,16 @@ export function getUnassignedWorkItemGroups(
     group.items.push(item)
     groups.set(key, group)
   }
+  for (const group of groups.values()) {
+    group.items = sortByQuickAssignPriority(group.items)
+  }
+  return [...groups.values()].sort((a, b) =>
+    compareNumber(time(iterationByPath.get(a.key)?.startDate), time(iterationByPath.get(b.key)?.startDate))
+    || a.label.localeCompare(b.label, undefined, { numeric: true }) || a.key.localeCompare(b.key))
+}
+
+/** Quick assign's within-sprint order, without filtering out assigned or otherwise ineligible work. */
+export function sortByQuickAssignPriority(items: readonly WorkItemSummary[]): WorkItemSummary[] {
   const bugs = new Map(items.filter((item) => item.workItemType?.trim().toLowerCase() === 'bug')
     .map((item) => [item.id, rankBacklogBug({ ...item, workItemUrl: item.workItemUrl ?? '' })]))
   const priorityGroup = (item: WorkItemSummary) => {
@@ -102,19 +112,14 @@ export function getUnassignedWorkItemGroups(
     if (type === 'bug') return matchingAttentionTags(item, ['attention needed']).length ? 1 : 2
     return 3
   }
-  for (const group of groups.values()) {
-    group.items.sort((a, b) => {
-      const priority = priorityGroup(a) - priorityGroup(b)
-      if (priority) return priority
-      const aBug = bugs.get(a.id)
-      const bBug = bugs.get(b.id)
-      if (aBug && bBug) return compareRankedBacklogBugs(aBug, bBug)
-      if (Boolean(aBug) !== Boolean(bBug)) return aBug ? 1 : -1
-      const effort = (item: WorkItemSummary) => Number.isFinite(item.effort) ? item.effort! : -Infinity
-      return compareNumber(effort(b), effort(a)) || compareNumber(time(a.createdAt), time(b.createdAt)) || a.id - b.id
-    })
-  }
-  return [...groups.values()].sort((a, b) =>
-    compareNumber(time(iterationByPath.get(a.key)?.startDate), time(iterationByPath.get(b.key)?.startDate))
-    || a.label.localeCompare(b.label, undefined, { numeric: true }) || a.key.localeCompare(b.key))
+  const effort = (item: WorkItemSummary) => item.effort !== undefined && Number.isFinite(item.effort) ? item.effort : -Infinity
+  return items.toSorted((a, b) => {
+    const priority = priorityGroup(a) - priorityGroup(b)
+    if (priority) return priority
+    const aBug = bugs.get(a.id)
+    const bBug = bugs.get(b.id)
+    if (aBug && bBug) return compareRankedBacklogBugs(aBug, bBug)
+    if (Boolean(aBug) !== Boolean(bBug)) return aBug ? 1 : -1
+    return compareNumber(effort(b), effort(a)) || compareNumber(time(a.createdAt), time(b.createdAt)) || a.id - b.id
+  })
 }

@@ -1,4 +1,5 @@
 import type { TeamMember, WorkItemSummary } from '../../../ado/types'
+import { sortByQuickAssignPriority } from '../utils/quickAssign'
 import { formatRetrospectiveEffort } from '../utils/retrospectiveDisplay'
 import type { SprintPlan } from '../utils/sprintPlanning'
 import type { RetrospectiveItem, RetrospectiveOutcome } from '../utils/sprintRetrospective'
@@ -29,9 +30,16 @@ export const OTHER_DEVELOPERS = '__other__'
 export const memberKey = (member: TeamMember) => member.id ?? member.uniqueName ?? member.displayName
 
 export function selectScheduledItems(plan: SprintPlan, selection: WorkSelection): WorkItemSummary[] {
-  if (selection.kind === 'member') return plan.rows.find((row) => row.member === selection.member)?.items ?? []
-  if (selection.kind === 'other') return plan.otherItems
-  return [...plan.rows.flatMap((row) => row.items), ...plan.otherItems]
+  if (selection.kind === 'all') {
+    return sortByQuickAssignPriority([...plan.rows.flatMap((row) => row.items), ...plan.otherItems])
+  }
+  const items = selection.kind === 'other'
+    ? plan.otherItems
+    : plan.rows.find((row) => row.member === selection.member)?.items ?? []
+  return items.toSorted((a, b) =>
+    Number(plan.reassignIds.has(b.id)) - Number(plan.reassignIds.has(a.id))
+    || (a.assignedTo?.displayName ?? '\uffff').localeCompare(b.assignedTo?.displayName ?? '\uffff')
+    || a.id - b.id)
 }
 
 export type HistoryFacet = 'planned' | 'added' | RetrospectiveOutcome

@@ -66,6 +66,10 @@ const REVEAL_OUTLINE_MS = 2400
 type BoardFacetKey = AttentionFacetKey | LaneFacetKey
 const PEOPLE_FACETS_WITH_LANES: readonly AttentionBarFacet<BoardFacetKey>[] = [...PEOPLE_ATTENTION_FACETS, ...LANE_FACETS]
 
+function isUnassigned(assignee: ResolvedWorkItemAssignee | undefined): boolean {
+  return !assignee || assignee.kind === 'unassigned'
+}
+
 /** Developers lays the board out by developer; Sprint lays the same cards out by sprint. */
 export type BoardLens = 'people' | 'sprint'
 
@@ -97,7 +101,7 @@ type KanbanBoardProps = {
   sprintScope?: SprintScopeState
   /** Sprint lens only: when and from which column each removed card left the sprint. */
   departuresByItemId?: Record<number, SprintDeparture>
-  /** Sprint lens only: dates for the sprint lanes. */
+  /** Identifies the next sprint in Developers and provides lane dates in Sprint. */
   iterationWindow?: IterationWindowInfo
   teamIterations?: TeamIterationOption[]
   /** Sprint lens only: each column's effort by day, for the flow headers. */
@@ -219,10 +223,15 @@ export const KanbanBoard = memo(function KanbanBoard({
     return { rows, itemsByRow }
   }, [includeQaTestersInStandup, isSprintLens, qaBuckets, qaTesters, standupActive])
 
-  const boardItems = useMemo(
-    () => (isSprintLens ? workItems.filter(isSprintLensItem) : workItems),
-    [isSprintLens, workItems],
-  )
+  const nextIterationPath = iterationWindow?.next?.fullName.trim().toLowerCase()
+  const boardItems = useMemo(() => {
+    if (isSprintLens) return workItems.filter(isSprintLensItem)
+    if (!nextIterationPath) return workItems
+
+    return workItems.filter((item) =>
+      item.iterationPath?.trim().toLowerCase() !== nextIterationPath || !isUnassigned(workItemAssignees[item.id]),
+    )
+  }, [isSprintLens, nextIterationPath, workItemAssignees, workItems])
 
   const lensScope = useMemo(
     () => (isSprintLens && sprintScope?.status === 'ready'
@@ -249,10 +258,7 @@ export const KanbanBoard = memo(function KanbanBoard({
       return getSprintLensRows(shownItems, { currentIterationName, iterationWindow, teamIterations, scope: shownScope, rolledOverItemIds })
     }
 
-    const hasUnassignedItems = boardItems.some((item) => {
-      const assignee = workItemAssignees[item.id]
-      return !assignee || assignee.kind === 'unassigned'
-    })
+    const hasUnassignedItems = boardItems.some((item) => isUnassigned(workItemAssignees[item.id]))
     const hasUnavailableAssignees = boardItems.some(
       (item) => workItemAssignees[item.id]?.kind === 'history-unavailable',
     )

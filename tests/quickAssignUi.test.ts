@@ -40,6 +40,10 @@ const iterations = [
   { name: 'S2', path: 'Project\\S2', timeFrame: 'future', startDate: '2026-02-01' },
   { name: 'S3', path: 'Project\\S3', timeFrame: 'future', startDate: '2026-03-01' },
 ]
+const iterationWindow = {
+  current: { name: iterations[0].name, fullName: iterations[0].path },
+  next: { name: iterations[1].name, fullName: iterations[1].path },
+}
 const makeItem = (id: number, fields: Partial<WorkItemSummary> = {}): WorkItemSummary => ({
   id, title: `Candidate ${id}`, state: 'Approved', workItemType: 'Product Backlog Item', status: 'New',
   iterationPath: 'Project\\S1', sprintName: 'S1', effort: 8,
@@ -85,7 +89,7 @@ function Harness({ lens = 'people', emptyDeveloper = false, extraSprints = false
       members: [developer], selectedMemberFilter: showUnassigned ? '' : 'Developer',
       // The person filter hides all unassigned candidates from the board, but not from Quick assign.
       workItems: showUnassigned ? items : items.filter((item) => item.assignedTo?.uniqueName === developer.uniqueName),
-      currentIterationName: 'S1', changeHighlightsByItemId: {}, rolledOverItemIds: {}, teamIterations: iterations,
+      currentIterationName: 'S1', changeHighlightsByItemId: {}, rolledOverItemIds: {}, teamIterations: iterations, iterationWindow,
       workItemAssignees: Object.fromEntries(items.map((item) => [item.id, { kind: item.assignedTo ? 'team-member' : 'unassigned', label: item.assignedTo ? 'Developer' : 'Unassigned' }])),
     }),
     createElement(WorkItemEditingProvider, { editor }, null),
@@ -150,7 +154,7 @@ test('quick assign displays current and next sprint labels beside their group he
   assert.equal(host.querySelectorAll('input[type="radio"]').length, 4)
 })
 
-test('Unassigned cards share the quick-assignment order without hiding ineligible cards or reordering developer cards', async (t) => {
+test('Unassigned cards omit next-sprint work while preserving priority and developer order', async (t) => {
   const initialItems = [
     makeItem(1, { workItemType: 'Bug', effort: 4, severity: '1 - Critical', priority: 1 }),
     makeItem(2, { workItemType: 'Bug', effort: 4, severity: '4 - Low', priority: 4, tags: ['attention needed'] }),
@@ -160,21 +164,33 @@ test('Unassigned cards share the quick-assignment order without hiding ineligibl
     makeItem(6, { workItemType: 'Task', status: 'Active', state: 'Active' }),
     makeItem(7, { effort: 0 }),
     makeItem(8, { workItemType: 'Task' }),
-    makeItem(9, { iterationPath: 'Project\\S2', sprintName: 'A next sprint', effort: 21 }),
+    makeItem(9, { iterationPath: 'project\\s2', sprintName: 'S2', effort: 21 }),
+    makeItem(10, { iterationPath: 'Project\\S3', sprintName: 'S3' }),
     makeItem(102, { assignedTo: developer, effort: 13 }),
     makeItem(101, { assignedTo: developer, effort: 1 }),
+    makeItem(103, { assignedTo: developer, iterationPath: 'Project\\S2', sprintName: 'S2' }),
   ]
   const host = await render(t, { initialItems, showUnassigned: true })
   for (const more of [...host.querySelectorAll('button')].filter((entry) => /^Show \d+ more$/.test(entry.textContent ?? ''))) {
     await click(more)
   }
   const cardIds = () => [...host.querySelectorAll('[data-development-card]')].map((card) => Number(card.getAttribute('data-card-id')))
-  assert.deepEqual(cardIds(), [101, 102, 5, 3, 7, 4, 2, 1, 8, 9, 6])
+  assert.deepEqual(cardIds(), [101, 102, 103, 5, 3, 7, 4, 2, 1, 8, 10, 6])
   await click(trigger(host))
   const pickerIds = [...host.querySelectorAll('[role="radiogroup"] input')].map((input) => Number(input.getAttribute('value')))
-  assert.deepEqual(pickerIds, [5, 3, 4, 2, 1, 9])
-  assert.deepEqual(cardIds().filter((id) => pickerIds.includes(id)), pickerIds)
+  assert.deepEqual(pickerIds, [5, 3, 4, 2, 1, 9, 10])
+  assert.deepEqual(cardIds().filter((id) => pickerIds.includes(id)), pickerIds.filter((id) => id !== 9))
   assert.doesNotMatch(host.querySelector('[role="radiogroup"]')!.textContent!, /Value|Priority order/)
+})
+
+test('next-sprint candidates do not create an Unassigned row, but are still available in Quick assign', async (t) => {
+  const host = await render(t, {
+    initialItems: [makeItem(9, { iterationPath: 'Project\\S2', sprintName: 'S2' })],
+    showUnassigned: true,
+  })
+  assert.equal(host.querySelectorAll('[data-lane="__unassigned__"]').length, 0)
+  await click(trigger(host))
+  assert.ok(host.querySelector('[role="radiogroup"] input[value="9"]'))
 })
 
 test('inline queue ignores the board person filter, shows only compact metadata, assigns explicitly, closes, and restores focus', async (t) => {
@@ -345,10 +361,14 @@ test('without advice, or when the plan has no suggestion, Quick assign looks as 
   assert.match(noSuggestion.textContent!, /Dev has a full plate\./)
 })
 
-test('Sprint view has no Quick assign action', async (t) => {
-  const host = await render(t, { lens: 'sprint' })
+test('Sprint view shows unassigned next-sprint work and has no Quick assign action', async (t) => {
+  const host = await render(t, {
+    lens: 'sprint', showUnassigned: true,
+    initialItems: [makeItem(9, { iterationPath: 'Project\\S2', sprintName: 'S2' })],
+  })
   assert.equal(host.querySelectorAll('[aria-label^="Quick assign"]').length, 0)
   assert.equal(host.querySelectorAll('[data-column-toggle]').length, 0)
+  assert.ok(host.querySelector('[data-card-id="9"]'), 'unassigned next-sprint items still appear in Sprint view')
 })
 
 test('a filtered developer with no cards can still open the scoped unassigned queue', async (t) => {

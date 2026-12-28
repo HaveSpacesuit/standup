@@ -953,6 +953,9 @@ picks among the current and next two sprints.
   line marks expected delivery when the plan exceeds it and the two marks are distinct.
   **Refresh scheduled work** rereads scheduled work and the current-sprint projection together and
   shows the change in scheduled effort since the last check. The toolbar refresh also rereads days off.
+  **Scheduled work** follows Quick assign's order: PBIs by highest effort first, then bugs tagged
+  `attention needed`, then other bugs. Both bug groups use Backlog value, highest first, without
+  showing the scores. Other work item types come last.
   Open **Scheduled** or **Unassigned and others** and select an assignee, effort estimate or sprint to
   edit it in Azure DevOps. Changes save immediately, update the plan and can be undone.
   If either the team or personal days off can't be verified, a warning lists the affected sprints.
@@ -1297,6 +1300,8 @@ the Backlog value ranking, highest first. Quick assign puts items with unfinishe
 are listed, predecessors come before their successors. Waiting items remain assignable but aren't
 suggested picks. The Developers view's **Unassigned** row uses the same sprint and priority ordering
 within each status column, without the separate predecessor group; other item types follow PBIs and Bugs.
+Next-sprint work is hidden from the **Unassigned** row, but remains visible in developer rows once
+assigned, and is still offered in **Quick assign** when eligible.
 Rows use the cards' type icons, bold IDs, and numeric effort badges, without
 dates or value scores. Matching team Attention tags appear as badges on already-eligible rows;
 they do not add candidates, change ordering, or relax assignment rules. Assignment changes only Assigned To:

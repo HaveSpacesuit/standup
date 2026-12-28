@@ -24,6 +24,7 @@ const {
   suggestCommitmentFill,
   summarizeBaseline,
 } = await server.ssrLoadModule('/src/features/standup/utils/sprintPlanning.ts')
+const { selectScheduledItems } = await server.ssrLoadModule('/src/features/standup/components/sprintPlanningDisplay.ts')
 const { commitBugsToSprint } = await server.ssrLoadModule('/src/features/standup/utils/sprintCommitmentWrites.ts')
 const { projectCarryOver } = await server.ssrLoadModule('/src/features/standup/utils/sprintCarryOver.ts')
 const { getSprintWindow, classifyRetrospectiveItem } = await server.ssrLoadModule('/src/features/standup/utils/sprintRetrospective.ts')
@@ -235,6 +236,26 @@ test('replays the same weekday fraction, correcting by stage only after improvem
   assert.equal(reversed.reserve, 20)
   first.retrospective.unreadItemIds.push(1)
   assert.equal(projectCarryOver(args).calibrated, false, 'incomplete history cannot supply the second comparison')
+})
+
+test('Scheduled work uses Quick assign priority across assignees without filtering the plan', () => {
+  const plan = planSprint({
+    developers: [ADA, BO], excluded: new Set([BO]), histories: new Map(),
+    sprint: upcoming, daysOff: null, commitmentRate: 1, memberFor,
+    scheduled: [
+      { id: 2, workItemType: 'Product Backlog Item', effort: 8, assignedTo: ADA, state: 'Committed' },
+      { id: 3, workItemType: 'Bug', effort: 16, tags: ['attention needed'] },
+      { id: 4, workItemType: 'Product Backlog Item', effort: 40 },
+      { id: 1, workItemType: 'Bug', effort: 16, severity: '4 - Low', priority: 4, assignedTo: BO },
+      { id: 5, workItemType: 'Bug', effort: 8, severity: '1 - Critical', priority: 1, assignedTo: ADA },
+      { id: 6, workItemType: 'Product Backlog Item', effort: 0 },
+      { id: 7, workItemType: 'Task', effort: 50 },
+      { id: 8, workItemType: 'Bug', effort: 4, severity: '4 - Low', priority: 4 },
+    ],
+  })
+  const ids = (kind: 'all' | 'other') => selectScheduledItems(plan, { kind }).map(({ id }: { id: number }) => id)
+  assert.deepEqual(ids('all'), [4, 2, 6, 3, 5, 8, 1, 7])
+  assert.equal(ids('other')[0], 1, 'Unassigned and others still puts work needing reassignment first')
 })
 
 test('offers estimated bugs from the backlog or ended sprints', () => {
