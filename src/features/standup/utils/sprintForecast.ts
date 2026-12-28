@@ -39,7 +39,7 @@ export type SprintForecast =
   | ReadySprintForecast
 
 /** Working days between two moments; with `workingShare`, each weekday counts only as much as that share of the team is working. */
-function workingDaysBetween(start: Date, finish: Date, workingShare?: (day: Date) => number): number {
+export function workingDaysBetween(start: Date, finish: Date, workingShare?: (day: Date) => number): number {
   let total = 0
   for (let day = new Date(start.getFullYear(), start.getMonth(), start.getDate()); day < finish;) {
     const next = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1)

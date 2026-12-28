@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { mapWithConcurrency } from '../../../ado/concurrency'
 import type { AdoQueryEngine } from '../../../ado/queryEngine'
+import { loadSprintRetrospective } from '../../../ado/sprintRetrospectiveApi'
 import type { SprintDaysOff, TeamIterationOption, TeamMember, WorkItemSummary, WorkItemUpdate } from '../../../ado/types'
+import { resolveUpdateTimestamp } from '../../../ado/workItemHistoryTimeline'
 import { applyWorkItemPatch, matchesWorkItemPatch, workItemUrlFor } from '../../../ado/workItemPatch'
 import type { ProjectWorkItemState } from '../../../ado/workItemTypesApi'
 import type { TeamProfile } from '../../../appSettings'
@@ -9,13 +11,13 @@ import type { QaOptions } from '../utils/qaOptions'
 import { resolveQaTesters } from '../utils/qaTesters'
 import { resolveQualityAssuranceProjectConfig } from '../utils/qualityAssuranceBuckets'
 import { getPlanningSprints, getDefaultPlanningSprint, isOpenWorkItem, type PlanningSprint } from '../utils/sprintPlanning'
-import { getClosedSprints, getNextSprint, getPreviousSprint, type RetrospectiveSprint, type SprintRetrospective } from '../utils/sprintRetrospective'
+import { getClosedSprints, getNextSprint, getPreviousSprint, getSprintWindow, type RetrospectiveSprint, type SprintRetrospective } from '../utils/sprintRetrospective'
 import { toErrorMessage } from './queryErrors'
 import { useWorkItemPatches } from './useWorkItemPatches'
 
 export type PlanningEngine = Pick<AdoQueryEngine,
   | 'getTeamIterations' | 'getTeamMembers' | 'getProjectWorkItemStatesByType' | 'getSprintRetrospective' | 'getSprintDaysOffForCalendar'
-  | 'getWorkItemUpdates' | 'getWorkItemsForCurrentAndNextIteration' | 'subscribeWorkItemPatches'>
+  | 'getWorkItemUpdates' | 'clearWorkItemUpdatesCache' | 'getSprintScopeChanges' | 'getWorkItemsForCurrentAndNextIteration' | 'subscribeWorkItemPatches'>
 
 type Load<T> = { status: 'loading' } | { status: 'ready'; value: T } | { status: 'error'; message: string }
 
@@ -26,6 +28,7 @@ export type BaselineEntry =
 type Setup = { iterations: TeamIterationOption[]; members: TeamMember[]; statesByType: Record<string, ProjectWorkItemState[]> }
 
 export type ScheduledWork = { items: WorkItemSummary[]; syncedAt: number; previousLoad: number | null }
+type Snapshot = ScheduledWork & { source: BaselineEntry | null }
 
 type Args = {
   queryEngine: PlanningEngine | null
@@ -37,6 +40,44 @@ type Args = {
 }
 
 const effortOf = (items: readonly WorkItemSummary[]) => items.reduce((sum, item) => sum + (item.effort ?? 0), 0)
+
+/** The kickoff and live lists suffice here; unlike a retrospective we don't need every intervening day's membership. */
+async function readForecastHistory(
+  engine: PlanningEngine, team: TeamProfile, sprint: PlanningSprint, items: WorkItemSummary[],
+  statesByType: Setup['statesByType'], workItemTypes: string[], testingStates: string[],
+): Promise<BaselineEntry> {
+  const window = getSprintWindow(sprint)
+  if (!window) return { status: 'error', message: 'The current sprint has invalid dates.' }
+  try {
+    const { startItemIds } = await engine.getSprintScopeChanges(team, sprint.path, new Date(window.kickoffAt).toISOString(), undefined, {
+      includeWorkItemTypes: workItemTypes,
+    })
+    const current = new Map(items.filter((item) => item.kind !== 'pull-request' && item.iterationPath?.toLowerCase() === sprint.path.toLowerCase())
+      .map((item) => [item.id, item]))
+    const ids = new Set([...startItemIds, ...current.keys()])
+    const retrospective = await loadSprintRetrospective([...ids], async (id) => {
+      const updates = await engine.getWorkItemUpdates(team, id)
+      const changed = current.get(id)?.recentActivityAt
+      const last = updates.at(-1)
+      const timestamp = last && resolveUpdateTimestamp(last)
+      // A hand-off outside this app can be newer than the shared cached assignment trail.
+      if (changed && (!timestamp || Date.parse(timestamp) < Date.parse(changed))) {
+        engine.clearWorkItemUpdatesCache(team, [id])
+        return engine.getWorkItemUpdates(team, id)
+      }
+      return updates
+    }, sprint, {
+      areaPath: team.areaPath, statesByType, workItemTypes, testingStates,
+    })
+    const planned = new Set(retrospective.items.filter((item) => item.planned).map((item) => item.id))
+    if (retrospective.unreadItemIds.length || startItemIds.some((id) => !planned.has(id))) {
+      return { status: 'error', message: 'Current sprint history is incomplete. Refresh scheduled work to retry.' }
+    }
+    return { status: 'ready', retrospective }
+  } catch (error) {
+    return { status: 'error', message: toErrorMessage(error, 'Current sprint history could not be read.') }
+  }
+}
 
 /**
  * Everything the Sprint planning page reads: the team's sprints and people, the finished sprints its forecast learns
@@ -50,7 +91,7 @@ export function useSprintPlanningData({ queryEngine, team, patConfigured, workIt
   baselineRef.current = baseline
   const [historyVersion, setHistoryVersion] = useState(0)
   const [daysOff, setDaysOff] = useState<{ key: string; byPath: Map<string, SprintDaysOff>; missing: string[] } | null>(null)
-  const [scheduled, setScheduled] = useState<{ key: string; load: Load<ScheduledWork> } | null>(null)
+  const [scheduled, setScheduled] = useState<{ key: string; load: Load<Snapshot> } | null>(null)
   const [scheduledVersion, setScheduledVersion] = useState(0)
   const [scheduledPending, setScheduledPending] = useState(false)
   const [daysOffVersion, setDaysOffVersion] = useState(0)
@@ -89,6 +130,8 @@ export function useSprintPlanningData({ queryEngine, team, patConfigured, workIt
   const iterations = useMemo(() => setupValue?.iterations ?? [], [setupValue])
   const planningSprints = useMemo(() => getPlanningSprints(iterations), [iterations])
   const target: PlanningSprint | null = planningSprints.find((sprint) => sprint.path === targetPath) ?? getDefaultPlanningSprint(planningSprints)
+  const current = planningSprints.find((sprint) => sprint.timeFrame === 'current')
+  const source = current && target?.timeFrame === 'future' && getNextSprint(iterations, current)?.path === target.path ? current : null
   const baselineSprints = useMemo(() => getClosedSprints(iterations).slice(0, 5), [iterations])
   const baselineKeyOf = useCallback((sprint: Pick<RetrospectiveSprint, 'path'>) => `${scopeKey}|${sprint.path.toLowerCase()}`, [scopeKey])
 
@@ -133,14 +176,14 @@ export function useSprintPlanningData({ queryEngine, team, patConfigured, workIt
   const baselineComplete = baselineLoaded === baselineSprints.length
 
   // Refresh the whole calendar together: a save can change historical working days as well as the planned sprint.
-  const daysOffKey = JSON.stringify([team?.id, target?.path, baselineSprints.map((sprint) => sprint.path), daysOffVersion])
+  const daysOffKey = JSON.stringify([team?.id, target?.path, source?.path, baselineSprints.map((sprint) => sprint.path), daysOffVersion])
   const refreshedDaysOffVersion = useRef(0)
   useEffect(() => {
     if (!team || !queryEngine || !target) return undefined
     let cancelled = false
     const forceRefresh = daysOffVersion !== refreshedDaysOffVersion.current
     const byPath = new Map<string, SprintDaysOff>()
-    void mapWithConcurrency([target, ...baselineSprints], 3, async (sprint) => {
+    void mapWithConcurrency([target, ...(source ? [source] : []), ...baselineSprints], 3, async (sprint) => {
       if (cancelled) return
       try {
         byPath.set(sprint.path, await queryEngine.getSprintDaysOffForCalendar(team, sprint, { forceRefresh }))
@@ -153,11 +196,12 @@ export function useSprintPlanningData({ queryEngine, team, patConfigured, workIt
       setDaysOff({ key: daysOffKey, byPath, missing: results.filter((name): name is string => name !== undefined) })
     })
     return () => { cancelled = true }
-  }, [team, queryEngine, target, baselineSprints, daysOffKey, daysOffVersion])
+  }, [team, queryEngine, target, source, baselineSprints, daysOffKey, daysOffVersion])
 
-  const targetKey = target && team ? `${team.id}|${typesKey}|${target.path.toLowerCase()}` : null
+  const targetKey = target && team ? `${scopeKey}|${target.path.toLowerCase()}|${source?.path ?? ''}` : null
 
   const statesByType = setupValue?.statesByType
+  const snapshot = scheduled?.key === targetKey && scheduled.load.status === 'ready' ? scheduled.load.value : null
   const targetPathKey = target?.path.toLowerCase()
   const openScheduled = useCallback((items: WorkItemSummary[]) => items.filter((item) =>
     item.kind !== 'pull-request' && item.iterationPath?.toLowerCase() === targetPathKey
@@ -166,8 +210,8 @@ export function useSprintPlanningData({ queryEngine, team, patConfigured, workIt
   // Keep moved items in the snapshot: a failed move or Undo patches the same item back into the sprint.
   useWorkItemPatches(queryEngine, (patch) => {
     if (!team || !targetPathKey || patch.workItemUrl.toLowerCase() !== workItemUrlFor(team, patch.id).toLowerCase()) return
-    const snapshot = scheduled?.key === targetKey && scheduled.load.status === 'ready' ? scheduled.load.value : null
-    const incoming = patch.fields.iterationPath?.toLowerCase() === targetPathKey
+    const path = patch.fields.iterationPath?.toLowerCase()
+    const incoming = (path === targetPathKey || (source && path === source.path.toLowerCase()))
       && !snapshot?.items.some((item) => matchesWorkItemPatch(item, patch))
     // An incoming item needs a full read to verify its area and type. Bulk fills refresh once on completion.
     if (!patch.preview && !patch.bulk && (incoming || scheduledPending)) {
@@ -190,12 +234,14 @@ export function useSprintPlanningData({ queryEngine, team, patConfigured, workIt
     setScheduled((current) => current?.key === targetKey && current.load.status === 'ready' ? current : { key: targetKey, load: { status: 'loading' } })
     setScheduledPending(true)
     queryEngine.getWorkItemsForCurrentAndNextIteration(team, undefined, {
-      includeIterationPaths: [target.path],
+      includeIterationPaths: source ? [target.path, source.path] : [target.path],
       includeWorkItemTypes: types,
       // A move can add work to a previously cached sprint whose list didn't contain that item.
       forceRefresh: true,
     }).then(
-      (items) => {
+      async (items) => {
+        if (cancelled) return
+        const history = source ? await readForecastHistory(queryEngine, team, source, items, statesByType, types, JSON.parse(testingKey)) : null
         if (cancelled) return
         setScheduledPending(false)
         setScheduled((current) => ({
@@ -204,6 +250,7 @@ export function useSprintPlanningData({ queryEngine, team, patConfigured, workIt
             status: 'ready',
             value: {
               items,
+              source: history,
               syncedAt: Date.now(),
               previousLoad: current?.key === targetKey && current.load.status === 'ready' ? effortOf(openScheduled(current.load.value.items)) : null,
             },
@@ -217,7 +264,7 @@ export function useSprintPlanningData({ queryEngine, team, patConfigured, workIt
       },
     )
     return () => { cancelled = true }
-  }, [team, queryEngine, target, targetKey, typesKey, statesByType, scheduledVersion, openScheduled])
+  }, [team, queryEngine, target, targetKey, typesKey, testingKey, source, statesByType, scheduledVersion, openScheduled])
 
   // Testers are who QA options name; otherwise they're inferred from the baseline items' history, read already.
   const configuredTesters = qaOptions.testers
@@ -254,7 +301,7 @@ export function useSprintPlanningData({ queryEngine, team, patConfigured, workIt
     if (scheduled?.key !== targetKey) return { status: 'loading' }
     if (scheduled.load.status !== 'ready') return scheduled.load
     const { value } = scheduled.load
-    return { status: 'ready', value: { ...value, items: openScheduled(value.items) } }
+    return { status: 'ready', value: { syncedAt: value.syncedAt, previousLoad: value.previousLoad, items: openScheduled(value.items) } }
   }, [scheduled, targetKey, openScheduled])
 
   const refreshScheduled = useCallback(() => setScheduledVersion((version) => version + 1), [])
@@ -288,6 +335,9 @@ export function useSprintPlanningData({ queryEngine, team, patConfigured, workIt
     baselineComplete,
     daysOff: currentDaysOff,
     targetDaysOff: currentDaysOff && target ? currentDaysOff.byPath.get(target.path) ?? null : undefined,
+    forecastSource: snapshot?.source ?? null,
+    forecastItems: snapshot?.items,
+    testingStates: stateGroups?.testing,
     scheduled: scheduledLoad,
     scheduledPending,
     testers,

@@ -4,6 +4,7 @@ import type { ProjectWorkItemState } from '../../../ado/workItemTypesApi'
 import type { RankedBacklogBug } from './backlogValue'
 import { formatDateKey, parseDateOnly } from './dateOnly'
 import { createSprintAvailability } from './sprintAvailability'
+import type { CarryOver } from './sprintCarryOver'
 import { summarizeRetrospective, type RetrospectiveItem, type RetrospectiveSprint, type SprintRetrospective } from './sprintRetrospective'
 
 /** The middle value, or the mean of the middle two; null when there are none. */
@@ -201,6 +202,7 @@ export type PlanRow = {
   /** Their share of the recommended commitment. */
   allowance: number | null
   load: number
+  reserve: number
   items: WorkItemSummary[]
 }
 
@@ -219,6 +221,9 @@ export type SprintPlan = {
   flexible: number
   /** Scheduled effort, including work no developer row holds. */
   load: number
+  carryOver: CarryOver | null
+  reserve: number
+  hasUnallocatedReserve: boolean
   /** Scheduled work that's unassigned, with QA, or with someone outside the team's developers. */
   otherItems: WorkItemSummary[]
   otherLoad: number
@@ -237,6 +242,7 @@ export type PlanSprintArgs = {
   commitmentRate: number
   /** The planned sprint's open work. */
   scheduled: readonly WorkItemSummary[]
+  carryOver?: CarryOver | null
   memberFor: MemberLookup
 }
 
@@ -244,7 +250,7 @@ export type PlanSprintArgs = {
  * Expected delivery is each developer's effort per day worked times their days in the planned sprint. The recommended
  * commitment keeps the share of it that kickoff plans have typically completed; the rest stays flexible.
  */
-export function planSprint({ developers, excluded = new Set(), histories, sprint, daysOff, commitmentRate, scheduled, memberFor }: PlanSprintArgs): SprintPlan {
+export function planSprint({ developers, excluded = new Set(), histories, sprint, daysOff, commitmentRate, scheduled, carryOver = null, memberFor }: PlanSprintArgs): SprintPlan {
   const weekdays = getSprintWeekdays(sprint)
   const included = developers.filter((member) => !excluded.has(member))
   const availability = createSprintAvailability(daysOff ?? NO_DAYS_OFF, included)
@@ -263,15 +269,17 @@ export function planSprint({ developers, excluded = new Set(), histories, sprint
     const history = histories.get(member)
     const items = itemsByMember.get(member) ?? []
     const rate = history && history.daysWorked > 0 ? history.delivered / history.daysWorked : null
-    if (rate === null && !items.length) return []
+    const reserve = carryOver?.status === 'ready' ? carryOver.byDeveloper.get(member) ?? 0 : 0
+    if (rate === null && !items.length && !reserve) return []
     const available = countWorkingDays(weekdays, availability.daysOffFor(member))
     const forecast = rate === null ? null : rate * available
-    return [{ member, available, forecast, allowance: forecast === null ? null : forecast * commitmentRate, load: effortOf(items), items }]
+    return [{ member, available, forecast, allowance: forecast === null ? null : forecast * commitmentRate, load: effortOf(items), reserve, items }]
   })
   const capacity = rows.reduce((sum, row) => sum + (row.forecast ?? 0), 0)
   const goal = Math.floor(capacity * commitmentRate)
   const otherLoad = effortOf(otherItems)
   const load = rows.reduce((sum, row) => sum + row.load, 0) + otherLoad
+  const reserve = carryOver?.status === 'ready' ? carryOver.reserve : 0
   return {
     rows,
     excluded,
@@ -281,9 +289,12 @@ export function planSprint({ developers, excluded = new Set(), histories, sprint
     goal,
     flexible: Math.max(0, capacity - goal),
     load,
+    carryOver,
+    reserve,
+    hasUnallocatedReserve: carryOver?.status === 'ready' && [...carryOver.byDeveloper.keys()].some((member) => !member || !included.includes(member)),
     otherItems,
     otherLoad,
-    gap: goal - load,
+    gap: goal - (load + reserve),
     unestimated: scheduled.filter((item) => item.effort === undefined).length,
     developerDays: rows.reduce((sum, row) => sum + (row.forecast === null ? 0 : row.available), 0),
   }
@@ -302,11 +313,12 @@ export const WORKLOAD_LABELS: Record<WorkloadStatus, string> = {
 }
 
 /** How a developer's assigned work compares with their share of the commitment, in words rather than points. */
-export function getWorkloadStatus(row: Pick<PlanRow, 'available' | 'allowance' | 'load'>): WorkloadStatus {
-  if (row.available === 0 && row.load <= 0) return 'out'
-  if (row.allowance === null) return 'unknown'
-  if (row.load <= 0) return 'none'
-  const fill = row.allowance > 0 ? row.load / row.allowance : Number.POSITIVE_INFINITY
+export function getWorkloadStatus({ available, allowance, load, reserve = 0 }: Pick<PlanRow, 'available' | 'allowance' | 'load' | 'reserve'>): WorkloadStatus {
+  const total = load + reserve
+  if (available === 0 && total <= 0) return 'out'
+  if (allowance === null) return 'unknown'
+  if (total <= 0) return 'none'
+  const fill = allowance > 0 ? total / allowance : Number.POSITIVE_INFINITY
   if (fill > 1.05) return 'above'
   if (fill >= 0.95) return 'at'
   if (fill >= 0.8) return 'near'
@@ -314,10 +326,11 @@ export function getWorkloadStatus(row: Pick<PlanRow, 'available' | 'allowance' |
 }
 
 /** How full a developer's bar is, from 0 to 1. */
-export function getWorkloadFill(row: Pick<PlanRow, 'allowance' | 'load'>): number {
-  if (row.load <= 0) return 0
+export function getWorkloadFill(row: Pick<PlanRow, 'allowance' | 'load' | 'reserve'>): number {
+  const total = row.load + row.reserve
+  if (total <= 0) return 0
   if (!row.allowance) return 1
-  return Math.min(1, row.load / row.allowance)
+  return Math.min(1, total / row.allowance)
 }
 
 // ─── Filling the commitment ──────────────────────────────────────────────────
@@ -361,7 +374,7 @@ export function suggestCommitmentFill(
   skipped: ReadonlySet<number>,
   memberFor: MemberLookup,
 ): FillPlan {
-  const room = new Map(plan.rows.flatMap((row) => row.allowance === null ? [] : [[row.member, Math.max(0, row.allowance - row.load)] as const]))
+  const room = new Map(plan.rows.flatMap((row) => row.allowance === null ? [] : [[row.member, Math.max(0, row.allowance - row.load - (row.reserve ?? 0))] as const]))
   const allowance = new Map(plan.rows.map((row) => [row.member, row.allowance ?? 0]))
   let left = Math.max(0, plan.gap)
   const rows: FillRow[] = []

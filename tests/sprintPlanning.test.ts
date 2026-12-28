@@ -25,6 +25,8 @@ const {
   summarizeBaseline,
 } = await server.ssrLoadModule('/src/features/standup/utils/sprintPlanning.ts')
 const { commitBugsToSprint } = await server.ssrLoadModule('/src/features/standup/utils/sprintCommitmentWrites.ts')
+const { projectCarryOver } = await server.ssrLoadModule('/src/features/standup/utils/sprintCarryOver.ts')
+const { getSprintWindow, classifyRetrospectiveItem } = await server.ssrLoadModule('/src/features/standup/utils/sprintRetrospective.ts')
 
 const ADA = { id: 'a', displayName: 'Ada', uniqueName: 'ada@example.com' }
 const BO = { id: 'b', displayName: 'Bo', uniqueName: 'bo@example.com' }
@@ -130,6 +132,110 @@ test('forecasts each developer from effort per day worked times their days in th
 
 const bug = (id: number, effort: number | undefined, extra: Record<string, unknown> = {}) =>
   ({ id, title: `Bug ${id}`, effort, sprint: { kind: 'backlog', label: 'Backlog' }, workItemUrl: '', ...extra })
+
+const active = { ...sprint('Current', '2025-03-03', '2025-03-14', []).sprint, timeFrame: 'current' }
+const upcoming = { ...sprint('Next', '2025-03-17', '2025-03-28', []).sprint, timeFrame: 'future' }
+const projectionArgs = {
+  source: { ...getSprintWindow(active), sprint: active, items: [item({ id: 3, planned: false, assignmentTrail: [BO, QA] })], unreadItemIds: [] },
+  current: [
+    { id: 1, effort: 200, state: 'Done', iterationPath: active.path },
+    { id: 2, effort: 150, state: 'Active', iterationPath: active.path, assignedTo: ADA },
+    { id: 3, effort: 120, state: 'Ready for testing', iterationPath: active.path, assignedTo: QA },
+    { id: 4, effort: 30, state: 'New', iterationPath: active.path },
+    { id: 5, effort: 240, state: 'New', iterationPath: upcoming.path, assignedTo: ADA },
+    { id: 6, effort: 15, state: 'New', iterationPath: active.path, tags: ['hidden'] },
+    { id: -1, kind: 'pull-request', effort: 1, state: 'New', iterationPath: active.path },
+  ],
+  members: MEMBERS, memberFor, isTester, testingStates: ['Ready for Testing'], tagRules: [{ id: 'hide', tag: 'hidden', action: 'unlisted' }],
+  daysOff: null, baseline: [], now: new Date(2025, 2, 10),
+}
+
+test('80% projected leaves 100 points for carry-over without changing commitment or double-counting scheduled items', () => {
+  const carryOver = projectCarryOver(projectionArgs)
+  assert.equal(carryOver.projectedPercent, 80)
+  assert.equal(carryOver.reserve, 100)
+  assert.equal(carryOver.tentative, false)
+  assert.equal(carryOver.byDeveloper.get(BO), 40, 'testing work follows the last developer')
+  const args = {
+    sprint: upcoming, developers: [ADA, BO], memberFor, commitmentRate: 0.8, daysOff: null, carryOver,
+    histories: new Map([[ADA, { daysWorked: 10, delivered: 375 }], [BO, { daysWorked: 10, delivered: 125 }]]),
+    scheduled: [projectionArgs.current[4]],
+  }
+  const plan = planSprint(args)
+  assert.equal(plan.goal, 400)
+  assert.equal(plan.load, 240)
+  assert.equal(plan.flexible, 100)
+  assert.equal(plan.gap, 60)
+  assert.equal(getWorkloadStatus(plan.rows[0]), 'at')
+  assert.equal(plan.rows[1].items.length, 0, 'projected work is not editable scheduled work')
+  const fill = suggestCommitmentFill([bug(8, 61), bug(9, 60)], plan, { kind: 'balance' }, new Set(), memberFor)
+  assert.equal(fill.used, 60)
+  assert.equal(fill.picks[0].owner, BO)
+  const excluded = planSprint({ ...args, excluded: new Set([BO]) })
+  assert.equal(excluded.rows.length, 1)
+  assert.equal(excluded.reserve, 100, 'excluded and unassigned work still count at team level')
+  assert.equal(excluded.gap, -40)
+  const early = projectCarryOver({ ...projectionArgs, now: new Date(2025, 2, 5), current: projectionArgs.current.slice(1) })
+  assert.equal(early.tentative, true)
+  assert.equal(planSprint({ ...args, carryOver: early }).gap, -140)
+  const tooSoon = projectCarryOver({ ...projectionArgs, now: new Date(2025, 2, 3, 15) })
+  assert.equal(tooSoon.status, 'unavailable')
+  assert.equal(planSprint({ ...args, carryOver: tooSoon }).gap, 160)
+  const off = projectCarryOver({ ...projectionArgs, daysOff: { teamDays: ['2025-03-12'], members: [] } })
+  assert.equal(off.reserve, 140, 'a day off ahead reduces the current sprint projection')
+})
+
+function historicalSprint(month: string, start: number, carried: boolean) {
+  const day = (offset: number) => `${month}-${String(start + offset).padStart(2, '0')}`
+  const iteration = sprint(month, day(0), day(11), []).sprint
+  const scope = {
+    areaPath: 'Proj', workItemTypes: ['bug'], nextSprint: { ...upcoming, startDate: day(14) },
+    statesByType: { bug: [{ name: 'Done', category: 'Completed' }] },
+  }
+  const rev = (offset: number, fields: Record<string, unknown>) => ({
+    fields: Object.fromEntries(Object.entries({ ...fields, 'System.ChangedDate': `${day(offset)}T12:00:00` })
+      .map(([name, newValue]) => [name, { newValue }])),
+  })
+  const created = (effort: number, state: string) => rev(-1, {
+    'System.State': state, 'System.IterationPath': iteration.path, 'System.AreaPath': 'Proj',
+    'System.WorkItemType': 'Bug', 'Microsoft.VSTS.Scheduling.Effort': effort,
+  })
+  const transfer = rev(11, { 'System.IterationPath': upcoming.path })
+  const weekend = rev(12, { 'System.State': 'Done' })
+  const items = [
+    classifyRetrospectiveItem(1, [created(10, 'Active'), rev(3, { 'System.State': 'Done' })], iteration, scope),
+    classifyRetrospectiveItem(2, [created(10, 'Active'), rev(9, { 'Microsoft.VSTS.Scheduling.Effort': 99 }), transfer, ...(carried ? [] : [weekend])], iteration, scope),
+    classifyRetrospectiveItem(3, [created(20, 'Ready for testing'), transfer, ...(carried ? [weekend] : [])], iteration, scope),
+    classifyRetrospectiveItem(4, [created(70, 'New'), rev(2, { 'System.IterationPath': upcoming.path })], iteration, scope),
+  ]
+  return { retrospective: { sprint: iteration, ...getSprintWindow(iteration), items, unreadItemIds: new Array<number>() }, daysOff: null }
+}
+
+test('replays the same weekday fraction, correcting by stage only after improvement on later sprints', () => {
+  const first = historicalSprint('2024-12', 2, true)
+  const second = historicalSprint('2025-01', 6, true)
+  const third = historicalSprint('2025-02', 3, true)
+  const baseline = [third, second, first]
+  const args = {
+    ...projectionArgs, baseline,
+    current: projectionArgs.current.slice(0, 3).map((card, i) => ({ ...card, effort: [10, 10, 20][i] })),
+  }
+  const result = projectCarryOver(args)
+  assert.equal(result.raw, 20)
+  assert.equal(result.calibrated, true)
+  assert.equal(result.reserve, 10, 'only active work carried over; weekend QA was done before kickoff')
+  assert.equal(result.byDeveloper.get(ADA), 10)
+  assert.equal(result.byDeveloper.has(BO), false)
+  assert.deepEqual(result.checks.map(({ raw, adjusted, actual }: Record<string, number>) => [raw, adjusted, actual]), [
+    [20, null, 10], [20, 10, 10], [20, 10, 10],
+  ], 'neither the later estimate of 99 nor an already moved item changes the checkpoint')
+  const reversed = projectCarryOver({ ...args, baseline: [first, historicalSprint('2025-01', 6, false), third] })
+  assert.equal(reversed.checks[1].adjusted, 10, 'the second sprint cannot inform its own prediction')
+  assert.equal(reversed.calibrated, false)
+  assert.equal(reversed.reserve, 20)
+  first.retrospective.unreadItemIds.push(1)
+  assert.equal(projectCarryOver(args).calibrated, false, 'incomplete history cannot supply the second comparison')
+})
 
 test('offers estimated bugs from the backlog or ended sprints', () => {
   const candidates = getFillCandidates([
@@ -278,6 +384,64 @@ test('developer choices are local to a team and sprint, survive renaming, and ca
   assert.deepEqual([...hook.current.ids], [BO.id])
   await act(async () => { assert.equal(hook.current.save(new Set()), null) })
   assert.equal(window.localStorage.length, 0)
+})
+
+test('only the immediate next plan reads carry-over and a transfer replaces projected work, including on Undo and refresh', async (t) => {
+  const { useSprintPlanningData } = await server.ssrLoadModule('/src/features/standup/hooks/useSprintPlanningData.ts')
+  const later = { ...sprint('Later', '2025-03-31', '2025-04-11', []).sprint, timeFrame: 'future' }
+  const workItemUrl = 'https://dev.azure.com/org/Proj/_workitems/edit/1'
+  const card = { id: 1, title: 'Fix', iterationPath: active.path, workItemType: 'Bug', workItemUrl, effort: 12, tags: [], state: 'New' }
+  let publish: (patch: WorkItemPatch) => void
+  let unavailable = false
+  const readScope = t.mock.fn(async () => {
+    if (unavailable) throw new Error('No kickoff snapshot')
+    return { startItemIds: [1], removedItems: [] }
+  })
+  const args = {
+    team: { id: 'team', orgName: 'org', projectName: 'Proj', areaPath: 'Proj' }, patConfigured: true, targetPath: upcoming.path,
+    workItemTypes: ['Bug'], qaOptions: { testers: ['Quinn'], stateGroups: null },
+    queryEngine: {
+      getTeamIterations: async () => [active, later, upcoming],
+      getTeamMembers: async () => MEMBERS,
+      getProjectWorkItemStatesByType: async () => ({}),
+      getSprintScopeChanges: readScope,
+      getWorkItemUpdates: async () => [{ fields: {
+        'System.ChangedDate': { newValue: '2025-03-01T10:00:00' }, 'System.IterationPath': { newValue: active.path },
+        'System.State': { newValue: 'New' }, 'System.WorkItemType': { newValue: 'Bug' }, 'System.AreaPath': { newValue: 'Proj' },
+      } }],
+      getWorkItemsForCurrentAndNextIteration: async (_team: unknown, _signal: unknown, options: { includeIterationPaths: string[] }) =>
+        options.includeIterationPaths.includes(active.path) ? [card] : [],
+      getSprintDaysOffForCalendar: async () => ({ teamDays: [], members: [] }),
+      subscribeWorkItemPatches: (listener: typeof publish) => { publish = listener; return () => undefined },
+    },
+  }
+  const hook = await renderHook(t, () => useSprintPlanningData(args))
+  const amounts = () => {
+    const projection = projectCarryOver({
+      ...projectionArgs, source: hook.current.forecastSource.retrospective, current: hook.current.forecastItems,
+    })
+    return [projection.status === 'ready' ? projection.reserve : projection.reason, hook.current.scheduled.value.items.length]
+  }
+  const move = (iterationPath: string) => act(async () => publish({ id: 1, workItemUrl, fields: { ...card, iterationPath } }))
+  assert.equal(hook.current.daysOff.byPath.has(active.path), true)
+  assert.deepEqual(amounts(), [12, 0])
+  await move(upcoming.path)
+  assert.deepEqual(amounts(), ['There is no estimated effort in the current sprint.', 1])
+  await move(active.path)
+  assert.deepEqual(amounts(), [12, 0])
+  card.effort = 8
+  await act(async () => hook.current.refreshScheduled())
+  assert.deepEqual(amounts(), [8, 0])
+  unavailable = true
+  await act(async () => hook.current.refreshScheduled())
+  assert.equal(hook.current.forecastSource.status, 'error')
+  assert.equal(hook.current.scheduled.status, 'ready')
+  for (const target of [later, active]) {
+    args.targetPath = target.path
+    await hook.render()
+    assert.equal(hook.current.forecastSource, null)
+  }
+  assert.equal(readScope.mock.callCount(), 3)
 })
 
 test('reads only the latest five finished sprints and reconciles scheduled edits, rollback and Undo', async (t) => {

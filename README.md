@@ -945,13 +945,35 @@ picks among the current and next two sprints.
   estimate; the rest is **Flexible room** for work that comes up. **Why this recommendation?** shows each
   sprint's share and the arithmetic.
 - **Scheduled** is the effort of the planned sprint's open work. **Refresh scheduled work** (or the
-  toolbar refresh, which also rereads days off) reads it again and shows the change since the last check.
+  toolbar refresh, which also rereads days off) rereads scheduled work and any current-sprint projection
+  together and shows the change in scheduled effort since the last check.
   Open **Scheduled** or **Unassigned and others** and select an assignee, effort estimate or sprint to
   edit it in Azure DevOps. Changes save immediately, update the plan and can be undone.
   If either the team or personal days off can't be verified, a warning lists the affected sprints.
   The estimate assumes full weekday attendance for those sprints until the calendar can be read.
+- **Projected carry-over** applies only when planning the sprint immediately after the current one.
+  The striped portion of the bar reserves room for current work likely to roll over. **Room for new
+  work** is the recommended commitment minus scheduled effort minus this reserve. The commitment and
+  flexible room don't change. Once an item moves, it is no longer projected; open items in the target
+  count as scheduled. The projection never changes anything in Azure DevOps.
+  - The starting estimate is the current sprint's projected unfinished effort, capped at what's still
+    open. It uses the Development forecast's pace, team days off, individual absences and tag rules,
+    without member or text filters. It's applied as soon as one working day has elapsed, marked
+    **Tentative** before halfway. If the forecast is unavailable, the page says so and leaves it out.
+  - Select **Projected carry-over** to compare pace, adjusted and actual points in past sprints. At
+    the same fraction of weekdays elapsed, we replay work in scope then, at its estimates then.
+    Actual carry-over counts only that open work still open in the next sprint at kickoff. Work
+    already moved at the checkpoint and weekend QA finishes don't count.
+  - The adjustment learns how much the projected share of open effort missed by for not started,
+    development, review and testing work, weighted by effort. It adds that difference to today's
+    share for each stage, bounded between 0% and 100%. Each historical check uses only older sprints.
+    We apply the adjustment only when it reduces mean absolute error across at least two checks;
+    otherwise the reserve follows current pace. These are estimates of **points carried in**, not
+    remaining development hours or predictions about which items will move.
 - **Team workload** gives each developer a bar of their assigned work against their own share of the
-  commitment, labelled Room to plan, Near, At, or Above recommended share. Points and individual
+  commitment, labelled Room to plan, Near, At, or Above recommended share. Stripes include their
+  estimated share of carry-over based on open effort, following the last developer before QA hand-off.
+  Work without an included developer still counts in the team reserve. Points and individual
   throughput aren't shown, since shares come from each person's own history and aren't comparable. Click
   a bar for their scheduled items. **Adjust availability** opens the sprint calendar; saved days off
   update the forecast.
@@ -961,7 +983,8 @@ picks among the current and next two sprints.
   others**. Check their names again to restore them. This doesn't change team membership, days off or
   historical credit.
 - **Fill from backlog** (when the Development board includes bugs) suggests estimated, value-ranked
-  bugs from the backlog or ended sprints that fit the gap. Balance the workload, choose one developer,
+  bugs from the backlog or ended sprints that fit the gap after projected carry-over. Balance the
+  workload, choose one developer,
   or **Keep current assignments** to check only the team gap and skip bugs assigned to excluded
   developers. Untick any to skip. Confirming **Add N bugs** moves each selected bug into the sprint in
   Azure DevOps with the assignment shown. A bug is skipped if its sprint, assignee, state, or effort

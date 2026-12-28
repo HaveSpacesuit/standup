@@ -16,6 +16,7 @@ import svgHistory from '@stratakit/icons/history.svg'
 import svgSettings from '@stratakit/icons/settings.svg'
 import type { AdoQueryEngine } from '../../../ado/queryEngine'
 import type { TeamMember } from '../../../ado/types'
+import type { TagRule } from '../../../ado/workItemStatus'
 import type { TeamProfile } from '../../../appSettings'
 import { PageToolbar } from '../components/PageToolbar'
 import { QuickFilterField } from '../components/QuickFilterField'
@@ -41,6 +42,7 @@ import { useSprintPlanningData } from '../hooks/useSprintPlanningData'
 import { useSprintPlanningExclusions } from '../hooks/useSprintPlanningExclusions'
 import type { QaOptions } from '../utils/qaOptions'
 import { filterRetrospectiveItems, scopeChangeDay, type ScopeChange } from '../utils/retrospectiveDisplay'
+import { projectCarryOver } from '../utils/sprintCarryOver'
 import {
   createMemberLookup,
   getSprintSignal,
@@ -62,6 +64,7 @@ type Props = {
   teamManagementUrl: string
   /** The Development board's work item types; empty means every type. */
   workItemTypes: string[]
+  tagRules: TagRule[]
   /** Testers and testing states, to credit work to the last developer before hand-off. */
   qaOptions: Pick<QaOptions, 'testers' | 'stateGroups'>
   quickFilterInputRef: RefObject<HTMLInputElement | null>
@@ -77,7 +80,7 @@ const byName = (a: TeamMember, b: TeamMember) => a.displayName.localeCompare(b.d
  * a kickoff commitment from how much of past kickoff plans got done, and where there's room. History shows the sprints
  * it learns from.
  */
-export function SprintPlanningPage({ patConfigured, queryEngine, teamOptions, selectedTeamId, onTeamChange, teamManagementUrl, workItemTypes, qaOptions, quickFilterInputRef }: Props) {
+export function SprintPlanningPage({ patConfigured, queryEngine, teamOptions, selectedTeamId, onTeamChange, teamManagementUrl, workItemTypes, tagRules, qaOptions, quickFilterInputRef }: Props) {
   const team = teamOptions.find((option) => option.id === selectedTeamId)
   const [view, setView] = useState<View>('plan')
   const [targetPath, setTargetPath] = useState<string | null>(null)
@@ -113,6 +116,16 @@ export function SprintPlanningPage({ patConfigured, queryEngine, teamOptions, se
     [testers, data.baselineComplete, readyBaseline, developers, developerOf],
   )
   const scheduledValue = data.scheduled?.status === 'ready' ? data.scheduled.value : null
+  const carryOver = useMemo(() => {
+    if (!data.forecastSource || !data.forecastItems || !scheduledValue || !histories || !data.daysOff) return null
+    if (data.forecastSource.status === 'error') return { status: 'unavailable' as const, reason: data.forecastSource.message }
+    const source = data.forecastSource.retrospective
+    return projectCarryOver({
+      source, current: data.forecastItems, daysOff: data.daysOff.byPath.get(source.sprint.path) ?? null,
+      baseline: readyBaseline, members, memberFor, isTester, testingStates: data.testingStates ?? [], tagRules,
+      now: new Date(scheduledValue.syncedAt),
+    })
+  }, [data.forecastSource, data.forecastItems, data.daysOff, data.testingStates, scheduledValue, histories, readyBaseline, members, memberFor, isTester, tagRules])
   const plan = useMemo(() => {
     if (!histories || !target || !scheduledValue || data.targetDaysOff === undefined) return null
     return planSprint({
@@ -123,9 +136,10 @@ export function SprintPlanningPage({ patConfigured, queryEngine, teamOptions, se
       daysOff: data.targetDaysOff,
       commitmentRate: summary.commitmentRate ?? 1,
       scheduled: scheduledValue.items,
+      carryOver,
       memberFor,
     })
-  }, [histories, target, scheduledValue, data.targetDaysOff, developers, excluded, summary.commitmentRate, memberFor])
+  }, [histories, target, scheduledValue, carryOver, data.targetDaysOff, developers, excluded, summary.commitmentRate, memberFor])
   const teamDaysOff = useMemo(() => {
     if (!target || !data.targetDaysOff) return null
     const off = new Set(data.targetDaysOff.teamDays)

@@ -28,6 +28,7 @@ import {
   getWorkloadFill,
   getWorkloadStatus,
   type BaselineSummary,
+  type PlanRow,
   type PlanningSprint,
   type SprintPlan,
   type WorkloadStatus,
@@ -71,22 +72,24 @@ function describeRefresh(scheduled: ScheduledWork, load: number): string {
   const time = new Date(scheduled.syncedAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
   if (scheduled.previousLoad === null) return `Checked ${time}`
   const delta = load - scheduled.previousLoad
-  if (!delta) return `Checked again ${time} · no change`
+  if (!delta) return `Checked again ${time} · scheduled effort unchanged`
   return `Checked again ${time} · ${delta > 0 ? '+' : '−'}${formatPoints(Math.abs(delta))} points since last check`
 }
 
 function CommitmentMeter({ plan }: { plan: SprintPlan }) {
-  const { load, goal, capacity, flexible, gap } = plan
-  const scale = Math.max(load, capacity, goal, 1)
+  const { load, reserve, goal, capacity, flexible, gap } = plan
+  const scale = Math.max(load + reserve, capacity, goal, 1)
   const at = (value: number) => `${Math.min(100, value / scale * 100)}%`
-  const label = `${formatPoints(load)} points scheduled; recommended commitment ${goal} points; ${gap >= 0
+  const projection = reserve ? ` ${formatPoints(reserve)} points of projected carry-over;` : ''
+  const label = `${formatPoints(load)} points scheduled;${projection} recommended commitment ${goal} points; ${gap >= 0
     ? `${formatPoints(gap)} points left to plan`
     : `${formatPoints(-gap)} points over`}; ${formatPoints(flexible)} points of flexible room; expected delivery ${formatPoints(capacity)} points.`
   return (
     <Box role="img" aria-label={label} sx={{ position: 'relative', height: 18, borderRadius: 0.5, bgcolor: METER_TRACK_COLOR, overflow: 'hidden' }}>
       <Box sx={{ position: 'absolute', insetBlock: 0, left: 0, width: at(Math.min(load, goal)), bgcolor: PLANNING_COLORS.scheduled }} />
       <Box sx={{ position: 'absolute', insetBlock: 0, left: at(goal), width: at(flexible), background: PLANNING_COLORS.flexible }} />
-      {gap < 0 ? <Box sx={{ position: 'absolute', insetBlock: 0, left: at(goal), width: at(-gap), bgcolor: PLANNING_COLORS.over }} /> : null}
+      {load > goal ? <Box sx={{ position: 'absolute', insetBlock: 0, left: at(goal), width: at(load - goal), bgcolor: PLANNING_COLORS.over }} /> : null}
+      {reserve > 0 ? <Box sx={{ position: 'absolute', insetBlock: 0, left: at(load), width: at(reserve), background: PLANNING_COLORS.projected }} /> : null}
       <Box sx={{ position: 'absolute', insetBlock: 0, left: at(goal), width: 2, ml: '-1px', bgcolor: 'var(--stratakit-color-text-neutral-primary)' }} />
     </Box>
   )
@@ -97,7 +100,8 @@ function LegendButton({ onClick, children }: { onClick: () => void; children: Re
 }
 
 function Summary({ plan, summary, scheduledPending, onFill, onShowWork, onExplain }: Pick<Props, 'plan' | 'summary' | 'scheduledPending' | 'onFill' | 'onShowWork' | 'onExplain'>) {
-  const { gap, load, goal, capacity, flexible, commitmentRate, unestimated } = plan
+  const { gap, load, goal, capacity, flexible, commitmentRate, unestimated, reserve, carryOver } = plan
+  const projection = carryOver?.status === 'ready' ? carryOver : null
   const over = gap < 0
   if (!plan.rows.some((row) => row.forecast !== null)) {
     const noParticipants = !plan.rows.length && plan.excluded.size > 0
@@ -121,12 +125,12 @@ function Summary({ plan, summary, scheduledPending, onFill, onShowWork, onExplai
                 <Box component="span" sx={{ color: over ? 'var(--stratakit-color-text-attention-base)' : 'var(--stratakit-color-text-positive-base)', fontVariantNumeric: 'tabular-nums' }}>
                   {formatPoints(Math.abs(gap))}
                 </Box>
-                {over ? ' points over the recommended commitment' : ' points left to plan'}
+                {over ? ' points over the recommended commitment' : projection ? ' points left for new work' : ' points left to plan'}
               </>
             )}
           </Typography>
           <Typography variant="body-md">
-            {formatPoints(load)} scheduled against a recommended kickoff commitment of <b>{goal} points</b>.
+            {formatPoints(load)} scheduled{projection ? ` + ${formatPoints(reserve)} projected from ${projection.from}` : ''} against a recommended kickoff commitment of <b>{goal} points</b>.
           </Typography>
         </Box>
         {over
@@ -139,6 +143,11 @@ function Summary({ plan, summary, scheduledPending, onFill, onShowWork, onExplai
           <LegendButton onClick={() => onShowWork({ kind: 'all' })}>
             <Box component="span" sx={swatchSx(PLANNING_COLORS.scheduled)} />Scheduled <b>{formatPoints(load)}</b>
           </LegendButton>
+          {projection ? (
+            <LegendButton onClick={onExplain}>
+              <Box component="span" sx={swatchSx(PLANNING_COLORS.projected)} />Projected carry-over <b>{formatPoints(reserve)}</b>
+            </LegendButton>
+          ) : null}
           <Box component="span" sx={legendItemSx}>
             <Box component="span" sx={{ width: 2, height: 12, bgcolor: 'var(--stratakit-color-text-neutral-primary)' }} />Recommended commitment <b>{goal}</b>
           </Box>
@@ -149,6 +158,19 @@ function Summary({ plan, summary, scheduledPending, onFill, onShowWork, onExplai
         </Box>
         <Link component="button" type="button" onClick={onExplain} sx={{ typography: 'body-sm' }}>Why this recommendation?</Link>
       </Box>
+      {projection ? (
+        <Typography variant="body-sm" color="text.secondary">
+          {projection.tentative ? <b>Tentative estimate · </b> : null}
+          {projection.from} is on pace to finish {projection.projectedPercent}% of its effort.
+          {projection.calibrated && formatPoints(projection.raw) !== formatPoints(reserve)
+            ? ` Past sprints adjust the carry-over estimate from ${formatPoints(projection.raw)} to ${formatPoints(reserve)} points.` : ''}
+          {projection.unestimated ? ` ${plural(projection.unestimated, 'open item has', 'open items have')} no estimate and won’t count toward carry-over.` : ''}
+        </Typography>
+      ) : carryOver?.status === 'unavailable' ? (
+        <Typography variant="body-sm" color="text.secondary" role="status">
+          Carry-over not included. {carryOver.reason}
+        </Typography>
+      ) : null}
       <Typography variant="body-sm" color="text.secondary">
         {summary.commitmentRate === null
           ? 'Past sprints had no estimated kickoff work to measure, so the commitment uses all of expected delivery.'
@@ -157,9 +179,10 @@ function Summary({ plan, summary, scheduledPending, onFill, onShowWork, onExplai
       </Typography>
       {over ? (
         <Alert severity="warning">
-          {load > capacity
-            ? `Scheduled work is ${formatPoints(load - capacity)} points beyond expected delivery.`
-            : 'Scheduled work is above the recommended commitment and uses flexible room.'}
+          {reserve > 0 ? 'Scheduled work plus projected carry-over' : 'Scheduled work'}
+          {load + reserve > capacity
+            ? ` is ${formatPoints(load + reserve - capacity)} points beyond expected delivery.`
+            : ' is above the recommended commitment and uses flexible room.'}
           {' '}Consider what can wait before adding more.
         </Alert>
       ) : null}
@@ -172,14 +195,17 @@ function Summary({ plan, summary, scheduledPending, onFill, onShowWork, onExplai
   )
 }
 
-function WorkloadBar({ status, fill }: { status: WorkloadStatus; fill: number }) {
+function WorkloadBar({ status, row }: { status: WorkloadStatus; row: PlanRow }) {
+  const fill = getWorkloadFill(row)
+  const projected = row.reserve > 0 ? fill * row.reserve / (row.load + row.reserve) : 0
   return (
     <Box sx={{
       display: 'grid', gridTemplateColumns: 'minmax(80px, 1fr) minmax(12ch, auto)', alignItems: 'center', gap: 1.5, width: '100%',
       '@container (max-width: 480px)': { gridTemplateColumns: '1fr', gap: 0.5 },
     }}>
-      <Box aria-hidden="true" sx={{ height: 10, borderRadius: 0.5, bgcolor: METER_TRACK_COLOR, overflow: 'hidden' }}>
-        <Box sx={{ height: '100%', width: `${fill * 100}%`, bgcolor: status === 'above' ? PLANNING_COLORS.over : PLANNING_COLORS.scheduled }} />
+      <Box aria-hidden="true" sx={{ display: 'flex', height: 10, borderRadius: 0.5, bgcolor: METER_TRACK_COLOR, overflow: 'hidden' }}>
+        <Box sx={{ width: `${(fill - projected) * 100}%`, bgcolor: status === 'above' ? PLANNING_COLORS.over : PLANNING_COLORS.scheduled }} />
+        {projected > 0 ? <Box sx={{ width: `${projected * 100}%`, background: PLANNING_COLORS.projected }} /> : null}
       </Box>
       <Typography variant="body-sm" component="span" sx={{ textAlign: 'start', color: STATUS_TEXT_COLOR[status] }}>
         {WORKLOAD_LABELS[status]}
@@ -204,7 +230,9 @@ function Workload({ plan, onShowWork, onAdjustAvailability, onChooseDevelopers }
         </Box>
       </Box>
       <Typography variant="body-sm" color="text.secondary">
-        Each bar compares assigned work with that person&apos;s share of the recommended commitment, so you can see where there&apos;s room. Individual throughput isn&apos;t shown.
+        Each bar compares work with that person&apos;s share of the recommended commitment.
+        {plan.reserve > 0 ? ' Stripes estimate carry-over from open work. Select a bar to see scheduled items only.' : ''}
+        {' '}Individual throughput isn&apos;t shown.
       </Typography>
       {reassignIds.size ? (
         <Alert severity="warning">
@@ -220,7 +248,7 @@ function Workload({ plan, onShowWork, onAdjustAvailability, onChooseDevelopers }
           <TableHead>
             <TableRow>
               <TableCell>Team member</TableCell>
-              <TableCell>Assigned work compared with their share</TableCell>
+              <TableCell>Work compared with their share</TableCell>
             </TableRow>
           </TableHead>
           <TableBody>
@@ -240,10 +268,10 @@ function Workload({ plan, onShowWork, onAdjustAvailability, onChooseDevelopers }
                     <ButtonBase
                       nativeButton
                       onClick={() => onShowWork({ kind: 'member', member: row.member })}
-                      aria-label={`${row.member.displayName}: ${WORKLOAD_LABELS[status]}. ${plural(row.items.length, 'item')} assigned. View assigned work.`}
+                      aria-label={`${row.member.displayName}: ${WORKLOAD_LABELS[status]}.${row.reserve ? ' Includes projected carry-over.' : ''} ${plural(row.items.length, 'item')} assigned. View assigned work.`}
                       sx={{ width: '100%', justifyContent: 'stretch', borderRadius: 0.5, p: 0.5, m: -0.5, '&:hover': { bgcolor: 'action.hover' }, '&.Mui-focusVisible': { outline: '2px solid var(--stratakit-color-border-accent-strong)' } }}
                     >
-                      <WorkloadBar status={status} fill={getWorkloadFill(row)} />
+                      <WorkloadBar status={status} row={row} />
                     </ButtonBase>
                   </TableCell>
                 </TableRow>
@@ -266,6 +294,8 @@ function Workload({ plan, onShowWork, onAdjustAvailability, onChooseDevelopers }
       )}
       <Typography variant="caption-md" color="text.secondary">
         Shares come from each person&apos;s own recent history and days off, so the bars aren&apos;t comparable between people.
+        {plan.hasUnallocatedReserve
+          ? ' Some projected work has no included developer. It still counts toward the team total.' : ''}
       </Typography>
     </Box>
   )

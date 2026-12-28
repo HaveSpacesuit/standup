@@ -6,6 +6,7 @@ import type { AttentionBarFacet } from './AttentionBar'
 
 export const PLANNING_COLORS = {
   scheduled: 'var(--stratakit-color-bg-accent-base)',
+  projected: 'repeating-linear-gradient(45deg, var(--stratakit-color-bg-accent-base) 0 2px, var(--stratakit-color-bg-accent-muted) 2px 5px)',
   flexible: 'repeating-linear-gradient(135deg, var(--stratakit-color-bg-accent-muted) 0 4px, transparent 4px 8px)',
   over: 'var(--stratakit-color-bg-attention-base)',
   added: 'var(--stratakit-color-bg-info-base)',

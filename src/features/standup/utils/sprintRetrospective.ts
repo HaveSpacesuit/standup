@@ -34,6 +34,8 @@ export type RetrospectiveScope = {
 /** `between-sprints`: planned, but already Done at kickoff because it finished after the previous sprint's close-out. */
 export type RetrospectiveOutcome = 'completed' | 'carried-over' | 'moved-out' | 'already-done' | 'between-sprints'
 
+export type ForecastFields = { state: string; tags: string; effort?: number }
+
 export type RetrospectiveItem = {
   id: number
   title: string
@@ -68,6 +70,10 @@ export type RetrospectiveItem = {
   finalAssignee?: IdentityRef
   /** When the item was last handed off for testing before it was credited, if it was still with QA or done. */
   handedOffAt?: number
+  /** Only the fields visible at each point in the sprint; null while outside it. */
+  forecastHistory: { at: number; value: ForecastFields | null }[]
+  /** Was this work still open in the following sprint at its kickoff? */
+  openAtNextKickoff?: boolean
 }
 
 export type SprintRetrospective = {
@@ -194,16 +200,23 @@ export function classifyRetrospectiveItem(
     const itemArea = lower(fields['System.AreaPath'])
     return itemArea === area || itemArea.startsWith(`${area}\\`)
   }
-  const inScope = (fields: Fields | undefined): fields is Fields => Boolean(fields)
-    && lower(fields!['System.IterationPath']) === sprintPath
-    && inArea(fields!)
-    && (types.size === 0 || types.has(lower(fields!['System.WorkItemType'])))
-    && categoryOf(fields!) !== 'removed'
+  const inScope = (fields: Fields | undefined, path = sprintPath): fields is Fields => fields !== undefined
+    && lower(fields['System.IterationPath']) === path
+    && inArea(fields)
+    && (types.size === 0 || types.has(lower(fields['System.WorkItemType'])))
+    && categoryOf(fields) !== 'removed'
   const isDone = (fields: Fields) => categoryOf(fields) === 'completed'
 
   const timeline = buildFieldTimeline(updates)
   const atKickoff = fieldsAt(timeline, kickoffAt)
   const planned = inScope(atKickoff)
+  const forecastHistory: RetrospectiveItem['forecastHistory'] = []
+  const record = (at: number, fields: Fields | undefined) => {
+    const value = fields ? { state: text(fields['System.State']), tags: text(fields['System.Tags']), effort: effortOf(fields) } : null
+    const last = forecastHistory.at(-1)?.value
+    if (last?.state !== value?.state || last?.tags !== value?.tags || last?.effort !== value?.effort) forecastHistory.push({ at, value })
+  }
+  if (planned) record(kickoffAt, atKickoff)
   let wasIn = planned
   let addedAt: number | undefined
   let exitedAt: number | undefined
@@ -214,6 +227,7 @@ export function classifyRetrospectiveItem(
     if (snapshot.at < kickoffAt) continue
     if (snapshot.at >= closeAt) break
     const isIn = inScope(snapshot.fields)
+    if (isIn || wasIn) record(snapshot.at, isIn ? snapshot.fields : undefined)
     if (isIn && !wasIn && !planned && addedAt === undefined) addedAt = snapshot.at
     if (!isIn && wasIn) {
       exitedAt = snapshot.at
@@ -243,9 +257,10 @@ export function classifyRetrospectiveItem(
 
   // Close-out happens on the last afternoon; QA can still finish carried-over work before the next sprint starts.
   const nextKickoffAt = scope.nextSprint?.startDate ? parseDateOnly(scope.nextSprint.startDate)?.getTime() : undefined
+  const nextPath = scope.nextSprint?.path.toLowerCase()
+  const atNextKickoff = nextKickoffAt === undefined ? undefined : fieldsAt(timeline, nextKickoffAt)
   const weekendDoneAfter = (start: number) => {
     if (nextKickoffAt === undefined || nextKickoffAt <= start) return undefined
-    const atNextKickoff = fieldsAt(timeline, nextKickoffAt)
     if (!atNextKickoff || !inArea(atNextKickoff)) return undefined
     const since = doneStreakStart(nextKickoffAt)
     return since !== undefined && since >= start ? since : undefined
@@ -303,6 +318,9 @@ export function classifyRetrospectiveItem(
   const shown = (inScope(atClose) ? atClose : exitFields) ?? latest
   const base = {
     id,
+    forecastHistory,
+    ...(nextPath && nextKickoffAt !== undefined && nextKickoffAt >= closeAt
+      ? { openAtNextKickoff: inScope(atNextKickoff, nextPath) && !isDone(atNextKickoff) } : {}),
     title: text(latest['System.Title']) || `Work item ${id}`,
     workItemType: text(shown['System.WorkItemType']) || text(latest['System.WorkItemType']),
     state: text(shown['System.State']),
@@ -349,7 +367,6 @@ export function classifyRetrospectiveItem(
       : !inArea(exit)
         ? `Area ${lastSegment(text(exit['System.AreaPath']))}`
         : `Type ${text(exit['System.WorkItemType'])}`
-  const nextPath = scope.nextSprint?.path.toLowerCase()
   const movedOnLastDay = exitedAt !== undefined
     && exitedAt >= startOfLocalDay(closeAt - 1)
     && nextPath !== undefined

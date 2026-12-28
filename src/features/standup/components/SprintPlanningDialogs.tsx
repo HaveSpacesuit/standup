@@ -63,6 +63,68 @@ function ItemLink({ team, id, label, url }: { team: Pick<TeamProfile, 'orgName' 
 }
 
 const stepHeadingSx = { m: 0, mt: 1, fontWeight: 600 } as const
+const explanationTableSx = {
+  '& th, & td': { whiteSpace: 'normal', overflowWrap: 'anywhere', px: { xs: 0.5, sm: 1.5 } },
+} as const
+
+function CarryOverExplanation({ plan }: { plan: SprintPlan }) {
+  const { carryOver, goal, load, reserve, gap } = plan
+  if (!carryOver) return null
+  if (carryOver.status === 'unavailable') return <Typography>Carry-over not included. {carryOver.reason}</Typography>
+  const { checks, calibrated, from, raw, tentative, projectedPercent } = carryOver
+  return (
+    <>
+      <Typography variant="body-lg" render={<h3 />} sx={stepHeadingSx}>Room for new work</Typography>
+      <Box sx={{ border: 1, borderColor: 'divider', borderRadius: 1, p: 1.5, typography: 'body-md' }}>
+        {goal} recommended − {formatPoints(load)} scheduled − {formatPoints(reserve)} projected carry-over = <b>{formatPoints(Math.abs(gap))} points {gap < 0 ? 'over' : 'left'}</b>
+      </Box>
+      <Typography variant="body-md">
+        At its current pace, {from} is projected to finish {projectedPercent}% of its effort, leaving {formatPoints(raw)} points open.
+        {tentative ? ' Less than half the sprint has elapsed, so this estimate is tentative.' : ''}
+        {' '}The reserve estimates points carried in, not hours of development left. Nothing is moved or assigned.
+        Work already moved here counts only as scheduled.
+      </Typography>
+      <Typography variant="body-sm" color="text.secondary">
+        {calibrated
+          ? 'Adjusting for past carry-over by stage reduced the average error, so we use that adjustment.'
+          : checks.length < 3
+            ? 'We use the current pace until at least two past forecasts can be checked against earlier sprints.'
+            : 'Adjusting by stage did not reduce the average error, so we use the current pace.'}
+        {' '}The bars spread the reserve across open work by effort{calibrated ? ' and stage' : ''}, not by individual throughput.
+      </Typography>
+      {checks.length ? (
+        <>
+          <Box sx={{ overflowX: 'auto' }}>
+            <Table size="small" aria-label="Carry-over forecasts compared with actual points" sx={explanationTableSx}>
+              <TableHead>
+                <TableRow>
+                  <TableCell scope="col">Sprint</TableCell>
+                  <TableCell scope="col" align="right">Pace</TableCell>
+                  <TableCell scope="col" align="right">Adjusted</TableCell>
+                  <TableCell scope="col" align="right">Carried in</TableCell>
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {checks.map((check) => (
+                  <TableRow key={check.path}>
+                    <TableCell component="th" scope="row">{check.name}</TableCell>
+                    <TableCell align="right">{formatPoints(check.raw)}</TableCell>
+                    <TableCell align="right">{check.adjusted === null ? '—' : formatPoints(check.adjusted)}</TableCell>
+                    <TableCell align="right">{formatPoints(check.actual)}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </Box>
+          <Typography variant="body-sm" color="text.secondary">
+            Each row replays the same point in a past sprint. Only older sprints inform its adjustment for not started, development, review and testing.
+            Carried in counts that day&apos;s open points still open in the next sprint at kickoff. Weekend QA finishes don&apos;t count.
+          </Typography>
+        </>
+      ) : null}
+    </>
+  )
+}
 
 /** Walks through how the recommended commitment is worked out, at team level only. */
 export function CommitmentExplanationDialog({ plan, summary, target, unforecast, failedSprints, onClose }: {
@@ -79,7 +141,8 @@ export function CommitmentExplanationDialog({ plan, summary, target, unforecast,
   return (
     <Dialog open onClose={onClose} fullWidth maxWidth="md">
       <DialogTitle>Why this recommendation?</DialogTitle>
-      <DialogContent sx={{ display: 'grid', gap: 1.5 }}>
+      <DialogContent sx={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 1.5 }}>
+        <CarryOverExplanation plan={plan} />
         <Typography variant="body-lg" render={<h3 />} sx={stepHeadingSx}>1. Forecast what the team will deliver</Typography>
         <Typography variant="body-md">
           For each developer, effort delivered per day worked over the last {plural(count, 'sprint')}, times their working days in {target.name} after
@@ -100,7 +163,7 @@ export function CommitmentExplanationDialog({ plan, summary, target, unforecast,
           {' '}Work already done at kickoff and work added mid-sprint aren&apos;t part of this measure.
         </Typography>
         {count ? (
-          <Table size="small" aria-label="Kickoff plan completed by sprint">
+          <Table size="small" aria-label="Kickoff plan completed by sprint" sx={explanationTableSx}>
             <TableHead>
               <TableRow>
                 <TableCell>Sprint</TableCell>
@@ -432,6 +495,8 @@ export function FillCommitmentDialog({ queryEngine, team, iterations, target, pl
           Estimated bugs from the backlog or ended sprints, in value order.
           {owner.kind === 'keep' ? ' Only the team gap is checked, not individual workloads.' : ' Each suggestion fits both the team gap and the developer’s remaining share.'}
           {owner.kind === 'keep' && plan.excluded.size ? ' Bugs assigned to excluded developers are skipped.' : null}
+          {plan.reserve > 0 ? ` The gap already sets aside ${formatPoints(plan.reserve)} points for projected carry-over.` : null}
+          {plan.carryOver?.status === 'unavailable' ? ' Carry-over is not included because the forecast is unavailable.' : null}
         </Typography>
         <FormControl sx={{ mt: 1, maxWidth: 320 }} disabled={saving}>
           <InputLabel id={ownerLabelId}>Assign to</InputLabel>

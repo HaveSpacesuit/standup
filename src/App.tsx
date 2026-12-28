@@ -485,6 +485,7 @@ function App({ colorScheme, onToggleColorScheme }: AppProps) {
           onTeamChange,
           teamManagementUrl,
           workItemTypes: selectedAssignmentWorkItemTypes,
+          tagRules,
           qaOptions,
           quickFilterInputRef: sprintPlanningQuickFilterInputRef,
         }}
