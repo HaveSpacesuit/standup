@@ -46,7 +46,6 @@ const {
   saveInboxPreferences,
   setInboxIncludedTeams,
   setInboxSourceEnabled,
-  setInboxTeamCollapsed,
   setInboxTeamSourceEnabled,
   setInboxTestAlert,
   snoozeUntil,
@@ -159,14 +158,6 @@ test('the Inbox lists the selected team until the user picks teams, and always l
   assert.deepEqual(getIncludedTeamIds(picked, ['beta', 'delta'], 'delta'), ['delta'], 'when none of the picks remain, the selected team shows')
 })
 
-test('a folded team is remembered', () => {
-  const folded = setInboxTeamCollapsed(DEFAULT_INBOX_PREFERENCES, 'beta', true)
-  assert.deepEqual(folded.collapsedTeams, ['beta'])
-  assert.equal(setInboxTeamCollapsed(folded, 'beta', true), folded)
-  assert.deepEqual(setInboxTeamCollapsed(folded, 'beta', false).collapsedTeams, [])
-  assert.equal(setInboxTeamCollapsed(DEFAULT_INBOX_PREFERENCES, 'beta', false), DEFAULT_INBOX_PREFERENCES)
-})
-
 test('the Development board is loaded only while a source that reads it is on', () => {
   assert.equal(inboxNeedsBoard(['to-review', 'triage', 'queries']), false)
   assert.equal(inboxNeedsBoard(['my-prs', 'to-review']), true)
@@ -176,7 +167,7 @@ test('the Development board is loaded only while a source that reads it is on', 
 
 test('preferences round-trip, and unknown, repeated or missing values fall back without breaking the page', () => {
   const chosen = {
-    ...setInboxTeamCollapsed(setInboxTeamSourceEnabled(setInboxIncludedTeams(setInboxSourceEnabled(DEFAULT_INBOX_PREFERENCES, 'pipelines', true), TEAMS, ['alpha', 'beta']), 'beta', 'queries', true), 'beta', true),
+    ...setInboxTeamSourceEnabled(setInboxIncludedTeams(setInboxSourceEnabled(DEFAULT_INBOX_PREFERENCES, 'pipelines', true), TEAMS, ['alpha', 'beta']), 'beta', 'queries', true),
     perSection: 10,
     layout: 'cards',
     suggestMore: false,
@@ -209,18 +200,17 @@ test('preferences saved before teams could be listed together apply to every tea
   storage.set(INBOX_PREFERENCES_STORAGE_KEY, JSON.stringify({ enabled: { 'my-prs': true, 'to-review': false, triage: true } }))
   const before = loadInboxPreferences()
   assert.equal(before.includedTeams, null, 'only the selected team shows, as it did')
-  assert.deepEqual(before.collapsedTeams, [])
   assert.deepEqual([sourcesOf(before, 'alpha'), sourcesOf(before, 'beta')], [['my-prs', 'triage'], ['my-prs', 'triage']])
 
   storage.set(INBOX_PREFERENCES_STORAGE_KEY, JSON.stringify({
     teamSources: { alpha: { triage: true, 'to-review': 'no', pipelines: true, retired: true }, beta: { pipelines: true }, gamma: 4, delta: null },
     includedTeams: ['alpha', 7, 'alpha', 'beta'],
-    collapsedTeams: 'beta',
+    collapsedTeams: ['beta'],
   }))
   const damaged = loadInboxPreferences()
   assert.deepEqual(damaged.teamSources, { alpha: { triage: true } }, 'only team sources with a true or false are kept')
   assert.deepEqual(damaged.includedTeams, ['alpha', 'beta'])
-  assert.deepEqual(damaged.collapsedTeams, [])
+  assert.equal(Object.hasOwn(damaged, 'collapsedTeams'), false, 'legacy collapse settings are ignored')
   storage.set(INBOX_PREFERENCES_STORAGE_KEY, JSON.stringify({ includedTeams: 'alpha' }))
   assert.equal(loadInboxPreferences().includedTeams, null)
 })

@@ -39,7 +39,6 @@ export type InboxPreferences = {
   /** The teams the Inbox lists, by team id. Null lists only the team selected on the other pages. */
   includedTeams: readonly string[] | null
   /** The teams whose sections are folded away, and so are not loaded, by team id. */
-  collapsedTeams: readonly string[]
   /** Every source, in the order the page lists its sections; a team source and a shared one only move among their own kind. */
   order: readonly InboxSourceId[]
   /** How many items a section lists before "Show all". */
@@ -59,7 +58,6 @@ export const DEFAULT_INBOX_PREFERENCES: InboxPreferences = {
   enabled: Object.fromEntries(INBOX_SOURCE_IDS.map((id) => [id, DEFAULT_INBOX_SOURCES.includes(id)])) as Record<InboxSourceId, boolean>,
   teamSources: {},
   includedTeams: null,
-  collapsedTeams: [],
   order: INBOX_SOURCE_IDS,
   perSection: 5,
   layout: 'stacked',
@@ -125,7 +123,6 @@ function parsePreferences(value: unknown): InboxPreferences {
     enabled: Object.fromEntries(INBOX_SOURCE_IDS.map((id) => [id, parseEnabled(savedEnabled, id)])) as Record<InboxSourceId, boolean>,
     teamSources: parseTeamSources(fields.teamSources),
     includedTeams: Array.isArray(fields.includedTeams) ? parseTeamIds(fields.includedTeams) : null,
-    collapsedTeams: parseTeamIds(fields.collapsedTeams),
     order: parseOrder(fields.order),
     perSection: perSection ?? DEFAULT_INBOX_PREFERENCES.perSection,
     layout: INBOX_LAYOUTS.find((layout) => layout === fields.layout) ?? DEFAULT_INBOX_PREFERENCES.layout,
@@ -188,14 +185,6 @@ export function getIncludedTeamIds(preferences: InboxPreferences, teamIds: reado
 export function setInboxIncludedTeams(preferences: InboxPreferences, teamIds: readonly string[], include: readonly string[]): InboxPreferences {
   const next = teamIds.filter((id) => include.includes(id))
   return next.length === 0 ? preferences : { ...preferences, includedTeams: next }
-}
-
-export function setInboxTeamCollapsed(preferences: InboxPreferences, teamId: string, collapsed: boolean): InboxPreferences {
-  if (preferences.collapsedTeams.includes(teamId) === collapsed) return preferences
-  return {
-    ...preferences,
-    collapsedTeams: collapsed ? [...preferences.collapsedTeams, teamId] : preferences.collapsedTeams.filter((id) => id !== teamId),
-  }
 }
 
 export function setInboxTestAlert(preferences: InboxPreferences, status: InboxTestAlertStatus, on: boolean): InboxPreferences {

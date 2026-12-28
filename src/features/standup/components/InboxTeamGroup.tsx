@@ -1,9 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Box, Button, CircularProgress, IconButton, Typography } from '@mui/material'
+import { Box, CircularProgress, Typography } from '@mui/material'
 import { Icon } from '@stratakit/mui'
 import svgCheckmark from '@stratakit/icons/checkmark.svg'
-import svgChevronDown from '@stratakit/icons/chevron-down.svg'
-import svgChevronRight from '@stratakit/icons/chevron-right.svg'
 import type { AdoQueryEngine } from '../../../ado/queryEngine'
 import type { TagRule } from '../../../ado/workItemStatus'
 import type { TeamProfile } from '../../../appSettings'
@@ -19,7 +17,7 @@ import type { AssignmentOptions } from '../utils/assignmentOptions'
 import { countDraftPullRequests, getPullRequestKey, groupPullRequestsByWorkItem } from '../utils/assignmentPullRequests'
 import type { AutoRefreshOptions } from '../utils/autoRefresh'
 import type { CardHighlightOptions } from '../utils/cardHighlightOptions'
-import { canFoldInboxSections } from '../utils/inboxClearSections'
+import { areInboxSectionsClear } from '../utils/inboxClearSections'
 import {
   countTriageQueueRest,
   describeTriageAllClear,
@@ -38,7 +36,6 @@ import { getAssignmentRows, resolveViewer } from '../utils/myAssignments'
 import { loadSprintSnoozes } from '../utils/sprintRecoverySnooze'
 import { hasTriageRules, type TriageSettings } from '../utils/triageOptions'
 import { peekTriageVisit } from '../utils/triageVisits'
-import { INBOX_SOURCE_META } from './inboxDisplay'
 import { InboxPullRequestRow } from './InboxPullRequestRow'
 import { InboxQueryRow, InboxSprintRow, InboxTriageRow } from './InboxSourceRows'
 import { createInboxSectionBuilder, type InboxSectionModel } from './inboxSectionBuilder'
@@ -69,10 +66,8 @@ export type InboxTeamGroupProps = InboxGroupCommon & {
   team: TeamProfile
   /** The team's sources that are on, in the order the page lists them. */
   sources: readonly TeamInboxSourceId[]
-  /** Several teams are listed, so each is introduced by its name and can be folded away. */
+  /** Several teams are listed, so each is introduced by its name. */
   showHeading: boolean
-  collapsed: boolean
-  onCollapsedChange: (collapsed: boolean) => void
   /** Selects the team, so the page a section links to opens on it. */
   onOpenTeamPage: (teamId: string) => void
   tagRulesByTeam: Record<string, TagRule[]>
@@ -84,30 +79,18 @@ export type InboxTeamGroupProps = InboxGroupCommon & {
 type FrameProps = {
   team: TeamProfile
   showHeading: boolean
-  collapsed: boolean
-  onCollapsedChange: (collapsed: boolean) => void
   summary?: ReactNode
-  actions?: ReactNode
   children?: ReactNode
 }
 
-function TeamGroupFrame({ team, showHeading, collapsed, onCollapsedChange, summary, actions, children }: FrameProps) {
-  if (!showHeading) return <>{children}</>
+function TeamGroupFrame({ team, showHeading, summary, children }: FrameProps) {
+  if (!showHeading) return <>{summary}{children}</>
   const name = team.displayName
   return (
     <Box component="section" aria-label={name} data-inbox-team={team.id} sx={{ display: 'grid', gap: 1.5, alignContent: 'start' }}>
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minHeight: 32 }}>
-        <IconButton
-          size="small"
-          label={collapsed ? `Show ${name}` : `Hide ${name}`}
-          aria-expanded={!collapsed}
-          onClick={() => onCollapsedChange(!collapsed)}
-        >
-          <Icon href={collapsed ? svgChevronRight : svgChevronDown} />
-        </IconButton>
         <Typography variant="headline-sm" render={<h2 />} sx={{ fontWeight: 700, m: 0 }}>{name}</Typography>
         {summary}
-        {actions ? <Box sx={{ ml: 'auto', flex: 'none' }}>{actions}</Box> : null}
       </Box>
       {children}
     </Box>
@@ -116,21 +99,10 @@ function TeamGroupFrame({ team, showHeading, collapsed, onCollapsedChange, summa
 
 const summarySx = { display: 'inline-flex', alignItems: 'center', gap: 0.75, color: TERTIARY_TEXT_COLOR, minWidth: 0 } as const
 
-/** A team's sections. A team that is folded away is not read at all, so it costs nothing until it is shown. */
-export function InboxTeamGroup(props: InboxTeamGroupProps) {
-  const { team, showHeading, collapsed, onCollapsedChange } = props
-  if (showHeading && collapsed) {
-    return <TeamGroupFrame team={team} showHeading collapsed onCollapsedChange={onCollapsedChange} />
-  }
-  return <InboxTeamSections {...props} />
-}
-
-function InboxTeamSections({
+export function InboxTeamGroup({
   team,
   sources,
   showHeading,
-  collapsed,
-  onCollapsedChange,
   onOpenTeamPage,
   tagRulesByTeam,
   assignmentOptionsByTeam,
@@ -154,7 +126,6 @@ function InboxTeamSections({
   const triageOn = sources.includes('triage')
   const queriesOn = sources.includes('queries')
   const boardOn = inboxNeedsBoard(sources)
-  const [showWhenClear, setShowWhenClear] = useState(false)
 
   const data = useTeamInboxData({
     queryEngine,
@@ -400,37 +371,24 @@ function InboxTeamSections({
   const clear = useClearSections(sections)
 
   const total = sections.reduce((sum, model) => sum + model.count, 0)
-  const clearLabels = sections.filter((model) => clear.has(model.id) && !model.notSetUp).map((model) => INBOX_SOURCE_META[model.id].label)
-  // Under a team's name, a team with nothing to do takes one line, so teams that need you are not pushed down the page.
-  const allClear = grouped && sections.length > 0 && canFoldInboxSections(sections, clear) && clearLabels.length > 0
-  const folded = allClear && !showWhenClear
-
-  let summary: ReactNode = null
-  if (grouped && folded) {
-    summary = (
-      <Typography variant="body-sm" component="span" sx={summarySx}>
-        <Icon href={svgCheckmark} />
-        {filter.trim() ? 'Nothing here matches the quick filter.' : `All clear: ${clearLabels.join(', ')}`}
-        {loading ? <CircularProgress size={14} aria-label={`Updating ${team.displayName}`} /> : null}
-      </Typography>
-    )
-  } else if (grouped) {
-    summary = (
-      <Typography variant="body-sm" component="span" sx={summarySx}>
-        {sections.length > 0 && !loading ? `${total} ${total === 1 ? 'item' : 'items'}` : null}
-        {loading ? <CircularProgress size={14} aria-label={`Updating ${team.displayName}`} /> : null}
-      </Typography>
-    )
-  }
+  const allClear = areInboxSectionsClear(sections, clear)
+  const filtering = filter.trim() !== ''
+  const summary = grouped || allClear ? (
+    <Typography variant="body-sm" component="span" sx={summarySx}>
+      {allClear ? (filtering ? 'Nothing here matches the quick filter.' : <><Icon href={svgCheckmark} aria-hidden="true" />All clear</>) : null}
+      {!allClear && sections.length > 0 && !loading ? `${total} ${total === 1 ? 'item' : 'items'}` : null}
+      {grouped && loading ? <CircularProgress size={14} aria-label={`Updating ${team.displayName}`} /> : null}
+    </Typography>
+  ) : null
 
   let body: ReactNode = null
   if (sections.length === 0) {
     body = (
-      <Typography variant="body-sm" role="status" sx={{ color: 'text.secondary', pl: 5 }}>
+      <Typography variant="body-sm" role="status" sx={{ color: 'text.secondary' }}>
         No sources are turned on for this team. Choose them in Customize.
       </Typography>
     )
-  } else if (!folded) {
+  } else {
     body = <InboxSectionGrid layout={layout}>{sections.map((model) => model.render(clear.has(model.id)))}</InboxSectionGrid>
   }
 
@@ -439,10 +397,7 @@ function InboxTeamSections({
       <TeamGroupFrame
         team={team}
         showHeading={showHeading}
-        collapsed={collapsed}
-        onCollapsedChange={onCollapsedChange}
         summary={summary}
-        actions={folded ? <Button size="small" variant="text" onClick={() => setShowWhenClear(true)}>Show sections</Button> : undefined}
       >
         {body}
       </TeamGroupFrame>

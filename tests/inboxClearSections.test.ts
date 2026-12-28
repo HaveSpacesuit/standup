@@ -15,7 +15,7 @@ const server = await createServer({
 })
 after(() => server.close())
 
-const { canFoldInboxSections, trackClearSections } = await server.ssrLoadModule('/src/features/standup/utils/inboxClearSections.ts')
+const { areInboxSectionsClear, trackClearSections } = await server.ssrLoadModule('/src/features/standup/utils/inboxClearSections.ts')
 const { Root } = await server.ssrLoadModule('@stratakit/mui')
 const { createInboxSectionBuilder } = await server.ssrLoadModule('/src/features/standup/components/inboxSectionBuilder.tsx')
 const { INBOX_SOURCE_META } = await server.ssrLoadModule('/src/features/standup/components/inboxDisplay.ts')
@@ -24,19 +24,17 @@ const none: ReadonlySet<InboxSourceId> = new Set()
 const status = (id: InboxSourceId, overrides: Partial<InboxSectionStatus> = {}): InboxSectionStatus => ({
   id,
   count: 0,
-  hiddenCount: 0,
   loading: false,
   error: null,
   ...overrides,
 })
 const ids = (set: ReadonlySet<InboxSourceId>) => [...set].sort()
 
-test('a section with nothing waiting, failing or put away is clear, and one with something to say is not', () => {
+test('only sections with no visible items or errors are clear', () => {
   const clear = trackClearSections(none, [
     status('my-prs'),
     status('to-review', { count: 2 }),
     status('sprint', { error: 'The forecast could not be read.' }),
-    status('triage', { hiddenCount: 1 }),
     status('queries'),
   ])
   assert.deepEqual(ids(clear), ['my-prs', 'queries'])
@@ -50,7 +48,7 @@ test('a section on its first read is not clear until the read ends', () => {
   assert.deepEqual(ids(done), ['pipelines', 'tests'])
 })
 
-test('a clear section stays clear while it reads again, so a refresh does not open a team that has nothing to do', () => {
+test('a clear section stays clear while it reads again, so a refresh does not hide the empty state', () => {
   const clear = trackClearSections(none, [status('to-review'), status('queries')])
   const refreshing = trackClearSections(clear, [status('to-review', { loading: true }), status('queries', { loading: true })])
   assert.equal(refreshing, clear)
@@ -82,16 +80,18 @@ test('the same set comes back when nothing changed, so it can be kept in state w
   assert.equal(trackClearSections(none, [status('to-review', { count: 3 })]), none)
 })
 
-test('a not-set-up section can fold away only when it has no error', () => {
+test('a project is not clear with no enabled sections, an unread section, or an error', () => {
   const sections = [
-    { id: 'to-review' as const, error: null, notSetUp: false },
-    { id: 'triage' as const, error: null, notSetUp: true },
+    { ...status('to-review'), notSetUp: false },
+    { ...status('triage'), notSetUp: true },
   ]
   const clear = new Set<InboxSourceId>(['to-review'])
-  assert.equal(canFoldInboxSections(sections, clear), true)
-  assert.equal(canFoldInboxSections([
+  assert.equal(areInboxSectionsClear(sections, clear), true)
+  assert.equal(areInboxSectionsClear([], none), false)
+  assert.equal(areInboxSectionsClear(sections, none), false)
+  assert.equal(areInboxSectionsClear([
     sections[0],
-    { id: 'triage', error: 'Triage settings could not be read.', notSetUp: true },
+    { ...sections[1], error: 'Triage settings could not be read.' },
   ], clear), false)
 })
 

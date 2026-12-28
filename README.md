@@ -290,6 +290,8 @@ retrying. The browser also checks elapsed time when focus or visibility changes,
 
 On the main **Inbox** page, use the refresh icon in a section header to reload that source instead of
 refreshing the whole page. Sections that share the same team's board or pull request data may update together.
+Projects always show their enabled sections. A project with nothing active shows **All clear**, even when
+some items are snoozed. Use **Bring back** in the relevant section to restore put-away items.
 
 The toolbar's View toggle switches between the Developers board and the Sprint view. The Sprint view is
 the same board with one lane per sprint instead of per person: the current sprint first and open,

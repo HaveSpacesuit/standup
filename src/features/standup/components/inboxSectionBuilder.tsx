@@ -8,7 +8,6 @@ export type InboxSectionModel = {
   id: InboxSourceId
   /** Items listed, after the quick filter and anything put away. */
   count: number
-  hiddenCount: number
   loading: boolean
   error: string | null
   /** The source has nothing chosen yet on its own page, so it has nothing to say either way. */
@@ -47,7 +46,6 @@ export function createInboxSectionBuilder({ hidden, filter, now, limit, headingL
     return {
       id,
       count: visible.length,
-      hiddenCount: hiddenKeys.length,
       loading: options.loading,
       error: options.error,
       notSetUp: Boolean(options.notSetUp),

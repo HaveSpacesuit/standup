@@ -31,7 +31,6 @@ import {
   isSharedInboxSource,
   restoreInboxItem,
   setInboxIncludedTeams,
-  setInboxTeamCollapsed,
   snoozeUntil,
   turnOnInboxSource,
   type InboxLayout,
@@ -206,8 +205,6 @@ export function InboxPage({
                 team={team}
                 sources={sources}
                 showHeading={showHeading}
-                collapsed={preferences.collapsedTeams.includes(team.id)}
-                onCollapsedChange={(collapsed) => onPreferencesChange((current) => setInboxTeamCollapsed(current, team.id, collapsed))}
                 onOpenTeamPage={openTeamPage}
                 tagRulesByTeam={tagRulesByTeam}
                 assignmentOptionsByTeam={assignmentOptionsByTeam}

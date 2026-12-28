@@ -20,7 +20,7 @@ const { InboxTeamGroup } = await server.ssrLoadModule('/src/features/standup/com
 
 const noop = () => {}
 
-test('section refresh reloads only its source and blocks duplicate clicks while reading', async (t) => {
+test('project sections stay visible when clear, snoozed, or refreshing', async (t) => {
   const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost/' })
   const globals = {
     window: dom.window,
@@ -40,7 +40,7 @@ test('section refresh reloads only its source and blocks duplicate clicks while 
   const root = createRoot(dom.window.document.getElementById('root')!)
   const team = { id: 'team', displayName: 'Team', orgName: 'org', projectName: 'project', teamName: 'Team', repoName: '', areaPath: '', iterationPath: '' }
   localStorage.setItem('standup:pinned-queries:team', JSON.stringify(['11111111-2222-3333-4444-555555555555']))
-  const queryResults = { items: [] }
+  const queryResults = { items: [], query: { name: 'Ready to start' } }
   let finishQuery: () => void = noop
   const queryRead = t.mock.fn(() => Promise.resolve(queryResults))
   const prRead = t.mock.fn(async (_team: unknown, _signal: AbortSignal, _options: { forceRefresh: boolean }) => ({
@@ -56,16 +56,27 @@ test('section refresh reloads only its source and blocks duplicate clicks while 
     getProjectWorkItemStatesByType: async () => ({}),
   }
   try {
-    await act(async () => root.render(createElement(Root, null, createElement(InboxTeamGroup, {
+    const render = (hidden = {}, filter = '') => act(async () => root.render(createElement(Root, null, createElement(InboxTeamGroup, {
       team, queryEngine: engine, sources: ['queries', 'to-review'], layout: 'cards',
-      limit: 5, filter: '', refreshNonce: 0, hidden: {}, autoRefresh: { enabled: false, minutes: 15 },
-      showHeading: false, collapsed: false, tagRulesByTeam: {}, assignmentOptionsByTeam: {}, triageSettingsByTeam: {},
-      onHide: noop, onRestoreHidden: noop, onStatusChange: noop, onCollapsedChange: noop, onOpenTeamPage: noop,
+      limit: 5, filter, refreshNonce: 0, hidden, autoRefresh: { enabled: false, minutes: 15 },
+      showHeading: true, tagRulesByTeam: {}, assignmentOptionsByTeam: {}, triageSettingsByTeam: {},
+      onHide: noop, onRestoreHidden: noop, onStatusChange: noop, onOpenTeamPage: noop,
     }))))
+    await render()
     assert.equal(queryRead.mock.callCount(), 1)
     assert.equal(prRead.mock.callCount(), 1)
 
-    const queryButton = dom.window.document.querySelector<HTMLButtonElement>('button[aria-label="Refresh Queries section"]')!
+    const group = dom.window.document.querySelector('[data-inbox-team="team"]')!
+    const header = group.querySelector('h2')!.parentElement!
+    const assertAllClear = () => {
+      assert.equal(header.textContent, 'TeamAll clear')
+      assert.ok(header.querySelector('[aria-hidden="true"]'))
+      assert.equal(header.querySelector('button'), null)
+      assert.deepEqual([...group.querySelectorAll('h3')].map((heading) => heading.textContent), ['Queries', 'To review'])
+    }
+    assertAllClear()
+
+    const queryButton = group.querySelector<HTMLButtonElement>('button[aria-label="Refresh Queries section"]')!
     queryRead.mock.mockImplementationOnce(() => new Promise<typeof queryResults>((resolve) => {
       finishQuery = () => resolve(queryResults)
     }))
@@ -84,6 +95,20 @@ test('section refresh reloads only its source and blocks duplicate clicks while 
     assert.equal(prRead.mock.callCount(), 2)
     assert.deepEqual(prRead.mock.calls[1].arguments[2], { forceRefresh: true })
     assert.equal(iterations.mock.callCount(), 1)
+
+    const now = Date.now()
+    await render({ 'queries:7': { signature: '', savedAt: now, until: now + 60_000 } })
+    queryRead.mock.mockImplementationOnce(async () => ({
+      ...queryResults,
+      items: [{ id: 7, title: 'Review accessibility notes' }],
+    }))
+    await act(async () => queryButton.click())
+    assertAllClear()
+    assert.match(queryButton.closest('section')!.textContent!, /Bring back 1 put away/)
+
+    await render({}, 'no match')
+    assert.equal(header.textContent, 'TeamNothing here matches the quick filter.')
+    assert.equal(group.querySelectorAll('h3').length, 2)
   } finally {
     await act(async () => root.unmount())
     dom.window.close()
