@@ -89,7 +89,7 @@ export function describeMemberDaysOff(daysOff: readonly string[], today: Date, f
   const first = run[0]
   const last = run[run.length - 1]
   if (formatDateKey(first) === formatDateKey(start)) {
-    return run.length > 1 ? `Out until ${WEEKDAY_FORMAT.format(last)}` : 'Out today'
+    return run.length > 1 ? `Out through ${WEEKDAY_FORMAT.format(last)}` : 'Out today'
   }
   const nextMonday = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 8 - (start.getDay() || 7))
   const prefix = first >= nextMonday ? 'Out next' : 'Out'

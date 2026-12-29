@@ -26,9 +26,10 @@ const assignees = (entries: Record<number, string | null>) => Object.fromEntries
   Object.entries(entries).map(([id, label]) => [id, label === null ? { kind: 'unassigned' } : { kind: 'team-member', label }]),
 )
 
-test('a person out today is named, and a longer stretch says when it ends', () => {
+test('a person out today is named, and a longer stretch includes its last day off', () => {
   assert.equal(describeMemberDaysOff(['2026-10-19'], monday, friday), 'Out today')
-  assert.equal(describeMemberDaysOff(['2026-10-19', '2026-10-20', '2026-10-21'], monday, friday), 'Out until Wed')
+  assert.equal(describeMemberDaysOff(['2026-10-19', '2026-10-20', '2026-10-21'], monday, friday), 'Out through Wed')
+  assert.equal(describeMemberDaysOff(['2026-10-20', '2026-10-21', '2026-10-22'], new Date(2026, 9, 20, 10), friday), 'Out through Thu')
 })
 
 test('a later stretch names its first and last days, across a weekend', () => {
@@ -115,7 +116,7 @@ test('days off shorten a person’s sprint, and being out today keeps them off t
   assert.equal(result.plan.loads.get('alex rivera').member.daysLeft, 2)
   assert.equal(result.plan.loads.get('billy chen').member.daysLeft, 3)
   assert.equal(result.plan.loads.get('casey ng').member.daysLeft, 4)
-  assert.deepEqual(result.lanes.get('alex rivera'), { key: 'alex rivera', label: null, daysOff: 'Out until Tue' })
+  assert.deepEqual(result.lanes.get('alex rivera'), { key: 'alex rivera', label: null, daysOff: 'Out through Tue' })
   assert.equal(result.lanes.get('billy chen').daysOff, 'Out Thu')
   assert.equal(result.lanes.get('casey ng').daysOff, null, 'a team day off is on the forecast, not on every lane')
 })
